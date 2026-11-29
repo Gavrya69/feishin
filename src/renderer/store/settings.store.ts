@@ -471,6 +471,8 @@ const ButterchurnSettingsSchema = z.object({
 });
 
 const VisualizerSettingsSchema = z.object({
+    normalizationEnabled: z.boolean(),
+    normalizationSensitivity: z.number().min(1).max(100),
     audiomotionanalyzer: AudioMotionAnalyzerSettingsSchema,
     butterchurn: ButterchurnSettingsSchema,
     type: z.enum(['audiomotionanalyzer', 'butterchurn']),
@@ -534,6 +536,7 @@ export const GeneralSettingsSchema = z.object({
     followCurrentSong: z.boolean(),
     followSystemTheme: z.boolean(),
     fullscreenAutoOpenTimeout: z.number().min(0).max(120),
+    fullscreenTransitionDuration: z.number().min(100).max(1500),
     genreTarget: GenreTargetSchema,
     homeFeature: z.boolean(),
     homeFeatureStyle: z.nativeEnum(HomeFeatureStyle),
@@ -1383,7 +1386,8 @@ const initialState: SettingsState = {
         pathReplace: '',
         pathReplaceWith: '',
         playButtonBehavior: Play.NOW,
-        playerbarOpenDrawer: false,
+        fullscreenTransitionDuration: 500,
+        playerbarOpenDrawer: true,
         playerbarSlider: {
             barAlign: BarAlign.CENTER,
             barGap: 1,
@@ -2196,6 +2200,8 @@ const initialState: SettingsState = {
         triggerRescan: true,
     },
     visualizer: {
+        normalizationEnabled: true,
+        normalizationSensitivity: 50,
         audiomotionanalyzer: {
             alphaBars: false,
             ansiBands: false,
@@ -2933,10 +2939,17 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     });
                 }
 
+                if (version < 35) {
+                    state.general.fullscreenTransitionDuration = 500;
+                    state.general.playerbarOpenDrawer = true;
+                    state.visualizer.normalizationEnabled ??= true;
+                    state.visualizer.normalizationSensitivity ??= 50;
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 34,
+            version: 35,
         },
     ),
 );

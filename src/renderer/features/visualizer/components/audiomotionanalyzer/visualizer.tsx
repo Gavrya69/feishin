@@ -4,6 +4,7 @@ import styles from './visualizer.module.css';
 
 import { useWebAudio } from '/@/renderer/features/player/hooks/use-webaudio';
 import { getVisualizerAudioNodes } from '/@/renderer/features/player/utils/get-visualizer-audio-nodes';
+import { createNormalizedVisualizerAudio } from '/@/renderer/features/visualizer/components/normalized-visualizer-audio';
 import { openVisualizerSettingsModal } from '/@/renderer/features/player/utils/open-visualizer-settings-modal';
 import { ComponentErrorBoundary } from '/@/renderer/features/shared/components/component-error-boundary';
 import { useAccent, usePlaybackType, useSettingsStore } from '/@/renderer/store';
@@ -23,9 +24,16 @@ const VisualizerInner = () => {
     const visualizer = useSettingsStore((store) => store.visualizer);
     const playbackType = usePlaybackType();
     const opacity = useSettingsStore((store) => store.visualizer.audiomotionanalyzer.opacity);
+    const normalizationEnabled = useSettingsStore((store) => store.visualizer.normalizationEnabled);
+    const normalizationSensitivity = useSettingsStore(
+        (store) => store.visualizer.normalizationSensitivity,
+    );
     const [motion, setMotion] = useState<any>();
     const [libraryLoaded, setLibraryLoaded] = useState(false);
     const AudioMotionAnalyzerRef = useRef<any>(null);
+    const normalizedAudioRef = useRef<
+        ReturnType<typeof createNormalizedVisualizerAudio> | undefined
+    >(undefined);
     const pauseTimerRef = useRef<NodeJS.Timeout | undefined>(undefined);
     const playerStatus = usePlayerStatus();
     const isPlaying = playerStatus === PlayerStatus.PLAYING;
@@ -268,7 +276,14 @@ const VisualizerInner = () => {
             registerCustomGradients(audioMotion);
 
             setMotion(audioMotion);
-            for (const node of inputNodes) audioMotion.connectInput(node);
+            normalizedAudioRef.current?.destroy();
+            normalizedAudioRef.current = createNormalizedVisualizerAudio(
+                context,
+                inputNodes,
+                normalizationEnabled,
+                normalizationSensitivity,
+            );
+            for (const node of normalizedAudioRef.current.nodes) audioMotion.connectInput(node);
         }
 
         return () => {
@@ -293,7 +308,18 @@ const VisualizerInner = () => {
         motion,
         libraryLoaded,
         isPlaying,
+        normalizationEnabled,
+        normalizationSensitivity,
     ]);
+
+    // Уничтожаем отдельную аудиоветку только при смене источника/настроек или размонтировании.
+    useEffect(
+        () => () => {
+            normalizedAudioRef.current?.destroy();
+            normalizedAudioRef.current = undefined;
+        },
+        [webAudio, playbackType, normalizationEnabled, normalizationSensitivity],
+    );
 
     // Kill visualizer after 5 seconds of pause
     useEffect(() => {

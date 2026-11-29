@@ -28,6 +28,7 @@ import { useFastAverageColor } from '/@/renderer/hooks';
 import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
+    useGeneralSettings,
     usePlayerData,
     usePlayerSong,
 } from '/@/renderer/store';
@@ -235,22 +236,15 @@ const BackgroundOverlay = memo(({ dynamicBackground, opacity }: BackgroundOverla
 BackgroundOverlay.displayName = 'BackgroundOverlay';
 
 const containerVariants: Variants = {
-    closed: {
-        transition: {
-            duration: 0.5,
-            ease: 'easeOut',
-        },
+    closed: (custom) => ({
+        transition: { duration: custom.duration, ease: 'easeOut' },
         y: '100%',
-    },
+    }),
     open: (custom) => {
-        const { background, dynamicBackground } = custom;
+        const { background, dynamicBackground, duration } = custom;
         return {
             backgroundColor: dynamicBackground ? background : mainBackground,
-            transition: {
-                delay: 0.1,
-                duration: 0.5,
-                ease: 'easeOut',
-            },
+            transition: { duration, ease: 'easeOut' },
             y: 0,
         };
     },
@@ -265,6 +259,8 @@ interface PlayerContainerProps {
 
 const PlayerContainer = memo(
     ({ children, dynamicBackground, dynamicIsImage, opacity }: PlayerContainerProps) => {
+        const { fullscreenTransitionDuration } = useGeneralSettings();
+        const duration = Math.max(100, Math.min(1500, fullscreenTransitionDuration || 500));
         const currentSong = usePlayerSong();
         const isRadioActive = useIsRadioActive();
         const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
@@ -290,10 +286,10 @@ const PlayerContainer = memo(
             <motion.div
                 animate="open"
                 className={styles.container}
-                custom={{ background, dynamicBackground }}
+                custom={{ background, dynamicBackground, duration: duration / 1000 }}
                 exit="closed"
                 initial="closed"
-                transition={{ duration: 2 }}
+                style={{ '--fullscreen-transition-duration': `${duration}ms` } as CSSProperties}
                 variants={containerVariants}
             >
                 <BackgroundImage
@@ -315,7 +311,6 @@ export const FullScreenPlayer = () => {
     const { setStore } = useFullScreenPlayerStoreActions();
     const hasActiveModule =
         activeTab === 'queue' ||
-        activeTab === 'related' ||
         activeTab === 'lyrics' ||
         activeTab === 'visualizer';
 

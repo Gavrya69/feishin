@@ -42,7 +42,9 @@ export const Playerbar = () => {
 
     return (
         <div
-            className={clsx(styles.container, PlaybackSelectors.mediaPlayer)}
+            className={clsx(styles.container, PlaybackSelectors.mediaPlayer, {
+                [styles.clickable]: playerbarOpenDrawer,
+            })}
             onClick={playerbarOpenDrawer ? handleToggleFullScreenPlayer : undefined}
             onMouseDownCapture={(e) => {
                 mouseDownTarget.current = e.target;

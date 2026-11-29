@@ -7,6 +7,7 @@ import {
 } from '/@/renderer/features/shared/components/list-config-menu';
 import {
     PlayerItem,
+    useSettingsStoreActions,
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
     useGeneralSettings,
@@ -32,7 +33,8 @@ export const FullScreenPlayerSettingsForm = () => {
         useImageAspectRatio,
     } = useFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
-    const { playerItems } = useGeneralSettings();
+    const { playerItems, fullscreenTransitionDuration } = useGeneralSettings();
+    const { setSettings } = useSettingsStoreActions();
 
     const isTitleEnabled = !playerItems.find((item) => item.id === PlayerItem.TITLE)?.disabled;
 
@@ -194,6 +196,24 @@ export const FullScreenPlayerSettingsForm = () => {
 
     return (
         <Stack>
+            <Fieldset legend={t('page.fullscreenPlayer.config.animation')} p="md">
+                <Slider
+                    defaultValue={fullscreenTransitionDuration}
+                    label={(value) => `${value} ms`}
+                    marks={[
+                        { label: '250 ms', value: 250 },
+                        { label: '500 ms', value: 500 },
+                        { label: '1000 ms', value: 1000 },
+                    ]}
+                    max={1500}
+                    min={100}
+                    onChangeEnd={(value) =>
+                        setSettings({ general: { fullscreenTransitionDuration: Number(value) } })
+                    }
+                    step={50}
+                    w="100%"
+                />
+            </Fieldset>
             <Fieldset p="md">
                 <ListConfigTable options={playerOptions} />
             </Fieldset>

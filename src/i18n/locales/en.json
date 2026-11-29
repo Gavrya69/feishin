@@ -625,7 +625,8 @@
                 "titleDisplayType_optionScroll": "Scroll",
                 "titleLineCount": "Title line count",
                 "unsynchronized": "Unsynchronized",
-                "useImageAspectRatio": "Use image aspect ratio"
+                "useImageAspectRatio": "Use image aspect ratio",
+                "animation": "Animation"
             },
             "lyrics": "Lyrics",
             "lyricLayers": "Lyric layers",
@@ -1326,7 +1327,9 @@
         "microtonalPitchControls": "Microtonal pitch controls",
         "microtonalPitchControls_description": "Add more pitch controls to go between semi-tones",
         "sidebarImageEnabled": "Expand album art button",
-        "sidebarImageEnabled_description": "Show a button on the player bar's album art to expand it into the sidebar. Disabling this also hides the button and collapses the album art if it is currently expanded"
+        "sidebarImageEnabled_description": "Show a button on the player bar's album art to expand it into the sidebar. Disabling this also hides the button and collapses the album art if it is currently expanded",
+        "fullscreenTransitionDuration": "Fullscreen player animation duration",
+        "fullscreenTransitionDuration_description": "Duration of opening and closing the fullscreen player."
     },
     "table": {
         "column": {
@@ -1653,6 +1656,9 @@
                 "d": "D",
                 "z": "Z"
             }
-        }
+        },
+        "normalization": "Volume normalization",
+        "normalizeVolume": "Normalize volume level",
+        "normalizationDescription": "Compensates for playback volume changes (1–100) for a more consistent visual response. Sensitivity controls how strongly the visualizer reacts."
     }
 }

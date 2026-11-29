@@ -38,3 +38,11 @@
     height: 100%;
     overflow: hidden;
 }
+
+.clickable {
+    transition: transform 100ms ease-out;
+
+    &:active {
+        transform: scale(0.995);
+    }
+}

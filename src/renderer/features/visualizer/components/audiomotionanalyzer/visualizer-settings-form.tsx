@@ -23,6 +23,7 @@ import { SegmentedControl } from '/@/shared/components/segmented-control/segment
 import { Select, SelectProps } from '/@/shared/components/select/select';
 import { Slider, SliderProps } from '/@/shared/components/slider/slider';
 import { Stack } from '/@/shared/components/stack/stack';
+import { Switch } from '/@/shared/components/switch/switch';
 import { TextInput } from '/@/shared/components/text-input/text-input';
 import { Text } from '/@/shared/components/text/text';
 import { Textarea } from '/@/shared/components/textarea/textarea';
@@ -222,6 +223,38 @@ export const VisualizerSettingsForm = () => {
                         data={visualizerTypeOptions}
                         onChange={handleTypeChange}
                         value={visualizer.type}
+                    />
+                </Stack>
+            </Fieldset>
+            <Fieldset legend={t('visualizer.normalization')}>
+                <Stack gap="sm">
+                    <Group justify="space-between" align="center">
+                        <Text>{t('visualizer.normalizeVolume')}</Text>
+                        <Switch
+                            checked={visualizer.normalizationEnabled}
+                            onChange={(event) =>
+                                setSettings({
+                                    visualizer: { normalizationEnabled: event.currentTarget.checked },
+                                })
+                            }
+                        />
+                    </Group>
+                    <Text c="dimmed" size="sm">
+                        {t('visualizer.normalizationDescription')}
+                    </Text>
+                    <VisualizerSlider
+                        defaultValue={visualizer.normalizationSensitivity}
+                        label={(value) => `${value}%`}
+                        min={1}
+                        max={100}
+                        step={1}
+                        onChange={(value) =>
+                            setSettings({ visualizer: { normalizationSensitivity: value } })
+                        }
+                        onChangeEnd={(value) =>
+                            setSettings({ visualizer: { normalizationSensitivity: value } })
+                        }
+                        disabled={!visualizer.normalizationEnabled}
                     />
                 </Stack>
             </Fieldset>

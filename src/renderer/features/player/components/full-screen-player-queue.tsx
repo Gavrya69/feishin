@@ -7,7 +7,6 @@ import styles from './full-screen-player-queue.module.css';
 
 import { Lyrics } from '/@/renderer/features/lyrics/lyrics';
 import { PlayQueue } from '/@/renderer/features/now-playing/components/play-queue';
-import { FullScreenSimilarSongs } from '/@/renderer/features/player/components/full-screen-similar-songs';
 import { useListSettings, usePlaybackSettings, useSettingsStore } from '/@/renderer/store';
 import {
     useFullScreenPlayerStore,
@@ -32,7 +31,6 @@ const ButterchurnVisualizer = lazy(() =>
 
 const isDesktopPanelOpen = (activeTab: string, webAudio: boolean) =>
     activeTab === 'queue' ||
-    activeTab === 'related' ||
     activeTab === 'lyrics' ||
     (activeTab === 'visualizer' && webAudio);
 
@@ -83,12 +81,6 @@ const Controls = () => {
                 icon: 'queue',
                 label: t('page.fullscreenPlayer.upNext'),
                 onClick: () => toggleTab('queue'),
-            },
-            {
-                active: activeTab === 'related',
-                icon: 'related',
-                label: t('page.fullscreenPlayer.related'),
-                onClick: () => toggleTab('related'),
             },
             {
                 active: activeTab === 'lyrics',
@@ -170,17 +162,6 @@ export const FullScreenPlayerQueue = () => {
                             listKey={ItemListKey.FULL_SCREEN}
                             searchTerm={undefined}
                         />
-                    </motion.div>
-                ) : activeTab === 'related' ? (
-                    <motion.div
-                        animate="animate"
-                        className={queueContainerClassName}
-                        exit="exit"
-                        initial="initial"
-                        key="related"
-                        variants={moduleContentVariants}
-                    >
-                        <FullScreenSimilarSongs />
                     </motion.div>
                 ) : activeTab === 'lyrics' ? (
                     <motion.div
