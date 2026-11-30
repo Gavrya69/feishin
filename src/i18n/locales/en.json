@@ -1658,11 +1658,49 @@
         "c": "C",
         "d": "D",
         "z": "Z"
+      },
+      "backgroundMode": {
+        "transparent": "Transparent",
+        "solid": "Solid color",
+        "gradient": "Gradient"
+      },
+      "particleMovement": {
+        "float": "Drift",
+        "bounce": "Bounce at edges",
+        "centerOut": "Outward from center",
+        "centerIn": "Inward to center"
+      },
+      "particleLayer": {
+        "behind": "Behind spectrum",
+        "front": "In front of spectrum"
       }
     },
     "normalization": "Volume normalization",
     "normalizeVolume": "Normalize volume level",
     "normalizationSensitivity": "Normalization sensitivity",
-    "normalizationDescription": "Compensates for playback volume changes. Sensitivity controls the normalization strength (0–200%)."
+    "normalizationDescription": "Compensates for playback volume changes. Sensitivity controls the normalization strength (0–200%).",
+    "volumeNormalization": "Volume Normalization",
+    "ignoreTrackVolume": "Ignore track volume",
+    "visualizationSensitivity": "Visualization Sensitivity",
+    "volumeNormalizationDescription": "Automatically compensates for changes in the incoming signal level. Silence is not amplified.",
+    "backgroundMode": "Background",
+    "backgroundColor": "Background Color",
+    "backgroundGradientStart": "Gradient Start",
+    "backgroundGradientEnd": "Gradient End",
+    "particles": "Particles",
+    "particleCount": "Particle Count",
+    "particleColor": "Particle Color",
+    "bassReactive": "React to Bass",
+    "bassReactiveDescription": "Uses low-frequency energy to drive particles, waves and pulse effects.",
+    "pulse": "Pulse",
+    "waves": "Waveform",
+    "waveColor": "Wave Color",
+    "effectIntensity": "Intensity",
+    "customGradient": "Custom Gradient",
+    "waveSensitivity": "Sensitivity",
+    "particleMovement": "Movement",
+    "particleSpeed": "Speed",
+    "particleSize": "Size",
+    "particleLayer": "Layer relative to spectrum"
   }
 }

@@ -14,6 +14,7 @@ import {
     useFullScreenPlayerStoreActions,
 } from '/@/renderer/store/full-screen-player.store';
 import {
+    useGeneralSettings,
     usePlaybackSettings,
     useSettingsStore,
     useWindowSettings,
@@ -32,22 +33,39 @@ const ButterchurnVisualizer = lazy(() =>
     })),
 );
 
+type FullscreenEasing = 'linear' | 'easeInQuad' | 'easeOutQuad' | 'easeInCubic' | 'easeOutCubic';
+type MotionEasing = 'linear' | [number, number, number, number];
+
+const getMotionEasing = (easing: FullscreenEasing): MotionEasing => {
+    switch (easing) {
+        case 'linear': return 'linear';
+        case 'easeInQuad': return [0.11, 0, 0.5, 0];
+        case 'easeOutQuad': return [0.5, 1, 0.89, 1];
+        case 'easeInCubic': return [0.32, 0, 0.67, 0];
+        default: return [0.33, 1, 0.68, 1];
+    }
+};
+
 const containerVariants: Variants = {
-    closed: {
+    closed: (custom) => ({
         transition: {
-            duration: 0.5,
-            ease: 'easeInOut',
+            duration: custom.duration,
+            ease: custom.ease,
+            zIndex: { duration: 0 },
         },
+        // Плеер под визуализатором должен становиться доступен сразу при закрытии.
+        zIndex: 199,
         y: '100%',
-    },
-    open: {
+    }),
+    open: (custom) => ({
         transition: {
-            delay: 0.1,
-            duration: 0.5,
-            ease: 'easeInOut',
+            duration: custom.duration,
+            ease: custom.ease,
+            zIndex: { duration: 0 },
         },
+        zIndex: 200,
         y: 0,
-    },
+    }),
 };
 
 interface VisualizerContainerProps {
@@ -60,6 +78,9 @@ const VisualizerContainer = memo(
     ({ children, isMobile, windowBarStyle }: VisualizerContainerProps) => {
         const hasWindowBar =
             windowBarStyle === Platform.WINDOWS || windowBarStyle === Platform.MACOS;
+        const { fullscreenTransitionDuration, fullscreenTransitionEasing } = useGeneralSettings();
+        const duration = Math.max(0, Math.min(1000, fullscreenTransitionDuration)) / 1000;
+        const ease = getMotionEasing(fullscreenTransitionEasing as FullscreenEasing);
         return (
             <motion.div
                 animate="open"
@@ -67,9 +88,9 @@ const VisualizerContainer = memo(
                     [styles.mobileContainer]: isMobile,
                     [styles.mobileContainerWithWindowBar]: isMobile && hasWindowBar,
                 })}
+                custom={{ duration, ease }}
                 exit="closed"
                 initial="closed"
-                transition={{ duration: 2 }}
                 variants={containerVariants}
             >
                 {children}

@@ -359,6 +359,24 @@ const PlayerbarSliderSchema = z.object({
 });
 
 const AudioMotionAnalyzerSettingsSchema = z.object({
+    backgroundMode: z.enum(['transparent', 'solid', 'gradient']),
+    backgroundColor: z.string(),
+    backgroundGradientStart: z.string(),
+    backgroundGradientEnd: z.string(),
+    particlesEnabled: z.boolean(),
+    particleCount: z.number().min(0).max(200),
+    particleColor: z.string(),
+    particleMovement: z.enum(['float', 'bounce', 'center-out', 'center-in']),
+    particleSpeed: z.number().min(0).max(200),
+    particleSize: z.number().min(0.5).max(5),
+    particleLayer: z.enum(['behind', 'front']),
+    bassReactive: z.boolean(),
+    pulseEnabled: z.boolean(),
+    pulseIntensity: z.number().min(0).max(2),
+    wavesEnabled: z.boolean(),
+    waveColor: z.string(),
+    waveSensitivity: z.number().min(0).max(200),
+    waveIntensity: z.number().min(0).max(2),
     alphaBars: z
         .boolean()
         .describe(
@@ -2205,6 +2223,24 @@ const initialState: SettingsState = {
         normalizationEnabled: true,
         normalizationSensitivity: 100,
         audiomotionanalyzer: {
+            backgroundMode: 'transparent',
+            backgroundColor: '#080b12',
+            backgroundGradientStart: '#101a35',
+            backgroundGradientEnd: '#05060a',
+            particlesEnabled: false,
+            particleCount: 70,
+            particleColor: '#ffffff',
+            particleMovement: 'float',
+            particleSpeed: 100,
+            particleSize: 1,
+            particleLayer: 'front',
+            bassReactive: true,
+            pulseEnabled: false,
+            pulseIntensity: 0.7,
+            wavesEnabled: false,
+            waveColor: '#66ccff',
+            waveSensitivity: 100,
+            waveIntensity: 0.8,
             alphaBars: false,
             ansiBands: false,
             barSpace: 0.7,
@@ -2977,10 +3013,43 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                                 : 'easeOutCubic';
                 }
 
+                if (version < 39) {
+                    const ama = state.visualizer.audiomotionanalyzer as typeof state.visualizer.audiomotionanalyzer & Record<string, unknown>;
+                    ama.backgroundMode ??= 'transparent';
+                    ama.backgroundColor ??= '#080b12';
+                    ama.backgroundGradientStart ??= '#101a35';
+                    ama.backgroundGradientEnd ??= '#05060a';
+                    ama.particlesEnabled ??= false;
+                    ama.particleCount ??= 70;
+                    ama.particleColor ??= '#ffffff';
+                    ama.bassReactive ??= true;
+                    ama.pulseEnabled ??= false;
+                    ama.pulseIntensity ??= 0.7;
+                    ama.wavesEnabled ??= false;
+                    ama.waveColor ??= '#66ccff';
+                    ama.waveIntensity ??= 0.8;
+                }
+
+                if (version < 40) {
+                    const ama = state.visualizer.audiomotionanalyzer as typeof state.visualizer.audiomotionanalyzer & Record<string, unknown>;
+                    ama.particleMovement ??= 'float';
+                    ama.particleSpeed ??= 100;
+                    ama.particleSize ??= 1;
+                    ama.particleLayer ??= 'front';
+                    ama.waveSensitivity ??= 100;
+                    delete ama.bloomEnabled;
+                    delete ama.bloomIntensity;
+                    delete ama.bloomColor;
+                    delete ama.particleIntensity;
+                    delete ama.additionalSpectrumEnabled;
+                    delete ama.additionalSpectrumColor;
+                    delete ama.additionalSpectrumIntensity;
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 38,
+            version: 40,
         },
     ),
 );

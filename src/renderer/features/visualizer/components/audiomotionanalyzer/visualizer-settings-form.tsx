@@ -225,18 +225,19 @@ export const VisualizerSettingsForm = () => {
                     />
                 </Stack>
             </Fieldset>
-            <SensitivitySettings />
             {visualizer.type === 'audiomotionanalyzer' && (
                 <>
                     <PresetSettings />
+                    <CustomGradientSettings />
+                    <BackgroundSettings />
                     <GeneralSettings />
-                    <ColorSettings />
+                    <WaveSettings />
+                    <ParticleSettings />
+                    <ReflexMirrorSettings />
+                    <SensitivitySettings />
+                    <LinearAmplitudeSettings />
                     <FFTSettings />
                     <FrequencySettings />
-                    <LinearAmplitudeSettings />
-                    <PeakBehaviorSettings />
-                    <RadialSpectrumSettings />
-                    <ReflexMirrorSettings />
                     <ToggleSettings />
                 </>
             )}
@@ -260,13 +261,8 @@ const VisualizerSelect = (props: SelectProps) => {
     );
 };
 
-const VisualizerSlider = (
-    props: SliderProps & {
-        label?: React.ReactNode;
-        valueLabel?: (value: number) => React.ReactNode;
-    },
-) => {
-    const { defaultValue, label, max, min, onChange, onChangeEnd, step, valueLabel, ...rest } = props;
+const VisualizerSlider = (props: SliderProps & { label?: React.ReactNode }) => {
+    const { defaultValue, label, max, min, onChange, onChangeEnd, step, ...rest } = props;
 
     const sliderRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
@@ -400,7 +396,7 @@ const VisualizerSlider = (
                     style={{ cursor: 'pointer', userSelect: 'none' }}
                     ta="center"
                 >
-                    {valueLabel ? valueLabel(value) : value.toFixed(step && step < 1 ? 1 : 0)}
+                    {value.toFixed(step && step < 1 ? 1 : 0)}
                 </Text>
             )}
         </Stack>
@@ -445,6 +441,24 @@ const PresetSettings = () => {
         if (!preset) return;
 
         const initialDefaults = {
+            backgroundMode: 'transparent' as const,
+            backgroundColor: '#080b12',
+            backgroundGradientStart: '#101a35',
+            backgroundGradientEnd: '#05060a',
+            particlesEnabled: false,
+            particleCount: 70,
+            particleColor: '#ffffff',
+            particleMovement: 'float' as const,
+            particleSpeed: 100,
+            particleSize: 1,
+            particleLayer: 'front' as const,
+            bassReactive: true,
+            pulseEnabled: false,
+            pulseIntensity: 0.7,
+            wavesEnabled: false,
+            waveColor: '#66ccff',
+            waveSensitivity: 100,
+            waveIntensity: 0.8,
             alphaBars: false,
             ansiBands: false,
             barSpace: 0.1,
@@ -573,6 +587,24 @@ const PresetSettings = () => {
 
     const getCurrentSettingsAsPresetValue = () => {
         return {
+            backgroundMode: visualizer.audiomotionanalyzer.backgroundMode,
+            backgroundColor: visualizer.audiomotionanalyzer.backgroundColor,
+            backgroundGradientStart: visualizer.audiomotionanalyzer.backgroundGradientStart,
+            backgroundGradientEnd: visualizer.audiomotionanalyzer.backgroundGradientEnd,
+            particlesEnabled: visualizer.audiomotionanalyzer.particlesEnabled,
+            particleCount: visualizer.audiomotionanalyzer.particleCount,
+            particleColor: visualizer.audiomotionanalyzer.particleColor,
+            particleMovement: visualizer.audiomotionanalyzer.particleMovement,
+            particleSpeed: visualizer.audiomotionanalyzer.particleSpeed,
+            particleSize: visualizer.audiomotionanalyzer.particleSize,
+            particleLayer: visualizer.audiomotionanalyzer.particleLayer,
+            bassReactive: visualizer.audiomotionanalyzer.bassReactive,
+            pulseEnabled: visualizer.audiomotionanalyzer.pulseEnabled,
+            pulseIntensity: visualizer.audiomotionanalyzer.pulseIntensity,
+            wavesEnabled: visualizer.audiomotionanalyzer.wavesEnabled,
+            waveColor: visualizer.audiomotionanalyzer.waveColor,
+            waveSensitivity: visualizer.audiomotionanalyzer.waveSensitivity,
+            waveIntensity: visualizer.audiomotionanalyzer.waveIntensity,
             alphaBars: visualizer.audiomotionanalyzer.alphaBars,
             ansiBands: visualizer.audiomotionanalyzer.ansiBands,
             barSpace: visualizer.audiomotionanalyzer.barSpace,
@@ -725,6 +757,24 @@ const PresetSettings = () => {
 
             // Merge with initial defaults to ensure all properties are set
             const initialDefaults = {
+                backgroundMode: 'transparent' as const,
+                backgroundColor: '#080b12',
+                backgroundGradientStart: '#101a35',
+                backgroundGradientEnd: '#05060a',
+                particlesEnabled: false,
+                particleCount: 70,
+                particleColor: '#ffffff',
+                particleLayer: 'front' as const,
+                particleSize: 1,
+                particleSpeed: 100,
+                particleMovement: 'float' as const,
+                bassReactive: true,
+                pulseEnabled: false,
+                pulseIntensity: 0.7,
+                wavesEnabled: false,
+                waveColor: '#66ccff',
+                waveSensitivity: 100,
+                waveIntensity: 0.8,
                 alphaBars: false,
                 ansiBands: false,
                 barSpace: 0.1,
@@ -1039,6 +1089,7 @@ const GeneralSettings = () => {
             }
         >
             <Stack>
+
                 <Group grow>
                     <VisualizerSelect
                         data={modeOptions}
@@ -1123,6 +1174,16 @@ const GeneralSettings = () => {
                         step={0.01}
                     />
                 </Group>
+
+                <Divider />
+                <Text size="sm" weight={600}>{t('visualizer.colors')}</Text>
+                <ColorSettings />
+                <Divider />
+                <Text size="sm" weight={600}>{t('visualizer.radialSpectrum')}</Text>
+                <RadialSpectrumSettings />
+                <Divider />
+                <Text size="sm" weight={600}>{t('visualizer.peakBehavior')}</Text>
+                <PeakBehaviorSettings />
             </Stack>
         </Fieldset>
     );
@@ -1141,6 +1202,8 @@ type StoredColorStop = {
     pos?: number;
     positionEnabled?: boolean;
 };
+
+const CustomGradientSettings = () => <CustomGradientsManager />;
 
 const CustomGradientsManager = () => {
     const { t } = useTranslation();
@@ -1402,7 +1465,7 @@ const CustomGradientsManager = () => {
         <Fieldset
             legend={
                 <Group gap="xs">
-                    {t('visualizer.customGradients')}
+                    {t('visualizer.customGradient')}
                     <ActionIcon
                         component="a"
                         href="https://audiomotion.dev/#/?id=registergradient-name-options-"
@@ -1655,64 +1718,59 @@ const ColorSettings = () => {
     );
 
     return (
-        <Fieldset legend={t('visualizer.colors')}>
-            <Stack>
-                <Group grow>
-                    <VisualizerSelect
-                        data={colorModeOptions}
-                        defaultValue={visualizer.audiomotionanalyzer.colorMode}
-                        label={t('visualizer.colorMode')}
-                        onChange={(e) =>
-                            updateProperty(
-                                'colorMode',
-                                (e || 'gradient') as 'bar-index' | 'bar-level' | 'gradient',
-                            )
-                        }
-                    />
-                    <VisualizerSelect
-                        data={allGradientOptions}
-                        defaultValue={visualizer.audiomotionanalyzer.gradient}
-                        disabled={isGradientDisabled}
-                        label={t('visualizer.gradient')}
-                        onChange={(e) =>
-                            updateProperty(
-                                'gradient',
-                                (e || 'classic') as typeof visualizer.audiomotionanalyzer.gradient,
-                            )
-                        }
-                    />
-                </Group>
-                <Group grow>
-                    <VisualizerSelect
-                        data={allGradientOptions}
-                        defaultValue={visualizer.audiomotionanalyzer.gradientLeft}
-                        disabled={isGradientLeftDisabled}
-                        label={t('visualizer.gradientLeft')}
-                        onChange={(e) =>
-                            updateProperty(
-                                'gradientLeft',
-                                (e ||
-                                    'classic') as typeof visualizer.audiomotionanalyzer.gradientLeft,
-                            )
-                        }
-                    />
-                    <VisualizerSelect
-                        data={allGradientOptions}
-                        defaultValue={visualizer.audiomotionanalyzer.gradientRight}
-                        disabled={isGradientRightDisabled}
-                        label={t('visualizer.gradientRight')}
-                        onChange={(e) =>
-                            updateProperty(
-                                'gradientRight',
-                                (e ||
-                                    'classic') as typeof visualizer.audiomotionanalyzer.gradientRight,
-                            )
-                        }
-                    />
-                </Group>
-                <CustomGradientsManager />
-            </Stack>
-        </Fieldset>
+        <Stack>
+            <Group grow>
+                <VisualizerSelect
+                    data={colorModeOptions}
+                    defaultValue={visualizer.audiomotionanalyzer.colorMode}
+                    label={t('visualizer.colorMode')}
+                    onChange={(e) =>
+                        updateProperty(
+                            'colorMode',
+                            (e || 'gradient') as 'bar-index' | 'bar-level' | 'gradient',
+                        )
+                    }
+                />
+                <VisualizerSelect
+                    data={allGradientOptions}
+                    defaultValue={visualizer.audiomotionanalyzer.gradient}
+                    disabled={isGradientDisabled}
+                    label={t('visualizer.gradient')}
+                    onChange={(e) =>
+                        updateProperty(
+                            'gradient',
+                            (e || 'classic') as typeof visualizer.audiomotionanalyzer.gradient,
+                        )
+                    }
+                />
+            </Group>
+            <Group grow>
+                <VisualizerSelect
+                    data={allGradientOptions}
+                    defaultValue={visualizer.audiomotionanalyzer.gradientLeft}
+                    disabled={isGradientLeftDisabled}
+                    label={t('visualizer.gradientLeft')}
+                    onChange={(e) =>
+                        updateProperty(
+                            'gradientLeft',
+                            (e || 'classic') as typeof visualizer.audiomotionanalyzer.gradientLeft,
+                        )
+                    }
+                />
+                <VisualizerSelect
+                    data={allGradientOptions}
+                    defaultValue={visualizer.audiomotionanalyzer.gradientRight}
+                    disabled={isGradientRightDisabled}
+                    label={t('visualizer.gradientRight')}
+                    onChange={(e) =>
+                        updateProperty(
+                            'gradientRight',
+                            (e || 'classic') as typeof visualizer.audiomotionanalyzer.gradientRight,
+                        )
+                    }
+                />
+            </Group>
+        </Stack>
     );
 };
 
@@ -1821,9 +1879,7 @@ const SensitivitySettings = () => {
                 <Group grow>
                     <VisualizerToggle
                         label={t('visualizer.normalizeVolume')}
-                        onChange={(value) =>
-                            setSettings({ visualizer: { normalizationEnabled: value } })
-                        }
+                        onChange={(value) => setSettings({ visualizer: { normalizationEnabled: value } })}
                         value={visualizer.normalizationEnabled}
                     />
                     <VisualizerSlider
@@ -1832,41 +1888,37 @@ const SensitivitySettings = () => {
                         label={t('visualizer.normalizationSensitivity')}
                         max={200}
                         min={0}
-                        onChangeEnd={(value) =>
-                            setSettings({ visualizer: { normalizationSensitivity: value } })
-                        }
+                        onChangeEnd={(value) => setSettings({ visualizer: { normalizationSensitivity: value } })}
                         step={10}
                         valueLabel={(value) => `${value}%`}
                     />
                 </Group>
-                {visualizer.type === 'audiomotionanalyzer' && (
-                    <Group grow>
-                        <VisualizerSelect
-                            data={translatedWeightingFilterOptions}
-                            defaultValue={visualizer.audiomotionanalyzer.weightingFilter}
-                            label={t('visualizer.weightingFilter')}
-                            onChange={(e) =>
-                                updateProperty('weightingFilter', e as 'A' | 'B' | 'C' | 'D' | 'Z')
-                            }
-                        />
-                        <VisualizerSlider
-                            defaultValue={visualizer.audiomotionanalyzer.minDecibels}
-                            label={t('visualizer.minimumDecibels')}
-                            max={-60}
-                            min={-120}
-                            onChangeEnd={(e) => updateProperty('minDecibels', e)}
-                            step={1}
-                        />
-                        <VisualizerSlider
-                            defaultValue={visualizer.audiomotionanalyzer.maxDecibels}
-                            label={t('visualizer.maximumDecibels')}
-                            max={0}
-                            min={-40}
-                            onChangeEnd={(e) => updateProperty('maxDecibels', e)}
-                            step={1}
-                        />
-                    </Group>
-                )}
+                <Group grow>
+                    <VisualizerSelect
+                        data={translatedWeightingFilterOptions}
+                        defaultValue={visualizer.audiomotionanalyzer.weightingFilter}
+                        label={t('visualizer.weightingFilter')}
+                        onChange={(e) =>
+                            updateProperty('weightingFilter', e as 'A' | 'B' | 'C' | 'D' | 'Z')
+                        }
+                    />
+                    <VisualizerSlider
+                        defaultValue={visualizer.audiomotionanalyzer.minDecibels}
+                        label={t('visualizer.minimumDecibels')}
+                        max={-60}
+                        min={-120}
+                        onChangeEnd={(e) => updateProperty('minDecibels', e)}
+                        step={1}
+                    />
+                    <VisualizerSlider
+                        defaultValue={visualizer.audiomotionanalyzer.maxDecibels}
+                        label={t('visualizer.maximumDecibels')}
+                        max={0}
+                        min={-40}
+                        onChangeEnd={(e) => updateProperty('maxDecibels', e)}
+                        step={1}
+                    />
+                </Group>
             </Stack>
         </Fieldset>
     );
@@ -1927,54 +1979,52 @@ const PeakBehaviorSettings = () => {
     };
 
     return (
-        <Fieldset legend={t('visualizer.peakBehavior')}>
-            <Stack>
-                <Group grow>
-                    {peakToggles.map((toggle) => (
-                        <VisualizerToggle
-                            disabled={isToggleDisabled(toggle)}
-                            key={toggle.value}
-                            label={toggle.label}
-                            onChange={(value) =>
-                                updateProperty(
-                                    toggle.value as keyof typeof visualizer.audiomotionanalyzer,
-                                    value,
-                                )
-                            }
-                            value={visualizer.audiomotionanalyzer[toggle.value]}
-                        />
-                    ))}
-                </Group>
-                <Group grow>
-                    <VisualizerSlider
-                        defaultValue={visualizer.audiomotionanalyzer.gravity}
-                        disabled={isGravityDisabled}
-                        label={t('visualizer.gravity')}
-                        max={20}
-                        min={0.1}
-                        onChangeEnd={(e) => updateProperty('gravity', e)}
+        <Stack>
+            <Group grow>
+                {peakToggles.map((toggle) => (
+                    <VisualizerToggle
+                        disabled={isToggleDisabled(toggle)}
+                        key={toggle.value}
+                        label={toggle.label}
+                        onChange={(value) =>
+                            updateProperty(
+                                toggle.value as keyof typeof visualizer.audiomotionanalyzer,
+                                value,
+                            )
+                        }
+                        value={visualizer.audiomotionanalyzer[toggle.value]}
                     />
-                    <VisualizerSlider
-                        defaultValue={visualizer.audiomotionanalyzer.peakFadeTime}
-                        disabled={isPeakFadeTimeDisabled}
-                        label={t('visualizer.peakFadeTime')}
-                        max={2000}
-                        min={0}
-                        onChangeEnd={(e) => updateProperty('peakFadeTime', e)}
-                        step={1}
-                    />
-                    <VisualizerSlider
-                        defaultValue={visualizer.audiomotionanalyzer.peakHoldTime}
-                        disabled={isPeakHoldTimeDisabled}
-                        label={t('visualizer.peakHoldTime')}
-                        max={1000}
-                        min={0}
-                        onChangeEnd={(e) => updateProperty('peakHoldTime', e)}
-                        step={1}
-                    />
-                </Group>
-            </Stack>
-        </Fieldset>
+                ))}
+            </Group>
+            <Group grow>
+                <VisualizerSlider
+                    defaultValue={visualizer.audiomotionanalyzer.gravity}
+                    disabled={isGravityDisabled}
+                    label={t('visualizer.gravity')}
+                    max={20}
+                    min={0.1}
+                    onChangeEnd={(e) => updateProperty('gravity', e)}
+                />
+                <VisualizerSlider
+                    defaultValue={visualizer.audiomotionanalyzer.peakFadeTime}
+                    disabled={isPeakFadeTimeDisabled}
+                    label={t('visualizer.peakFadeTime')}
+                    max={2000}
+                    min={0}
+                    onChangeEnd={(e) => updateProperty('peakFadeTime', e)}
+                    step={1}
+                />
+                <VisualizerSlider
+                    defaultValue={visualizer.audiomotionanalyzer.peakHoldTime}
+                    disabled={isPeakHoldTimeDisabled}
+                    label={t('visualizer.peakHoldTime')}
+                    max={1000}
+                    min={0}
+                    onChangeEnd={(e) => updateProperty('peakHoldTime', e)}
+                    step={1}
+                />
+            </Group>
+        </Stack>
     );
 };
 
@@ -1987,39 +2037,37 @@ const RadialSpectrumSettings = () => {
     const isSpinSpeedDisabled = !visualizer.audiomotionanalyzer.radial;
 
     return (
-        <Fieldset legend={t('visualizer.radialSpectrum')}>
-            <Group grow>
-                <VisualizerToggle
-                    label={t('visualizer.radial')}
-                    onChange={(value) => updateProperty('radial', value)}
-                    value={visualizer.audiomotionanalyzer.radial}
-                />
-                <VisualizerToggle
-                    disabled={isRadialInvertDisabled}
-                    label={t('visualizer.radialInvert')}
-                    onChange={(value) => updateProperty('radialInvert', value)}
-                    value={visualizer.audiomotionanalyzer.radialInvert}
-                />
-                <VisualizerSlider
-                    defaultValue={visualizer.audiomotionanalyzer.radius}
-                    disabled={isRadiusDisabled}
-                    label={t('visualizer.radius')}
-                    max={1}
-                    min={0}
-                    onChangeEnd={(e) => updateProperty('radius', e)}
-                    step={0.05}
-                />
-                <VisualizerSlider
-                    defaultValue={visualizer.audiomotionanalyzer.spinSpeed}
-                    disabled={isSpinSpeedDisabled}
-                    label={t('visualizer.spinSpeed')}
-                    max={5}
-                    min={-5}
-                    onChangeEnd={(e) => updateProperty('spinSpeed', e)}
-                    step={0.1}
-                />
-            </Group>
-        </Fieldset>
+        <Group grow>
+            <VisualizerToggle
+                label={t('visualizer.radial')}
+                onChange={(value) => updateProperty('radial', value)}
+                value={visualizer.audiomotionanalyzer.radial}
+            />
+            <VisualizerToggle
+                disabled={isRadialInvertDisabled}
+                label={t('visualizer.radialInvert')}
+                onChange={(value) => updateProperty('radialInvert', value)}
+                value={visualizer.audiomotionanalyzer.radialInvert}
+            />
+            <VisualizerSlider
+                defaultValue={visualizer.audiomotionanalyzer.radius}
+                disabled={isRadiusDisabled}
+                label={t('visualizer.radius')}
+                max={1}
+                min={0}
+                onChangeEnd={(e) => updateProperty('radius', e)}
+                step={0.05}
+            />
+            <VisualizerSlider
+                defaultValue={visualizer.audiomotionanalyzer.spinSpeed}
+                disabled={isSpinSpeedDisabled}
+                label={t('visualizer.spinSpeed')}
+                max={5}
+                min={-5}
+                onChangeEnd={(e) => updateProperty('spinSpeed', e)}
+                step={0.1}
+            />
+        </Group>
     );
 };
 
@@ -2072,6 +2120,185 @@ const ReflexMirrorSettings = () => {
     );
 };
 
+const BackgroundSettings = () => {
+    const { t } = useTranslation();
+    const { updateProperty, visualizer } = useUpdateAudioMotionAnalyzer();
+    const settings = visualizer.audiomotionanalyzer;
+
+    const backgroundModeOptions = [
+        { label: t('visualizer.options.backgroundMode.transparent'), value: 'transparent' },
+        { label: t('visualizer.options.backgroundMode.solid'), value: 'solid' },
+        { label: t('visualizer.options.backgroundMode.gradient'), value: 'gradient' },
+    ];
+
+    return (
+        <Fieldset legend={t('visualizer.backgroundMode')}>
+            <Group grow>
+                <VisualizerSelect
+                    data={backgroundModeOptions}
+                    defaultValue={settings.backgroundMode}
+                    label={t('visualizer.backgroundMode')}
+                    onChange={(value) =>
+                        updateProperty('backgroundMode', value as 'transparent' | 'solid' | 'gradient')
+                    }
+                />
+                {settings.backgroundMode === 'solid' && (
+                    <ColorInput
+                        format="hex"
+                        label={t('visualizer.backgroundColor')}
+                        onChangeEnd={(value) => updateProperty('backgroundColor', value)}
+                        value={settings.backgroundColor}
+                    />
+                )}
+                {settings.backgroundMode === 'gradient' && (
+                    <>
+                        <ColorInput
+                            format="hex"
+                            label={t('visualizer.backgroundGradientStart')}
+                            onChangeEnd={(value) => updateProperty('backgroundGradientStart', value)}
+                            value={settings.backgroundGradientStart}
+                        />
+                        <ColorInput
+                            format="hex"
+                            label={t('visualizer.backgroundGradientEnd')}
+                            onChangeEnd={(value) => updateProperty('backgroundGradientEnd', value)}
+                            value={settings.backgroundGradientEnd}
+                        />
+                    </>
+                )}
+            </Group>
+        </Fieldset>
+    );
+};
+
+const WaveSettings = () => {
+    const { t } = useTranslation();
+    const { updateProperty, visualizer } = useUpdateAudioMotionAnalyzer();
+    const settings = visualizer.audiomotionanalyzer;
+
+    return (
+        <Fieldset legend={t('visualizer.waves')}>
+            <Group grow>
+                <VisualizerToggle
+                    label={t('visualizer.waves')}
+                    onChange={(value) => updateProperty('wavesEnabled', value)}
+                    value={settings.wavesEnabled}
+                />
+                <ColorInput
+                    disabled={!settings.wavesEnabled}
+                    format="hex"
+                    label={t('visualizer.waveColor')}
+                    onChangeEnd={(value) => updateProperty('waveColor', value)}
+                    value={settings.waveColor}
+                />
+                <VisualizerSlider
+                    defaultValue={settings.waveSensitivity}
+                    disabled={!settings.wavesEnabled}
+                    label={t('visualizer.waveSensitivity')}
+                    max={200}
+                    min={0}
+                    onChangeEnd={(value) => updateProperty('waveSensitivity', value)}
+                    step={10}
+                    valueLabel={(value) => `${value}%`}
+                />
+                <VisualizerSlider
+                    defaultValue={settings.waveIntensity}
+                    disabled={!settings.wavesEnabled}
+                    label={t('visualizer.effectIntensity')}
+                    max={2}
+                    min={0}
+                    onChangeEnd={(value) => updateProperty('waveIntensity', value)}
+                    step={0.1}
+                />
+            </Group>
+        </Fieldset>
+    );
+};
+
+const ParticleSettings = () => {
+    const { t } = useTranslation();
+    const { updateProperty, visualizer } = useUpdateAudioMotionAnalyzer();
+    const settings = visualizer.audiomotionanalyzer;
+
+    const movementOptions = [
+        { label: t('visualizer.options.particleMovement.float'), value: 'float' },
+        { label: t('visualizer.options.particleMovement.bounce'), value: 'bounce' },
+        { label: t('visualizer.options.particleMovement.centerOut'), value: 'center-out' },
+        { label: t('visualizer.options.particleMovement.centerIn'), value: 'center-in' },
+    ];
+    const layerOptions = [
+        { label: t('visualizer.options.particleLayer.behind'), value: 'behind' },
+        { label: t('visualizer.options.particleLayer.front'), value: 'front' },
+    ];
+
+    return (
+        <Fieldset legend={t('visualizer.particles')}>
+            <Stack>
+                <Group grow>
+                    <VisualizerToggle
+                        label={t('visualizer.particles')}
+                        onChange={(value) => updateProperty('particlesEnabled', value)}
+                        value={settings.particlesEnabled}
+                    />
+                    <ColorInput
+                        disabled={!settings.particlesEnabled}
+                        format="hex"
+                        label={t('visualizer.particleColor')}
+                        onChangeEnd={(value) => updateProperty('particleColor', value)}
+                        value={settings.particleColor}
+                    />
+                    <VisualizerSlider
+                        defaultValue={settings.particleCount}
+                        disabled={!settings.particlesEnabled}
+                        label={t('visualizer.particleCount')}
+                        max={200}
+                        min={0}
+                        onChangeEnd={(value) => updateProperty('particleCount', value)}
+                        step={10}
+                    />
+                </Group>
+                <Group grow>
+                    <VisualizerSelect
+                        data={movementOptions}
+                        defaultValue={settings.particleMovement}
+                        disabled={!settings.particlesEnabled}
+                        label={t('visualizer.particleMovement')}
+                        onChange={(value) =>
+                            updateProperty('particleMovement', value as 'float' | 'bounce' | 'center-out' | 'center-in')
+                        }
+                    />
+                    <VisualizerSlider
+                        defaultValue={settings.particleSpeed}
+                        disabled={!settings.particlesEnabled}
+                        label={t('visualizer.particleSpeed')}
+                        max={200}
+                        min={0}
+                        onChangeEnd={(value) => updateProperty('particleSpeed', value)}
+                        step={10}
+                        valueLabel={(value) => `${value}%`}
+                    />
+                    <VisualizerSlider
+                        defaultValue={settings.particleSize}
+                        disabled={!settings.particlesEnabled}
+                        label={t('visualizer.particleSize')}
+                        max={5}
+                        min={0.5}
+                        onChangeEnd={(value) => updateProperty('particleSize', value)}
+                        step={0.5}
+                    />
+                    <VisualizerSelect
+                        data={layerOptions}
+                        defaultValue={settings.particleLayer}
+                        disabled={!settings.particlesEnabled}
+                        label={t('visualizer.particleLayer')}
+                        onChange={(value) => updateProperty('particleLayer', value as 'behind' | 'front')}
+                    />
+                </Group>
+            </Stack>
+        </Fieldset>
+    );
+};
+
 const ToggleSettings = () => {
     const { t } = useTranslation();
     const { updateProperty, visualizer } = useUpdateAudioMotionAnalyzer();
@@ -2091,6 +2318,8 @@ const ToggleSettings = () => {
             { label: t('visualizer.showScaleX'), value: 'showScaleX' },
             { label: t('visualizer.noteLabels'), value: 'noteLabels' },
             { label: t('visualizer.showScaleY'), value: 'showScaleY' },
+            { label: t('visualizer.bassReactive'), value: 'bassReactive' },
+            { label: t('visualizer.pulse'), value: 'pulseEnabled' },
         ],
         [t],
     );
@@ -2129,6 +2358,17 @@ const ToggleSettings = () => {
                         }
                     />
                 ))}
+            </Group>
+            <Group grow>
+                <VisualizerSlider
+                    defaultValue={visualizer.audiomotionanalyzer.pulseIntensity}
+                    disabled={!visualizer.audiomotionanalyzer.pulseEnabled}
+                    label={t('visualizer.effectIntensity')}
+                    max={2}
+                    min={0}
+                    onChangeEnd={(value) => updateProperty('pulseIntensity', value)}
+                    step={0.1}
+                />
             </Group>
         </Fieldset>
     );

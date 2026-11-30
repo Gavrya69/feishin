@@ -1,10 +1,11 @@
-import { createRef, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import styles from './visualizer.module.css';
 
+import { createVisualizerAudioPipeline, type VisualizerAudioPipeline } from '/@/renderer/features/visualizer/utils/audio-pipeline';
+
 import { useWebAudio } from '/@/renderer/features/player/hooks/use-webaudio';
 import { getVisualizerAudioNodes } from '/@/renderer/features/player/utils/get-visualizer-audio-nodes';
-import { createNormalizedVisualizerAudio } from '/@/renderer/features/visualizer/components/normalized-visualizer-audio';
 import { openVisualizerSettingsModal } from '/@/renderer/features/player/utils/open-visualizer-settings-modal';
 import { ComponentErrorBoundary } from '/@/renderer/features/shared/components/component-error-boundary';
 import {
@@ -24,9 +25,6 @@ import { Group } from '/@/shared/components/group/group';
 import { Text } from '/@/shared/components/text/text';
 import { PlayerStatus, PlayerType } from '/@/shared/types/types';
 
-// Ignore presets that are erroring out
-const IGNORED_PRESETS = ['Flexi + Martin - astral projection'];
-
 type ButterchurnVisualizer = {
     connectAudio: (audioNode: AudioNode) => void;
     loadPreset: (preset: any, blendTime: number) => void;
@@ -34,42 +32,20 @@ type ButterchurnVisualizer = {
     setRendererSize: (width: number, height: number) => void;
 };
 
-export function getButterchurnPresetOptions(presets: Record<string, string>) {
-    if (!presets) return [];
-    return Object.fromEntries(
-        Object.entries(presets).filter(([preset]) => !IGNORED_PRESETS.includes(preset)),
-    );
+// Встроенная коллекция отключена. Позже здесь будет загрузка пользовательских JSON.
+export function getButterchurnPresetOptions(presets: Record<string, any>) {
+    return presets ?? {};
 }
 
-// Merges every non-image preset bundle shipped in butterchurn-presets (base, extra,
-// md1). Skips image.js/imageData.js on purpose since those presets
-// depend on separate texture data and are more likely to break/require extra wiring.
-let mergedPresetsCache: null | Record<string, any> = null;
-
 export async function loadAllButterchurnPresets(): Promise<Record<string, any>> {
-    if (mergedPresetsCache) return mergedPresetsCache;
-
-    const [base, extra, md1] = await Promise.all([
-        import('butterchurn-presets/dist/base.js'),
-        import('butterchurn-presets/dist/extra.js'),
-        import('butterchurn-presets/dist/md1.js'),
-    ]);
-
-    const presets = {
-        ...base.default,
-        ...extra.default,
-        ...md1.default,
-    };
-
-    mergedPresetsCache = presets;
-
-    return presets;
+    return {};
 }
 
 const VisualizerInner = () => {
     const { webAudio } = useWebAudio();
-    const canvasRef = createRef<HTMLCanvasElement>();
-    const containerRef = createRef<HTMLDivElement>();
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const containerRef = useRef<HTMLDivElement>(null);
+    const audioPipelineRef = useRef<VisualizerAudioPipeline | undefined>(undefined);
     const visualizerRef = useRef<ButterchurnVisualizer | undefined>(undefined);
     const isInitializedRef = useRef(false);
     const [isVisualizerReady, setIsVisualizerReady] = useState(false);
@@ -84,17 +60,19 @@ const VisualizerInner = () => {
     const initialPresetLoadedRef = useRef(false);
     const butterchurnSettings = useButterchurnSettings();
     const opacity = useSettingsStore((store) => store.visualizer.butterchurn.opacity);
-    const normalizationEnabled = useSettingsStore((store) => store.visualizer.normalizationEnabled);
-    const normalizationSensitivity = useSettingsStore(
-        (store) => store.visualizer.normalizationSensitivity,
-    );
-    const normalizedAudioRef = useRef<
-        ReturnType<typeof createNormalizedVisualizerAudio> | undefined
-    >(undefined);
     const playbackType = usePlaybackType();
     const { setSettings } = useSettingsStoreActions();
     const playerStatus = usePlayerStatus();
     const isPlaying = playerStatus === PlayerStatus.PLAYING;
+    const normalizationEnabled = useSettingsStore((store) => store.visualizer.normalizationEnabled);
+    const normalizationSensitivity = useSettingsStore((store) => store.visualizer.normalizationSensitivity);
+
+    useEffect(() => {
+        audioPipelineRef.current?.setOptions({
+            normalizationEnabled,
+            sensitivity: normalizationSensitivity,
+        });
+    }, [normalizationEnabled, normalizationSensitivity]);
     const [resumeInitGeneration, setResumeInitGeneration] = useState(0);
     const wasPlayingRef = useRef(false);
     const isFirstMountRef = useRef(true);
@@ -105,15 +83,11 @@ const VisualizerInner = () => {
 
         const loadLibraries = async () => {
             try {
-                const [butterchurnModule, mergedPresets] = await Promise.all([
-                    import('butterchurn'),
-                    loadAllButterchurnPresets(),
-                ]);
+                const butterchurnModule = await import('butterchurn');
 
                 if (isMounted) {
                     butterchurnRef.current = butterchurnModule.default;
-                    butterchurnPresetsRef.current = getButterchurnPresetOptions(mergedPresets);
-
+                    butterchurnPresetsRef.current = {};
                     setLibrariesLoaded(true);
                 }
             } catch (error) {
@@ -148,7 +122,7 @@ const VisualizerInner = () => {
         prevPlaybackTypeRef.current = playbackType;
     }, [playbackType, isPlaying]);
 
-    const cleanupVisualizer = useCallback(() => {
+    const cleanupVisualizer = (updateState = true) => {
         if (animationFrameRef.current) {
             cancelAnimationFrame(animationFrameRef.current);
             animationFrameRef.current = undefined;
@@ -169,20 +143,15 @@ const VisualizerInner = () => {
             resizeObserverRef.current = undefined;
         }
 
-        normalizedAudioRef.current?.destroy();
-        normalizedAudioRef.current = undefined;
         visualizerRef.current = undefined;
+        if (audioPipelineRef.current) {
+            audioPipelineRef.current.destroy();
+            audioPipelineRef.current = undefined;
+        }
         isInitializedRef.current = false;
         initialPresetLoadedRef.current = false;
-        setIsVisualizerReady(false);
-    }, []);
-
-    // Пересоздаём аудиоветку визуализатора при изменении нормализации.
-    useEffect(() => {
-        if (!isInitializedRef.current) return;
-        cleanupVisualizer();
-        setResumeInitGeneration((generation) => generation + 1);
-    }, [cleanupVisualizer, normalizationEnabled, normalizationSensitivity]);
+        if (updateState) setIsVisualizerReady(false);
+    };
 
     // Initialize butterchurn instance
     useEffect(() => {
@@ -246,14 +215,15 @@ const VisualizerInner = () => {
                     width,
                 }) as ButterchurnVisualizer;
 
-                const normalizedAudio = createNormalizedVisualizerAudio(
-                    context,
-                    nodes,
-                    normalizationEnabled,
-                    normalizationSensitivity,
-                );
-                normalizedAudioRef.current = normalizedAudio;
-                for (const node of normalizedAudio.nodes) {
+                const currentSettings = useSettingsStore.getState().visualizer;
+                const audioPipeline = createVisualizerAudioPipeline(context, nodes, {
+                    normalizationEnabled: currentSettings.normalizationEnabled,
+                    sensitivity: currentSettings.normalizationSensitivity,
+                });
+                audioPipelineRef.current?.destroy();
+                audioPipelineRef.current = audioPipeline;
+
+                for (const node of audioPipeline.inputs) {
                     butterchurnInstance.connectAudio(node);
                 }
 
@@ -264,21 +234,22 @@ const VisualizerInner = () => {
                 console.error('Failed to create butterchurn visualizer:', error);
                 isInitializedRef.current = false;
                 visualizerRef.current = undefined;
+                if (audioPipelineRef.current) {
+                    audioPipelineRef.current.destroy();
+                    audioPipelineRef.current = undefined;
+                }
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [
-        webAudio,
-        playbackType,
-        librariesLoaded,
-        resumeInitGeneration,
-        normalizationEnabled,
-        normalizationSensitivity,
-    ]);
+    }, [webAudio, playbackType, librariesLoaded, resumeInitGeneration]);
 
     useEffect(() => {
-        // Cleanup on unmount or when webAudio changes
-        cleanupVisualizer();
+        // Cleanup the previous audio graph before the new playback graph is initialized.
+        return () => {
+            cleanupVisualizer();
+        };
+        // cleanupVisualizer uses refs and stable React setters.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [webAudio, playbackType]);
 
     // Kill visualizer after 5 seconds of pause
@@ -342,7 +313,7 @@ const VisualizerInner = () => {
         };
     }, [isVisualizerReady, canvasRef, containerRef]);
 
-    // Load initial preset when visualizer is ready
+    // Загрузить первый доступный пресет, если пользовательская коллекция подключена
     useEffect(() => {
         const visualizer = visualizerRef.current;
         if (!visualizer || !isVisualizerReady || initialPresetLoadedRef.current || !librariesLoaded)

@@ -1,13 +1,17 @@
-import { createRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import styles from './visualizer.module.css';
 
+import {
+    createVisualizerAudioPipeline,
+    type VisualizerAudioPipeline,
+} from '/@/renderer/features/visualizer/utils/audio-pipeline';
+
 import { useWebAudio } from '/@/renderer/features/player/hooks/use-webaudio';
 import { getVisualizerAudioNodes } from '/@/renderer/features/player/utils/get-visualizer-audio-nodes';
-import { createNormalizedVisualizerAudio } from '/@/renderer/features/visualizer/components/normalized-visualizer-audio';
 import { openVisualizerSettingsModal } from '/@/renderer/features/player/utils/open-visualizer-settings-modal';
 import { ComponentErrorBoundary } from '/@/renderer/features/shared/components/component-error-boundary';
-import { useAccent, usePlaybackType, useSettingsStore } from '/@/renderer/store';
+import { usePlaybackType, useSettingsStore } from '/@/renderer/store';
 import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
@@ -19,24 +23,26 @@ import { PlayerStatus, PlayerType } from '/@/shared/types/types';
 
 const VisualizerInner = () => {
     const { webAudio } = useWebAudio();
-    const canvasRef = createRef<HTMLDivElement>();
-    const accent = useAccent();
+    const canvasRef = useRef<HTMLDivElement>(null);
+    const visualizerRootRef = useRef<HTMLDivElement>(null);
+    const effectsCanvasRef = useRef<HTMLCanvasElement>(null);
+    const particlesCanvasRef = useRef<HTMLCanvasElement>(null);
+    const audioPipelineRef = useRef<VisualizerAudioPipeline | undefined>(undefined);
     const visualizer = useSettingsStore((store) => store.visualizer);
     const playbackType = usePlaybackType();
     const opacity = useSettingsStore((store) => store.visualizer.audiomotionanalyzer.opacity);
     const normalizationEnabled = useSettingsStore((store) => store.visualizer.normalizationEnabled);
-    const normalizationSensitivity = useSettingsStore(
-        (store) => store.visualizer.normalizationSensitivity,
-    );
+    const normalizationSensitivity = useSettingsStore((store) => store.visualizer.normalizationSensitivity);
     const [motion, setMotion] = useState<any>();
     const [libraryLoaded, setLibraryLoaded] = useState(false);
     const AudioMotionAnalyzerRef = useRef<any>(null);
-    const normalizedAudioRef = useRef<
-        ReturnType<typeof createNormalizedVisualizerAudio> | undefined
-    >(undefined);
     const pauseTimerRef = useRef<NodeJS.Timeout | undefined>(undefined);
     const playerStatus = usePlayerStatus();
     const isPlaying = playerStatus === PlayerStatus.PLAYING;
+    const amaSettings =
+        visualizer.type === 'audiomotionanalyzer' ? visualizer.audiomotionanalyzer : undefined;
+    const amaSettingsRef = useRef(amaSettings);
+    amaSettingsRef.current = amaSettings;
 
     useEffect(() => {
         let isMounted = true;
@@ -247,6 +253,13 @@ const VisualizerInner = () => {
             const AudioMotionAnalyzer = AudioMotionAnalyzerRef.current;
             if (!AudioMotionAnalyzer) return;
 
+            const audioPipeline = createVisualizerAudioPipeline(context, inputNodes, {
+                normalizationEnabled,
+                sensitivity: normalizationSensitivity,
+            });
+            audioPipelineRef.current?.destroy();
+            audioPipelineRef.current = audioPipeline;
+
             // Reset gradients registered flag on new instance
             setGradientsRegistered(false);
 
@@ -267,23 +280,29 @@ const VisualizerInner = () => {
                 }
             }
 
-            audioMotion = new AudioMotionAnalyzer(canvasRef.current, {
-                ...initOptions,
-                audioCtx: context,
-            });
+            try {
+                audioMotion = new AudioMotionAnalyzer(canvasRef.current, {
+                    ...initOptions,
+                    audioCtx: context,
+                });
 
-            // Register custom gradients (this will set gradientsRegistered to true)
-            registerCustomGradients(audioMotion);
+                // Register custom gradients (this will set gradientsRegistered to true).
+                registerCustomGradients(audioMotion);
 
-            setMotion(audioMotion);
-            normalizedAudioRef.current?.destroy();
-            normalizedAudioRef.current = createNormalizedVisualizerAudio(
-                context,
-                inputNodes,
-                normalizationEnabled,
-                normalizationSensitivity,
-            );
-            for (const node of normalizedAudioRef.current.nodes) audioMotion.connectInput(node);
+                for (const node of audioPipeline.inputs) audioMotion.connectInput(node);
+                setMotion(audioMotion);
+            } catch (error) {
+                console.error('Failed to create AudioMotion Analyzer visualizer:', error);
+                try {
+                    audioMotion?.destroy();
+                } catch {
+                    // Ignore partially initialized instances.
+                }
+                audioPipeline.destroy();
+                if (audioPipelineRef.current === audioPipeline) {
+                    audioPipelineRef.current = undefined;
+                }
+            }
         }
 
         return () => {
@@ -293,33 +312,17 @@ const VisualizerInner = () => {
                 } catch {
                     // ignore (e.g. already destroyed by idle timer)
                 }
+                if (audioPipelineRef.current) {
+                    audioPipelineRef.current.destroy();
+                    audioPipelineRef.current = undefined;
+                }
                 setMotion(undefined);
             }
         };
-    }, [
-        accent,
-        canvasRef,
-        registerCustomGradients,
-        playbackType,
-        webAudio,
-        visualizer,
-        options,
-        isCustomGradient,
-        motion,
-        libraryLoaded,
-        isPlaying,
-        normalizationEnabled,
-        normalizationSensitivity,
-    ]);
-
-    // Уничтожаем отдельную аудиоветку только при смене источника/настроек или размонтировании.
-    useEffect(
-        () => () => {
-            normalizedAudioRef.current?.destroy();
-            normalizedAudioRef.current = undefined;
-        },
-        [webAudio, playbackType, normalizationEnabled, normalizationSensitivity],
-    );
+        // Setting changes are applied by motion.setOptions() below; they should not
+        // destroy and recreate the analyzer or its audio pipeline.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [playbackType, webAudio, motion, libraryLoaded, isPlaying]);
 
     // Kill visualizer after 5 seconds of pause
     useEffect(() => {
@@ -375,7 +378,241 @@ const VisualizerInner = () => {
         }
     }, [motion, options]);
 
-    return <div className={styles.visualizer} ref={canvasRef} style={{ opacity }} />;
+    // Keep normalization and sensitivity live without changing the source playback graph.
+    useEffect(() => {
+        audioPipelineRef.current?.setOptions({
+            normalizationEnabled,
+            sensitivity: normalizationSensitivity,
+        });
+    }, [normalizationEnabled, normalizationSensitivity]);
+
+    // Draw the waveform and particles on separate canvases so particles can sit
+    // either behind or in front of the AudioMotion spectrum independently.
+    useEffect(() => {
+        const effectsCanvas = effectsCanvasRef.current;
+        const particlesCanvas = particlesCanvasRef.current;
+        const root = visualizerRootRef.current;
+        const analyzer = audioPipelineRef.current?.analyzer;
+        if (!effectsCanvas || !particlesCanvas || !root || !analyzer) return;
+
+        const effectsContext = effectsCanvas.getContext('2d');
+        const particlesContext = particlesCanvas.getContext('2d');
+        if (!effectsContext || !particlesContext) return;
+
+        const initialSettings = amaSettingsRef.current;
+        if (!initialSettings) return;
+
+        type Particle = { x: number; y: number; vx: number; vy: number; size: number };
+        const particles: Particle[] = [];
+        const ensureParticleCount = (count: number) => {
+            while (particles.length < count) {
+                const angle = Math.random() * Math.PI * 2;
+                particles.push({
+                    x: Math.random(),
+                    y: Math.random(),
+                    vx: Math.cos(angle),
+                    vy: Math.sin(angle),
+                    size: 0.8 + Math.random() * 1.4,
+                });
+            }
+            if (particles.length > count) particles.length = count;
+        };
+        ensureParticleCount(initialSettings.particlesEnabled ? Math.round(initialSettings.particleCount) : 0);
+
+        const frequencyData = new Uint8Array(analyzer.frequencyBinCount);
+        const waveformData = new Uint8Array(analyzer.fftSize);
+        let frame = 0;
+        let lastTimestamp = 0;
+        let lastRenderedTimestamp = 0;
+        let width = 0;
+        let height = 0;
+
+        const resize = () => {
+            const bounds = root.getBoundingClientRect();
+            const dpr = Math.max(1, window.devicePixelRatio || 1);
+            width = bounds.width;
+            height = bounds.height;
+
+            for (const canvas of [effectsCanvas, particlesCanvas]) {
+                canvas.width = Math.max(1, Math.round(width * dpr));
+                canvas.height = Math.max(1, Math.round(height * dpr));
+                canvas.style.width = '100%';
+                canvas.style.height = '100%';
+            }
+
+            effectsContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+            particlesContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+        };
+        resize();
+        const observer = new ResizeObserver(resize);
+        observer.observe(root);
+
+        const mainCanvas = () =>
+            Array.from(root.querySelectorAll('canvas')).find(
+                (candidate) => candidate !== effectsCanvas && candidate !== particlesCanvas,
+            );
+
+        const draw = (timestamp: number) => {
+            const settings = amaSettingsRef.current;
+            if (!settings) return;
+
+            // Use the same FPS cap as AudioMotion for every custom Canvas effect.
+            const frameInterval = settings.maxFPS > 0 ? 1000 / settings.maxFPS : 0;
+            if (frameInterval > 0 && lastRenderedTimestamp > 0 && timestamp - lastRenderedTimestamp < frameInterval) {
+                frame = requestAnimationFrame(draw);
+                return;
+            }
+
+            if (width <= 0 || height <= 0) {
+                frame = requestAnimationFrame(draw);
+                return;
+            }
+
+            const delta = lastTimestamp ? Math.min((timestamp - lastTimestamp) / 16.67, 3) : 1;
+            lastTimestamp = timestamp;
+            lastRenderedTimestamp = timestamp;
+            analyzer.getByteFrequencyData(frequencyData);
+            analyzer.getByteTimeDomainData(waveformData);
+
+            let bassTotal = 0;
+            const bassBins = Math.max(1, Math.floor(frequencyData.length * 0.02));
+            for (let i = 0; i < bassBins; i++) bassTotal += frequencyData[i];
+            const bass = bassTotal / bassBins / 255;
+            let total = 0;
+            for (let i = 0; i < frequencyData.length; i++) total += frequencyData[i];
+            const overall = frequencyData.length ? total / frequencyData.length / 255 : 0;
+            const energy = settings.bassReactive ? bass : overall;
+
+            effectsContext.clearRect(0, 0, width, height);
+            particlesContext.clearRect(0, 0, width, height);
+            particlesCanvas.style.zIndex = settings.particleLayer === 'behind' ? '0' : '2';
+
+            if (settings.particlesEnabled) {
+                ensureParticleCount(Math.round(settings.particleCount));
+                particlesContext.fillStyle = settings.particleColor;
+                particlesContext.globalAlpha = Math.min(1, 0.35 + energy * 0.65);
+                const speed = 0.0015 * (settings.particleSpeed / 100) * (1 + energy * 2);
+
+                for (const particle of particles) {
+                    const mode = settings.particleMovement;
+                    if (speed > 0) {
+                        if (mode === 'center-out') {
+                            const dx = particle.x - 0.5;
+                            const dy = particle.y - 0.5;
+                            const distance = Math.hypot(dx, dy);
+                            particle.x += (distance < 0.01 ? particle.vx : dx / distance) * speed * delta;
+                            particle.y += (distance < 0.01 ? particle.vy : dy / distance) * speed * delta;
+                            if (particle.x < 0 || particle.x > 1 || particle.y < 0 || particle.y > 1) {
+                                particle.x = 0.5;
+                                particle.y = 0.5;
+                                const angle = Math.random() * Math.PI * 2;
+                                particle.vx = Math.cos(angle);
+                                particle.vy = Math.sin(angle);
+                            }
+                        } else if (mode === 'center-in') {
+                            const dx = 0.5 - particle.x;
+                            const dy = 0.5 - particle.y;
+                            const distance = Math.hypot(dx, dy);
+                            if (distance < 0.025) {
+                                const edge = Math.floor(Math.random() * 4);
+                                if (edge === 0) { particle.x = Math.random(); particle.y = 0; }
+                                else if (edge === 1) { particle.x = 1; particle.y = Math.random(); }
+                                else if (edge === 2) { particle.x = Math.random(); particle.y = 1; }
+                                else { particle.x = 0; particle.y = Math.random(); }
+                            } else {
+                                particle.x += (dx / distance) * speed * delta;
+                                particle.y += (dy / distance) * speed * delta;
+                            }
+                        } else {
+                            particle.x += particle.vx * speed * delta;
+                            particle.y += particle.vy * speed * delta;
+                            if (mode === 'bounce') {
+                                if (particle.x < 0 || particle.x > 1) particle.vx *= -1;
+                                if (particle.y < 0 || particle.y > 1) particle.vy *= -1;
+                                particle.x = Math.max(0, Math.min(1, particle.x));
+                                particle.y = Math.max(0, Math.min(1, particle.y));
+                            } else {
+                                if (particle.x < 0) particle.x = 1;
+                                if (particle.x > 1) particle.x = 0;
+                                if (particle.y < 0) particle.y = 1;
+                                if (particle.y > 1) particle.y = 0;
+                            }
+                        }
+                    }
+
+                    particlesContext.beginPath();
+                    particlesContext.arc(
+                        particle.x * width,
+                        particle.y * height,
+                        particle.size * settings.particleSize * (0.7 + energy * 0.6),
+                        0,
+                        Math.PI * 2,
+                    );
+                    particlesContext.fill();
+                }
+                particlesContext.globalAlpha = 1;
+            }
+
+            if (settings.wavesEnabled) {
+                const centerY = height * 0.5;
+                const sensitivity = settings.waveSensitivity / 100;
+                const amplitude = height * 0.12 * settings.waveIntensity * sensitivity * (0.25 + energy * 1.75);
+                effectsContext.strokeStyle = settings.waveColor;
+                effectsContext.lineWidth = 1.5;
+                effectsContext.globalAlpha = 0.8;
+                effectsContext.beginPath();
+                for (let i = 0; i < waveformData.length; i++) {
+                    const x = (i / (waveformData.length - 1)) * width;
+                    const y = centerY + ((waveformData[i] - 128) / 128) * amplitude;
+                    if (i === 0) effectsContext.moveTo(x, y);
+                    else effectsContext.lineTo(x, y);
+                }
+                effectsContext.stroke();
+                effectsContext.globalAlpha = 1;
+            }
+
+            const brightness = settings.pulseEnabled
+                ? 1 + (settings.bassReactive ? bass : overall) * settings.pulseIntensity * 0.65
+                : 1;
+            const targetCanvas = mainCanvas();
+            if (targetCanvas) {
+                targetCanvas.style.filter = settings.pulseEnabled ? `brightness(${brightness.toFixed(3)})` : '';
+            }
+
+            if (settings.particlesEnabled || settings.wavesEnabled || settings.pulseEnabled) {
+                frame = requestAnimationFrame(draw);
+            }
+        };
+
+        particlesCanvas.style.zIndex = initialSettings.particleLayer === 'behind' ? '0' : '2';
+        if (initialSettings.particlesEnabled || initialSettings.wavesEnabled || initialSettings.pulseEnabled) {
+            frame = requestAnimationFrame(draw);
+        }
+
+        return () => {
+            cancelAnimationFrame(frame);
+            observer.disconnect();
+            const currentCanvas = mainCanvas();
+            if (currentCanvas) currentCanvas.style.filter = '';
+            effectsContext.clearRect(0, 0, width, height);
+            particlesContext.clearRect(0, 0, width, height);
+        };
+    }, [motion, amaSettings?.particlesEnabled, amaSettings?.wavesEnabled, amaSettings?.pulseEnabled]);
+
+    const background =
+        amaSettings?.backgroundMode === 'solid'
+            ? amaSettings.backgroundColor
+            : amaSettings?.backgroundMode === 'gradient'
+              ? `linear-gradient(180deg, ${amaSettings.backgroundGradientStart}, ${amaSettings.backgroundGradientEnd})`
+              : 'transparent';
+
+    return (
+        <div className={styles.visualizer} ref={visualizerRootRef} style={{ background, opacity }}>
+            <div className={styles.audioMotionHost} ref={canvasRef} />
+            <canvas aria-hidden="true" className={styles.particlesCanvas} ref={particlesCanvasRef} />
+            <canvas aria-hidden="true" className={styles.effectsCanvas} ref={effectsCanvasRef} />
+        </div>
+    );
 };
 
 export const Visualizer = () => {

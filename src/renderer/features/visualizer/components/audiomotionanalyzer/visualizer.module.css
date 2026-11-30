@@ -6,14 +6,7 @@
     max-height: 100%;
     margin: auto;
     overflow: hidden;
-
-    canvas {
-        width: 100%;
-        max-width: 100%;
-        max-height: 100%;
-        margin: auto;
-    }
-
+    isolation: isolate;
 }
 
 .icon-group {
@@ -30,9 +23,46 @@
 }
 
 .visualizer {
+    position: relative;
     width: 100%;
     max-width: 100%;
     height: 100%;
     max-height: 100%;
     overflow: hidden;
+}
+
+.audio-motion-host {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+
+.audio-motion-host canvas {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    max-height: 100%;
+    margin: auto;
+}
+
+.particles-canvas,
+.effects-canvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.particles-canvas {
+    z-index: 0;
+}
+
+.effects-canvas {
+    z-index: 3;
 }

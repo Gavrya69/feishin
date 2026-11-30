@@ -1618,12 +1618,50 @@
         "c": "C",
         "d": "D",
         "z": "Z"
+      },
+      "backgroundMode": {
+        "transparent": "Прозрачный",
+        "solid": "Сплошной цвет",
+        "gradient": "Градиент"
+      },
+      "particleMovement": {
+        "float": "Свободное движение",
+        "bounce": "Отскок от краёв",
+        "centerOut": "Из центра наружу",
+        "centerIn": "К центру"
+      },
+      "particleLayer": {
+        "behind": "За спектром",
+        "front": "Перед спектром"
       }
     },
     "normalization": "Нормализация громкости",
     "normalizeVolume": "Нормализовать уровень громкости",
     "normalizationSensitivity": "Чувствительность нормализации",
-    "normalizationDescription": "Компенсирует изменение громкости плеера. Чувствительность регулирует силу нормализации (0–200%)."
+    "normalizationDescription": "Компенсирует изменение громкости плеера. Чувствительность регулирует силу нормализации (0–200%).",
+    "volumeNormalization": "Нормализация громкости",
+    "ignoreTrackVolume": "Не учитывать громкость трека",
+    "visualizationSensitivity": "Чувствительность визуализации",
+    "volumeNormalizationDescription": "Автоматически компенсирует изменение уровня входящего сигнала. Тишина не усиливается.",
+    "backgroundMode": "Фон",
+    "backgroundColor": "Цвет фона",
+    "backgroundGradientStart": "Начало градиента",
+    "backgroundGradientEnd": "Конец градиента",
+    "particles": "Частицы",
+    "particleCount": "Количество частиц",
+    "particleColor": "Цвет частиц",
+    "bassReactive": "Реакция на басы",
+    "bassReactiveDescription": "Использует энергию низких частот для управления частицами, волнами и пульсацией.",
+    "pulse": "Пульсация",
+    "waves": "Волны",
+    "waveColor": "Цвет волны",
+    "effectIntensity": "Интенсивность",
+    "customGradient": "Пользовательский градиент",
+    "waveSensitivity": "Чувствительность",
+    "particleMovement": "Тип движения",
+    "particleSpeed": "Скорость",
+    "particleSize": "Размер",
+    "particleLayer": "Относительно спектра"
   },
   "dragDropZone": {
     "error_oneFileOnly": "Пожалуйста, выберите только один файл",
