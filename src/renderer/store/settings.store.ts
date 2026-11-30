@@ -472,7 +472,7 @@ const ButterchurnSettingsSchema = z.object({
 
 const VisualizerSettingsSchema = z.object({
     normalizationEnabled: z.boolean(),
-    normalizationSensitivity: z.number().min(1).max(100),
+    normalizationSensitivity: z.number().min(0).max(200),
     audiomotionanalyzer: AudioMotionAnalyzerSettingsSchema,
     butterchurn: ButterchurnSettingsSchema,
     type: z.enum(['audiomotionanalyzer', 'butterchurn']),
@@ -536,7 +536,8 @@ export const GeneralSettingsSchema = z.object({
     followCurrentSong: z.boolean(),
     followSystemTheme: z.boolean(),
     fullscreenAutoOpenTimeout: z.number().min(0).max(120),
-    fullscreenTransitionDuration: z.number().min(100).max(1500),
+    fullscreenTransitionDuration: z.number().int().min(0).max(1000),
+    fullscreenTransitionEasing: z.enum(['linear', 'easeInQuad', 'easeOutQuad', 'easeInCubic', 'easeOutCubic']),
     genreTarget: GenreTargetSchema,
     homeFeature: z.boolean(),
     homeFeatureStyle: z.nativeEnum(HomeFeatureStyle),
@@ -1387,6 +1388,7 @@ const initialState: SettingsState = {
         pathReplaceWith: '',
         playButtonBehavior: Play.NOW,
         fullscreenTransitionDuration: 500,
+        fullscreenTransitionEasing: 'easeOutCubic',
         playerbarOpenDrawer: true,
         playerbarSlider: {
             barAlign: BarAlign.CENTER,
@@ -2201,7 +2203,7 @@ const initialState: SettingsState = {
     },
     visualizer: {
         normalizationEnabled: true,
-        normalizationSensitivity: 50,
+        normalizationSensitivity: 100,
         audiomotionanalyzer: {
             alphaBars: false,
             ansiBands: false,
@@ -2946,10 +2948,39 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     state.visualizer.normalizationSensitivity ??= 50;
                 }
 
+                if (version < 36) {
+                    // Сохраняем прежнюю силу нормализации при переходе с диапазона 1–100 на 0–200.
+                    const oldSensitivity = state.visualizer.normalizationSensitivity ?? 50;
+                    state.visualizer.normalizationSensitivity = Math.min(
+                        200,
+                        Math.max(0, Math.round((oldSensitivity * 2) / 10) * 10),
+                    );
+                    const oldDuration = state.general.fullscreenTransitionDuration ?? 500;
+                    state.general.fullscreenTransitionDuration = Math.round(
+                        Math.min(1000, Math.max(0, oldDuration)) / 50,
+                    ) * 50;
+                }
+
+                if (version < 37) {
+                    state.general.fullscreenTransitionEasing ??= 'easeOutCubic';
+                }
+
+                if (version < 38) {
+                    const oldEasing = state.general.fullscreenTransitionEasing as string | undefined;
+                    state.general.fullscreenTransitionEasing =
+                        oldEasing === 'linear'
+                            ? 'linear'
+                            : oldEasing === 'easeIn' || oldEasing === 'easeInCubic'
+                              ? 'easeInCubic'
+                              : oldEasing === 'easeOutQuad' || oldEasing === 'easeInQuad'
+                                ? oldEasing
+                                : 'easeOutCubic';
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 35,
+            version: 38,
         },
     ),
 );

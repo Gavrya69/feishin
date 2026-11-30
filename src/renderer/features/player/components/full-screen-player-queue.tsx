@@ -7,7 +7,7 @@ import styles from './full-screen-player-queue.module.css';
 
 import { Lyrics } from '/@/renderer/features/lyrics/lyrics';
 import { PlayQueue } from '/@/renderer/features/now-playing/components/play-queue';
-import { useListSettings, usePlaybackSettings, useSettingsStore } from '/@/renderer/store';
+import { useGeneralSettings, useListSettings, usePlaybackSettings, useSettingsStore } from '/@/renderer/store';
 import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
@@ -34,27 +34,28 @@ const isDesktopPanelOpen = (activeTab: string, webAudio: boolean) =>
     activeTab === 'lyrics' ||
     (activeTab === 'visualizer' && webAudio);
 
-const moduleContentVariants: Variants = {
-    animate: {
-        opacity: 1,
-        transition: {
-            duration: 0.4,
-            ease: 'easeOut',
-        },
-        x: 0,
-    },
-    exit: {
-        opacity: 0,
-        transition: {
-            duration: 0.4,
-            ease: 'easeOut',
-        },
-        x: '10%',
-    },
-    initial: {
-        opacity: 0,
-        x: '10%',
-    },
+const moduleContentVariants = (
+    duration: number,
+    ease: 'linear' | 'easeInQuad' | 'easeOutQuad' | 'easeInCubic' | 'easeOutCubic',
+): Variants => {
+    const easing: 'linear' | [number, number, number, number] =
+        ease === 'linear'
+            ? 'linear'
+            : ease === 'easeInQuad'
+              ? [0.11, 0, 0.5, 0]
+              : ease === 'easeOutQuad'
+                ? [0.5, 1, 0.89, 1]
+                : ease === 'easeInCubic'
+                  ? [0.32, 0, 0.67, 0]
+                  : [0.33, 1, 0.68, 1];
+    // При переключении вкладок выход и вход идут последовательно, поэтому каждая фаза занимает половину времени.
+    const phaseDuration = duration / 2;
+
+    return {
+        animate: { opacity: 1, transition: { duration: phaseDuration, ease: easing }, x: 0 },
+        exit: { opacity: 0, transition: { duration: phaseDuration, ease: easing }, x: '10%' },
+        initial: { opacity: 0, x: '10%' },
+    };
 };
 
 interface ControlItem {
@@ -132,6 +133,7 @@ export const FullScreenPlayerControls = Controls;
 
 export const FullScreenPlayerQueue = () => {
     const { activeTab } = useFullScreenPlayerStore();
+    const { fullscreenTransitionDuration, fullscreenTransitionEasing } = useGeneralSettings();
     const { webAudio } = usePlaybackSettings();
     const visualizerType = useSettingsStore((store) => store.visualizer.type);
     const { table } = useListSettings(ItemListKey.FULL_SCREEN) || {};
@@ -139,6 +141,10 @@ export const FullScreenPlayerQueue = () => {
         [styles.queueContainerFadeTopBottom]: !table?.enableHeader,
     });
     const isPanelOpen = isDesktopPanelOpen(activeTab, webAudio);
+    const variants = moduleContentVariants(
+        fullscreenTransitionDuration / 1000,
+        fullscreenTransitionEasing,
+    );
     const isCollapsed = !isPanelOpen;
 
     return (
@@ -147,7 +153,7 @@ export const FullScreenPlayerQueue = () => {
                 [styles.gridContainerCollapsed]: isCollapsed,
             })}
         >
-            <AnimatePresence initial={false} mode="wait">
+            <AnimatePresence initial={false} mode="sync">
                 {activeTab === 'queue' ? (
                     <motion.div
                         animate="animate"
@@ -155,7 +161,7 @@ export const FullScreenPlayerQueue = () => {
                         exit="exit"
                         initial="initial"
                         key="queue"
-                        variants={moduleContentVariants}
+                        variants={variants}
                     >
                         <PlayQueue
                             enableScrollShadow={false}
@@ -170,7 +176,7 @@ export const FullScreenPlayerQueue = () => {
                         exit="exit"
                         initial="initial"
                         key="lyrics"
-                        variants={moduleContentVariants}
+                        variants={variants}
                     >
                         <Lyrics fadeOutNoLyricsMessage={false} />
                     </motion.div>
@@ -181,7 +187,7 @@ export const FullScreenPlayerQueue = () => {
                         exit="exit"
                         initial="initial"
                         key="visualizer"
-                        variants={moduleContentVariants}
+                        variants={variants}
                     >
                         <Suspense fallback={<></>}>
                             {visualizerType === 'butterchurn' ? (

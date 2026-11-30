@@ -23,7 +23,6 @@ import { SegmentedControl } from '/@/shared/components/segmented-control/segment
 import { Select, SelectProps } from '/@/shared/components/select/select';
 import { Slider, SliderProps } from '/@/shared/components/slider/slider';
 import { Stack } from '/@/shared/components/stack/stack';
-import { Switch } from '/@/shared/components/switch/switch';
 import { TextInput } from '/@/shared/components/text-input/text-input';
 import { Text } from '/@/shared/components/text/text';
 import { Textarea } from '/@/shared/components/textarea/textarea';
@@ -226,38 +225,7 @@ export const VisualizerSettingsForm = () => {
                     />
                 </Stack>
             </Fieldset>
-            <Fieldset legend={t('visualizer.normalization')}>
-                <Stack gap="sm">
-                    <Group justify="space-between" align="center">
-                        <Text>{t('visualizer.normalizeVolume')}</Text>
-                        <Switch
-                            checked={visualizer.normalizationEnabled}
-                            onChange={(event) =>
-                                setSettings({
-                                    visualizer: { normalizationEnabled: event.currentTarget.checked },
-                                })
-                            }
-                        />
-                    </Group>
-                    <Text c="dimmed" size="sm">
-                        {t('visualizer.normalizationDescription')}
-                    </Text>
-                    <VisualizerSlider
-                        defaultValue={visualizer.normalizationSensitivity}
-                        label={(value) => `${value}%`}
-                        min={1}
-                        max={100}
-                        step={1}
-                        onChange={(value) =>
-                            setSettings({ visualizer: { normalizationSensitivity: value } })
-                        }
-                        onChangeEnd={(value) =>
-                            setSettings({ visualizer: { normalizationSensitivity: value } })
-                        }
-                        disabled={!visualizer.normalizationEnabled}
-                    />
-                </Stack>
-            </Fieldset>
+            <SensitivitySettings />
             {visualizer.type === 'audiomotionanalyzer' && (
                 <>
                     <PresetSettings />
@@ -265,7 +233,6 @@ export const VisualizerSettingsForm = () => {
                     <ColorSettings />
                     <FFTSettings />
                     <FrequencySettings />
-                    <SensitivitySettings />
                     <LinearAmplitudeSettings />
                     <PeakBehaviorSettings />
                     <RadialSpectrumSettings />
@@ -293,8 +260,13 @@ const VisualizerSelect = (props: SelectProps) => {
     );
 };
 
-const VisualizerSlider = (props: SliderProps & { label?: React.ReactNode }) => {
-    const { defaultValue, label, max, min, onChange, onChangeEnd, step, ...rest } = props;
+const VisualizerSlider = (
+    props: SliderProps & {
+        label?: React.ReactNode;
+        valueLabel?: (value: number) => React.ReactNode;
+    },
+) => {
+    const { defaultValue, label, max, min, onChange, onChangeEnd, step, valueLabel, ...rest } = props;
 
     const sliderRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
@@ -428,7 +400,7 @@ const VisualizerSlider = (props: SliderProps & { label?: React.ReactNode }) => {
                     style={{ cursor: 'pointer', userSelect: 'none' }}
                     ta="center"
                 >
-                    {value.toFixed(step && step < 1 ? 1 : 0)}
+                    {valueLabel ? valueLabel(value) : value.toFixed(step && step < 1 ? 1 : 0)}
                 </Text>
             )}
         </Stack>
@@ -1826,6 +1798,7 @@ const FrequencySettings = () => {
 const SensitivitySettings = () => {
     const { t } = useTranslation();
     const { updateProperty, visualizer } = useUpdateAudioMotionAnalyzer();
+    const { setSettings } = useSettingsStoreActions();
 
     const getWeightingFilterKey = (value: string) => {
         return value === '' ? 'none' : value.toLowerCase();
@@ -1844,32 +1817,57 @@ const SensitivitySettings = () => {
 
     return (
         <Fieldset legend={t('visualizer.sensitivity')}>
-            <Group grow>
-                <VisualizerSelect
-                    data={translatedWeightingFilterOptions}
-                    defaultValue={visualizer.audiomotionanalyzer.weightingFilter}
-                    label={t('visualizer.weightingFilter')}
-                    onChange={(e) =>
-                        updateProperty('weightingFilter', e as 'A' | 'B' | 'C' | 'D' | 'Z')
-                    }
-                />
-                <VisualizerSlider
-                    defaultValue={visualizer.audiomotionanalyzer.minDecibels}
-                    label={t('visualizer.minimumDecibels')}
-                    max={-60}
-                    min={-120}
-                    onChangeEnd={(e) => updateProperty('minDecibels', e)}
-                    step={1}
-                />
-                <VisualizerSlider
-                    defaultValue={visualizer.audiomotionanalyzer.maxDecibels}
-                    label={t('visualizer.maximumDecibels')}
-                    max={0}
-                    min={-40}
-                    onChangeEnd={(e) => updateProperty('maxDecibels', e)}
-                    step={1}
-                />
-            </Group>
+            <Stack gap="sm">
+                <Group grow>
+                    <VisualizerToggle
+                        label={t('visualizer.normalizeVolume')}
+                        onChange={(value) =>
+                            setSettings({ visualizer: { normalizationEnabled: value } })
+                        }
+                        value={visualizer.normalizationEnabled}
+                    />
+                    <VisualizerSlider
+                        defaultValue={visualizer.normalizationSensitivity}
+                        disabled={!visualizer.normalizationEnabled}
+                        label={t('visualizer.normalizationSensitivity')}
+                        max={200}
+                        min={0}
+                        onChangeEnd={(value) =>
+                            setSettings({ visualizer: { normalizationSensitivity: value } })
+                        }
+                        step={10}
+                        valueLabel={(value) => `${value}%`}
+                    />
+                </Group>
+                {visualizer.type === 'audiomotionanalyzer' && (
+                    <Group grow>
+                        <VisualizerSelect
+                            data={translatedWeightingFilterOptions}
+                            defaultValue={visualizer.audiomotionanalyzer.weightingFilter}
+                            label={t('visualizer.weightingFilter')}
+                            onChange={(e) =>
+                                updateProperty('weightingFilter', e as 'A' | 'B' | 'C' | 'D' | 'Z')
+                            }
+                        />
+                        <VisualizerSlider
+                            defaultValue={visualizer.audiomotionanalyzer.minDecibels}
+                            label={t('visualizer.minimumDecibels')}
+                            max={-60}
+                            min={-120}
+                            onChangeEnd={(e) => updateProperty('minDecibels', e)}
+                            step={1}
+                        />
+                        <VisualizerSlider
+                            defaultValue={visualizer.audiomotionanalyzer.maxDecibels}
+                            label={t('visualizer.maximumDecibels')}
+                            max={0}
+                            min={-40}
+                            onChangeEnd={(e) => updateProperty('maxDecibels', e)}
+                            step={1}
+                        />
+                    </Group>
+                )}
+            </Stack>
         </Fieldset>
     );
 };

@@ -36,25 +36,47 @@ import { Group } from '/@/shared/components/group/group';
 import { LibraryItem } from '/@/shared/types/domain-types';
 
 const mainBackground = 'var(--theme-colors-background)';
+type FullscreenEasing = 'linear' | 'easeInQuad' | 'easeOutQuad' | 'easeInCubic' | 'easeOutCubic';
+type MotionEasing = 'linear' | [number, number, number, number];
+
+const getMotionEasing = (easing: FullscreenEasing): MotionEasing => {
+    switch (easing) {
+        case 'linear': return 'linear';
+        case 'easeInQuad': return [0.11, 0, 0.5, 0];
+        case 'easeOutQuad': return [0.5, 1, 0.89, 1];
+        case 'easeInCubic': return [0.32, 0, 0.67, 0];
+        default: return [0.33, 1, 0.68, 1];
+    }
+};
+
+const getCssEasing = (easing: FullscreenEasing) => {
+    switch (easing) {
+        case 'linear': return 'linear';
+        case 'easeInQuad': return 'cubic-bezier(0.11, 0, 0.5, 0)';
+        case 'easeOutQuad': return 'cubic-bezier(0.5, 1, 0.89, 1)';
+        case 'easeInCubic': return 'cubic-bezier(0.32, 0, 0.67, 0)';
+        default: return 'cubic-bezier(0.33, 1, 0.68, 1)';
+    }
+};
 
 const backgroundImageVariants: Variants = {
-    closed: {
+    closed: (custom) => ({
         opacity: 0,
         transition: {
-            duration: 0.8,
-            ease: 'linear',
+            duration: custom.duration,
+            ease: getMotionEasing(custom.ease),
         },
-    },
+    }),
     initial: {
         opacity: 0,
     },
     open: (custom) => {
-        const { isOpen } = custom;
+        const { duration, isOpen, ease } = custom;
         return {
             opacity: isOpen ? 1 : 0,
             transition: {
-                duration: 0.4,
-                ease: 'linear',
+                duration,
+                ease: getMotionEasing(ease),
             },
         };
     },
@@ -63,126 +85,130 @@ const backgroundImageVariants: Variants = {
 interface BackgroundImageProps {
     dynamicBackground: boolean | undefined;
     dynamicIsImage: boolean | undefined;
+    transitionDuration: number;
+    transitionEasing: FullscreenEasing;
 }
 
-const BackgroundImage = memo(({ dynamicBackground, dynamicIsImage }: BackgroundImageProps) => {
-    const currentSong = usePlayerSong();
-    const { nextSong } = usePlayerData();
+const BackgroundImage = memo(
+    ({ dynamicBackground, dynamicIsImage, transitionDuration, transitionEasing }: BackgroundImageProps) => {
+        const currentSong = usePlayerSong();
+        const { nextSong } = usePlayerData();
 
-    const currentImageUrl = useItemImageUrl({
-        id: currentSong?.imageId || undefined,
-        itemType: LibraryItem.SONG,
-        type: 'itemCard',
-    });
-
-    const nextImageUrl = useItemImageUrl({
-        id: nextSong?.imageId || undefined,
-        itemType: LibraryItem.SONG,
-        type: 'itemCard',
-    });
-
-    const [imageState, setImageState] = useState({
-        bottomImage: nextImageUrl,
-        current: 0,
-        topImage: currentImageUrl,
-    });
-
-    const previousSongRef = useRef<string | undefined>(currentSong?._uniqueId);
-    const imageStateRef = useRef(imageState);
-
-    // Keep ref in sync
-    useEffect(() => {
-        imageStateRef.current = imageState;
-    }, [imageState]);
-
-    // Update images when song changes
-    useEffect(() => {
-        if (currentSong?._uniqueId === previousSongRef.current) {
-            return;
-        }
-
-        const isTop = imageStateRef.current.current === 0;
-
-        setImageState({
-            bottomImage: isTop ? currentImageUrl : nextImageUrl,
-            current: isTop ? 1 : 0,
-            topImage: isTop ? nextImageUrl : currentImageUrl,
+        const currentImageUrl = useItemImageUrl({
+            id: currentSong?.imageId || undefined,
+            itemType: LibraryItem.SONG,
+            type: 'itemCard',
         });
 
-        previousSongRef.current = currentSong?._uniqueId;
-    }, [currentSong?._uniqueId, currentImageUrl, nextSong?._uniqueId, nextImageUrl]);
+        const nextImageUrl = useItemImageUrl({
+            id: nextSong?.imageId || undefined,
+            itemType: LibraryItem.SONG,
+            type: 'itemCard',
+        });
 
-    if (!dynamicBackground || !dynamicIsImage) {
-        return null;
-    }
+        const [imageState, setImageState] = useState({
+            bottomImage: nextImageUrl,
+            current: 0,
+            topImage: currentImageUrl,
+        });
 
-    const getBackgroundImageUrl = (
-        imageUrl: string | undefined,
-        songId: string | undefined,
-        albumId: string | undefined,
-    ) => {
-        if (!imageUrl || !songId || !albumId) {
-            return imageUrl;
+        const previousSongRef = useRef<string | undefined>(currentSong?._uniqueId);
+        const imageStateRef = useRef(imageState);
+
+        // Keep ref in sync
+        useEffect(() => {
+            imageStateRef.current = imageState;
+        }, [imageState]);
+
+        // Update images when song changes
+        useEffect(() => {
+            if (currentSong?._uniqueId === previousSongRef.current) {
+                return;
+            }
+
+            const isTop = imageStateRef.current.current === 0;
+
+            setImageState({
+                bottomImage: isTop ? currentImageUrl : nextImageUrl,
+                current: isTop ? 1 : 0,
+                topImage: isTop ? nextImageUrl : currentImageUrl,
+            });
+
+            previousSongRef.current = currentSong?._uniqueId;
+        }, [currentSong?._uniqueId, currentImageUrl, nextSong?._uniqueId, nextImageUrl]);
+
+        if (!dynamicBackground || !dynamicIsImage) {
+            return null;
         }
-        return imageUrl.replace(songId, albumId);
-    };
 
-    // Determine which song IDs to use for keys and image URLs
-    const topSongId = imageState.current === 0 ? currentSong?._uniqueId : nextSong?._uniqueId;
-    const bottomSongId = imageState.current === 0 ? nextSong?._uniqueId : currentSong?._uniqueId;
-    const topSong = imageState.current === 0 ? currentSong : nextSong;
-    const bottomSong = imageState.current === 0 ? nextSong : currentSong;
+        const getBackgroundImageUrl = (
+            imageUrl: string | undefined,
+            songId: string | undefined,
+            albumId: string | undefined,
+        ) => {
+            if (!imageUrl || !songId || !albumId) {
+                return imageUrl;
+            }
+            return imageUrl.replace(songId, albumId);
+        };
 
-    return (
-        <AnimatePresence initial={false} mode="sync">
-            {imageState.current === 0 && imageState.topImage && (
-                <motion.div
-                    animate="open"
-                    className={styles.backgroundImage}
-                    custom={{ isOpen: imageState.current === 0 }}
-                    exit="closed"
-                    initial="closed"
-                    key={`top-${topSongId || 'none'}`}
-                    style={
-                        {
-                            backgroundImage: imageState.topImage
-                                ? `url("${getBackgroundImageUrl(
-                                      imageState.topImage,
-                                      topSong?.id,
-                                      topSong?.albumId,
-                                  )}"), url("${imageState.topImage}")`
-                                : undefined,
-                        } as CSSProperties
-                    }
-                    variants={backgroundImageVariants}
-                />
-            )}
+        // Determine which song IDs to use for keys and image URLs
+        const topSongId = imageState.current === 0 ? currentSong?._uniqueId : nextSong?._uniqueId;
+        const bottomSongId = imageState.current === 0 ? nextSong?._uniqueId : currentSong?._uniqueId;
+        const topSong = imageState.current === 0 ? currentSong : nextSong;
+        const bottomSong = imageState.current === 0 ? nextSong : currentSong;
 
-            {imageState.current === 1 && imageState.bottomImage && (
-                <motion.div
-                    animate="open"
-                    className={styles.backgroundImage}
-                    custom={{ isOpen: imageState.current === 1 }}
-                    exit="closed"
-                    initial="closed"
-                    key={`bottom-${bottomSongId || 'none'}`}
-                    style={
-                        {
-                            backgroundImage: imageState.bottomImage
-                                ? `url("${getBackgroundImageUrl(
-                                      imageState.bottomImage,
-                                      bottomSong?.id,
-                                      bottomSong?.albumId,
-                                  )}"), url("${imageState.bottomImage}")`
-                                : undefined,
-                        } as CSSProperties
-                    }
-                    variants={backgroundImageVariants}
-                />
-            )}
-        </AnimatePresence>
-    );
-});
+        return (
+            <AnimatePresence initial={false} mode="sync">
+                {imageState.current === 0 && imageState.topImage && (
+                    <motion.div
+                        animate="open"
+                        className={styles.backgroundImage}
+                        custom={{ duration: transitionDuration, isOpen: imageState.current === 0, ease: transitionEasing }}
+                        exit="closed"
+                        initial="closed"
+                        key={`top-${topSongId || 'none'}`}
+                        style={
+                            {
+                                backgroundImage: imageState.topImage
+                                    ? `url("${getBackgroundImageUrl(
+                                          imageState.topImage,
+                                          topSong?.id,
+                                          topSong?.albumId,
+                                      )}"), url("${imageState.topImage}")`
+                                    : undefined,
+                            } as CSSProperties
+                        }
+                        variants={backgroundImageVariants}
+                    />
+                )}
+
+                {imageState.current === 1 && imageState.bottomImage && (
+                    <motion.div
+                        animate="open"
+                        className={styles.backgroundImage}
+                        custom={{ duration: transitionDuration, isOpen: imageState.current === 1, ease: transitionEasing }}
+                        exit="closed"
+                        initial="closed"
+                        key={`bottom-${bottomSongId || 'none'}`}
+                        style={
+                            {
+                                backgroundImage: imageState.bottomImage
+                                    ? `url("${getBackgroundImageUrl(
+                                          imageState.bottomImage,
+                                          bottomSong?.id,
+                                          bottomSong?.albumId,
+                                      )}"), url("${imageState.bottomImage}")`
+                                    : undefined,
+                            } as CSSProperties
+                        }
+                        variants={backgroundImageVariants}
+                    />
+                )}
+            </AnimatePresence>
+        );
+    },
+);
 
 BackgroundImage.displayName = 'BackgroundImage';
 
@@ -237,14 +263,14 @@ BackgroundOverlay.displayName = 'BackgroundOverlay';
 
 const containerVariants: Variants = {
     closed: (custom) => ({
-        transition: { duration: custom.duration, ease: 'easeOut' },
+        transition: { duration: custom.duration, ease: custom.ease },
         y: '100%',
     }),
     open: (custom) => {
-        const { background, dynamicBackground, duration } = custom;
+        const { background, dynamicBackground, duration, ease } = custom;
         return {
             backgroundColor: dynamicBackground ? background : mainBackground,
-            transition: { duration, ease: 'easeOut' },
+            transition: { duration, ease },
             y: 0,
         };
     },
@@ -259,8 +285,9 @@ interface PlayerContainerProps {
 
 const PlayerContainer = memo(
     ({ children, dynamicBackground, dynamicIsImage, opacity }: PlayerContainerProps) => {
-        const { fullscreenTransitionDuration } = useGeneralSettings();
-        const duration = Math.max(100, Math.min(1500, fullscreenTransitionDuration || 500));
+        const { fullscreenTransitionDuration, fullscreenTransitionEasing } = useGeneralSettings();
+        const duration = Math.max(0, Math.min(1000, fullscreenTransitionDuration));
+        const ease = getMotionEasing(fullscreenTransitionEasing);
         const currentSong = usePlayerSong();
         const isRadioActive = useIsRadioActive();
         const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
@@ -286,15 +313,20 @@ const PlayerContainer = memo(
             <motion.div
                 animate="open"
                 className={styles.container}
-                custom={{ background, dynamicBackground, duration: duration / 1000 }}
+                custom={{ background, dynamicBackground, duration: duration / 1000, ease }}
                 exit="closed"
                 initial="closed"
-                style={{ '--fullscreen-transition-duration': `${duration}ms` } as CSSProperties}
+                style={{
+                    '--fullscreen-transition-duration': `${duration}ms`,
+                    '--fullscreen-transition-easing': getCssEasing(fullscreenTransitionEasing),
+                } as CSSProperties}
                 variants={containerVariants}
             >
                 <BackgroundImage
                     dynamicBackground={dynamicBackground}
                     dynamicIsImage={dynamicIsImage}
+                    transitionDuration={duration / 1000}
+                    transitionEasing={fullscreenTransitionEasing}
                 />
                 <BackgroundOverlay dynamicBackground={dynamicBackground} opacity={opacity} />
                 {children}

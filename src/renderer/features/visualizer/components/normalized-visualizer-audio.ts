@@ -18,7 +18,8 @@ export function createNormalizedVisualizerAudio(
         return { nodes: inputNodes, destroy: () => undefined };
     }
 
-    const targetRms = 0.08 * (Math.max(1, Math.min(100, sensitivity)) / 50);
+    const normalizedSensitivity = Math.max(0, Math.min(200, sensitivity));
+    const targetRms = 0.08 * (normalizedSensitivity / 100);
     const entries = inputNodes.map((source) => {
         const analyser = context.createAnalyser();
         analyser.fftSize = 2048;
@@ -44,7 +45,9 @@ export function createNormalizedVisualizerAudio(
 
                 // На тишине не пытаемся бесконечно усиливать шумовой фон.
                 const desiredGain =
-                    rms < 0.000001 ? 1 : Math.max(0.01, Math.min(1000, targetRms / rms));
+                    normalizedSensitivity === 0 || rms < 0.000001
+                        ? 1
+                        : Math.max(0.01, Math.min(1000, targetRms / rms));
                 const timeConstant = desiredGain > entry.currentGain ? 0.08 : 0.3;
                 entry.gain.gain.setTargetAtTime(desiredGain, context.currentTime, timeConstant);
                 entry.currentGain = desiredGain;

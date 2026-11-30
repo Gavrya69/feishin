@@ -33,7 +33,7 @@ export const FullScreenPlayerSettingsForm = () => {
         useImageAspectRatio,
     } = useFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
-    const { playerItems, fullscreenTransitionDuration } = useGeneralSettings();
+    const { playerItems, fullscreenTransitionDuration, fullscreenTransitionEasing } = useGeneralSettings();
     const { setSettings } = useSettingsStoreActions();
 
     const isTitleEnabled = !playerItems.find((item) => item.id === PlayerItem.TITLE)?.disabled;
@@ -197,22 +197,42 @@ export const FullScreenPlayerSettingsForm = () => {
     return (
         <Stack>
             <Fieldset legend={t('page.fullscreenPlayer.config.animation')} p="md">
-                <Slider
+                <Stack gap="md" w="100%">
+                    <Slider
                     defaultValue={fullscreenTransitionDuration}
                     label={(value) => `${value} ms`}
                     marks={[
-                        { label: '250 ms', value: 250 },
+                        { label: '0 ms', value: 0 },
                         { label: '500 ms', value: 500 },
                         { label: '1000 ms', value: 1000 },
                     ]}
-                    max={1500}
-                    min={100}
+                    max={1000}
+                    min={0}
                     onChangeEnd={(value) =>
                         setSettings({ general: { fullscreenTransitionDuration: Number(value) } })
                     }
                     step={50}
-                    w="100%"
-                />
+                        w="100%"
+                    />
+                    <Select
+                        data={[
+                            { label: t('page.fullscreenPlayer.config.animationEasingLinear'), value: 'linear' },
+                            { label: t('page.fullscreenPlayer.config.animationEasingQuadratic'), value: 'easeOutQuad' },
+                            { label: t('page.fullscreenPlayer.config.animationEasingReverseQuadratic'), value: 'easeInQuad' },
+                            { label: t('page.fullscreenPlayer.config.animationEasingCubic'), value: 'easeOutCubic' },
+                            { label: t('page.fullscreenPlayer.config.animationEasingReverseCubic'), value: 'easeInCubic' },
+                        ]}
+                        onChange={(value) =>
+                            setSettings({
+                                general: {
+                                    fullscreenTransitionEasing: value as 'linear' | 'easeInQuad' | 'easeOutQuad' | 'easeInCubic' | 'easeOutCubic',
+                                },
+                            })
+                        }
+                        value={fullscreenTransitionEasing}
+                        width="100%"
+                    />
+                </Stack>
             </Fieldset>
             <Fieldset p="md">
                 <ListConfigTable options={playerOptions} />
