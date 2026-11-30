@@ -153,7 +153,7 @@ export const FullScreenPlayerQueue = () => {
                 [styles.gridContainerCollapsed]: isCollapsed,
             })}
         >
-            <AnimatePresence initial={false} mode="sync">
+            <AnimatePresence initial={false} mode="wait">
                 {activeTab === 'queue' ? (
                     <motion.div
                         animate="animate"

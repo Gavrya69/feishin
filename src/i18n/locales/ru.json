@@ -567,9 +567,7 @@
         "animation": "Анимация",
         "animationEasingLinear": "Линейная",
         "animationEasingCubic": "Кубическая",
-        "animationEasingReverseCubic": "Обратная кубическая",
-        "animationEasingQuadratic": "Квадратическая",
-        "animationEasingReverseQuadratic": "Обратная квадратическая"
+        "animationEasingQuadratic": "Квадратическая"
       },
       "upNext": "Далее",
       "lyrics": "Текст песни",

@@ -57,12 +57,10 @@
     }
 
     35% {
-        filter: brightness(0.65);
         transform: scale(0.995);
     }
 
     100% {
-        filter: brightness(1);
         transform: scale(1);
     }
 }

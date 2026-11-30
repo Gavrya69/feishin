@@ -197,42 +197,42 @@ export const FullScreenPlayerSettingsForm = () => {
     return (
         <Stack>
             <Fieldset legend={t('page.fullscreenPlayer.config.animation')} p="md">
-                <Stack gap="md" w="100%">
-                    <Slider
-                    defaultValue={fullscreenTransitionDuration}
-                    label={(value) => `${value} ms`}
-                    marks={[
-                        { label: '0 ms', value: 0 },
-                        { label: '500 ms', value: 500 },
-                        { label: '1000 ms', value: 1000 },
-                    ]}
-                    max={1000}
-                    min={0}
-                    onChangeEnd={(value) =>
-                        setSettings({ general: { fullscreenTransitionDuration: Number(value) } })
-                    }
-                    step={50}
-                        w="100%"
-                    />
+                <div style={{ alignItems: 'center', display: 'flex', gap: '1rem', width: '100%' }}>
                     <Select
                         data={[
                             { label: t('page.fullscreenPlayer.config.animationEasingLinear'), value: 'linear' },
                             { label: t('page.fullscreenPlayer.config.animationEasingQuadratic'), value: 'easeOutQuad' },
-                            { label: t('page.fullscreenPlayer.config.animationEasingReverseQuadratic'), value: 'easeInQuad' },
                             { label: t('page.fullscreenPlayer.config.animationEasingCubic'), value: 'easeOutCubic' },
-                            { label: t('page.fullscreenPlayer.config.animationEasingReverseCubic'), value: 'easeInCubic' },
                         ]}
                         onChange={(value) =>
                             setSettings({
                                 general: {
-                                    fullscreenTransitionEasing: value as 'linear' | 'easeInQuad' | 'easeOutQuad' | 'easeInCubic' | 'easeOutCubic',
+                                    fullscreenTransitionEasing: value as 'linear' | 'easeOutQuad' | 'easeOutCubic',
                                 },
                             })
                         }
-                        value={fullscreenTransitionEasing}
-                        width="100%"
+                        value={fullscreenTransitionEasing === 'easeInQuad' || fullscreenTransitionEasing === 'easeInCubic'
+                            ? fullscreenTransitionEasing === 'easeInQuad' ? 'easeOutQuad' : 'easeOutCubic'
+                            : fullscreenTransitionEasing}
+                        width="45%"
                     />
-                </Stack>
+                    <Slider
+                        defaultValue={fullscreenTransitionDuration}
+                        label={(value) => `${value} ms`}
+                        marks={[
+                            { label: '0 ms', value: 0 },
+                            { label: '500 ms', value: 500 },
+                            { label: '1000 ms', value: 1000 },
+                        ]}
+                        max={1000}
+                        min={0}
+                        onChangeEnd={(value) =>
+                            setSettings({ general: { fullscreenTransitionDuration: Number(value) } })
+                        }
+                        step={50}
+                        style={{ flex: 1 }}
+                    />
+                </div>
             </Fieldset>
             <Fieldset p="md">
                 <ListConfigTable options={playerOptions} />

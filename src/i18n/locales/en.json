@@ -629,9 +629,7 @@
         "animation": "Animation",
         "animationEasingLinear": "Linear",
         "animationEasingCubic": "Cubic",
-        "animationEasingReverseCubic": "Reverse cubic",
-        "animationEasingQuadratic": "Quadratic",
-        "animationEasingReverseQuadratic": "Reverse quadratic"
+        "animationEasingQuadratic": "Quadratic"
       },
       "lyrics": "Lyrics",
       "lyricLayers": "Lyric layers",
