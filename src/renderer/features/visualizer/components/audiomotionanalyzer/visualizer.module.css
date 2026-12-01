@@ -50,7 +50,8 @@
 }
 
 .particles-canvas,
-.effects-canvas {
+.effects-canvas,
+.spectrum-glow-canvas {
     position: absolute;
     inset: 0;
     display: block;
@@ -63,6 +64,13 @@
     z-index: 0;
 }
 
+.spectrum-glow-canvas {
+    /* Ореол рисуется под исходным спектром, чтобы не перекрывать сами столбцы. */
+    z-index: 0;
+    mix-blend-mode: screen;
+}
+
 .effects-canvas {
+    /* Волна рисуется под спектром AudioMotion Analyzer. */
     z-index: 0;
 }

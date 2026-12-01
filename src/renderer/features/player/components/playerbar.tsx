@@ -29,6 +29,8 @@ export const Playerbar = () => {
 
     const [isTransitioning, setIsTransitioning] = useState(false);
     const openingAnimationTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const seekPointerStart = useRef<{ x: number; y: number } | null>(null);
+    const suppressNextClick = useRef(false);
 
     useEffect(
         () => () => {
@@ -40,6 +42,11 @@ export const Playerbar = () => {
     );
 
     const handleToggleFullScreenPlayer = (e: MouseEvent<HTMLDivElement>) => {
+        if (suppressNextClick.current) {
+            suppressNextClick.current = false;
+            return;
+        }
+
         const target = e.target;
         if (
             target instanceof Element &&
@@ -77,6 +84,30 @@ export const Playerbar = () => {
                 [styles.clickable]: playerbarOpenDrawer,
                 [styles.opening]: isTransitioning,
             })}
+            onPointerDownCapture={(event) => {
+                const target = event.target;
+                if (target instanceof Element && target.closest('[class*="sliderWrapper"], [class*="slider-wrapper"], [class*="sliderRoot"], [class*="slider-root"], [role="slider"], input[type="range"]')) {
+                    seekPointerStart.current = { x: event.clientX, y: event.clientY };
+                } else {
+                    seekPointerStart.current = null;
+                }
+            }}
+            onPointerMoveCapture={(event) => {
+                const start = seekPointerStart.current;
+                if (start && (Math.abs(event.clientX - start.x) > 4 || Math.abs(event.clientY - start.y) > 4)) {
+                    suppressNextClick.current = true;
+                }
+            }}
+            onPointerUpCapture={() => {
+                // Отпускание кнопки после перетаскивания seek-слайдера не должно
+                // интерпретироваться как клик по панели и переключать её состояние.
+                if (seekPointerStart.current) suppressNextClick.current = true;
+                seekPointerStart.current = null;
+            }}
+            onPointerCancelCapture={() => {
+                seekPointerStart.current = null;
+                suppressNextClick.current = false;
+            }}
             onClick={playerbarOpenDrawer ? handleToggleFullScreenPlayer : undefined}
         >
             <div className={styles.controlsGrid}>

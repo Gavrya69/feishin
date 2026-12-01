@@ -26,6 +26,7 @@ const VisualizerInner = () => {
     const canvasRef = useRef<HTMLDivElement>(null);
     const visualizerRootRef = useRef<HTMLDivElement>(null);
     const effectsCanvasRef = useRef<HTMLCanvasElement>(null);
+    const spectrumGlowCanvasRef = useRef<HTMLCanvasElement>(null);
     const particlesCanvasRef = useRef<HTMLCanvasElement>(null);
     const glowEnergyRef = useRef<Record<string, number>>({});
     const audioPipelineRef = useRef<VisualizerAudioPipeline | undefined>(undefined);
@@ -391,20 +392,60 @@ const VisualizerInner = () => {
     // either behind or in front of the AudioMotion spectrum independently.
     useEffect(() => {
         const effectsCanvas = effectsCanvasRef.current;
+        const spectrumGlowCanvas = spectrumGlowCanvasRef.current;
         const particlesCanvas = particlesCanvasRef.current;
         const root = visualizerRootRef.current;
         const analyzer = audioPipelineRef.current?.analyzer;
-        if (!effectsCanvas || !particlesCanvas || !root || !analyzer) return;
+        if (!effectsCanvas || !spectrumGlowCanvas || !particlesCanvas || !root || !analyzer) return;
 
         const effectsContext = effectsCanvas.getContext('2d');
+        const spectrumGlowContext = spectrumGlowCanvas.getContext('2d');
         const particlesContext = particlesCanvas.getContext('2d');
-        if (!effectsContext || !particlesContext) return;
+        if (!effectsContext || !spectrumGlowContext || !particlesContext) return;
 
         const initialSettings = amaSettingsRef.current;
         if (!initialSettings) return;
 
-        type Particle = { x: number; y: number; vx: number; vy: number; size: number; alpha: number };
+        type Particle = {
+            x: number;
+            y: number;
+            vx: number;
+            vy: number;
+            size: number;
+            alpha: number;
+            pulsePhase: number;
+            fadePhase: number;
+            pulseRate: number;
+            fadeRate: number;
+        };
         const particles: Particle[] = [];
+        const particleGlowSprite = document.createElement('canvas');
+        particleGlowSprite.width = 128;
+        particleGlowSprite.height = 128;
+        const particleGlowSpriteContext = particleGlowSprite.getContext('2d');
+        let particleGlowSpriteKey = '';
+
+        const updateParticleGlowSprite = (color: string) => {
+            const key = color;
+            if (!particleGlowSpriteContext || particleGlowSpriteKey === key) return;
+            particleGlowSpriteKey = key;
+            particleGlowSpriteContext.clearRect(0, 0, 128, 128);
+            const normalized = color.startsWith('#') ? color.slice(1) : color;
+            const hex = normalized.length === 3 ? normalized.split('').map((part) => part + part).join('') : normalized;
+            const match = /^[0-9a-f]{6}$/i.test(hex) ? hex : 'ffffff';
+            const red = Number.parseInt(match.slice(0, 2), 16);
+            const green = Number.parseInt(match.slice(2, 4), 16);
+            const blue = Number.parseInt(match.slice(4, 6), 16);
+            const rgba = (alpha: number) => `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+            const gradient = particleGlowSpriteContext.createRadialGradient(64, 64, 2, 64, 64, 64);
+            gradient.addColorStop(0, rgba(0.75));
+            gradient.addColorStop(0.18, rgba(0.55));
+            gradient.addColorStop(0.42, rgba(0.25));
+            gradient.addColorStop(0.7, rgba(0.07));
+            gradient.addColorStop(1, 'transparent');
+            particleGlowSpriteContext.fillStyle = gradient;
+            particleGlowSpriteContext.fillRect(0, 0, 128, 128);
+        };
         const ensureParticleCount = (count: number) => {
             while (particles.length < count) {
                 const angle = Math.random() * Math.PI * 2;
@@ -415,6 +456,10 @@ const VisualizerInner = () => {
                     vy: Math.sin(angle),
                     size: 0.8 + Math.random() * 1.4,
                     alpha: 1,
+                    pulsePhase: Math.random() * Math.PI * 2,
+                    fadePhase: Math.random() * Math.PI * 2,
+                    pulseRate: 0.0007 + Math.random() * 0.0012,
+                    fadeRate: 0.0005 + Math.random() * 0.001,
                 });
             }
             if (particles.length > count) particles.length = count;
@@ -435,7 +480,7 @@ const VisualizerInner = () => {
             width = bounds.width;
             height = bounds.height;
 
-            for (const canvas of [effectsCanvas, particlesCanvas]) {
+            for (const canvas of [effectsCanvas, spectrumGlowCanvas, particlesCanvas]) {
                 canvas.width = Math.max(1, Math.round(width * dpr));
                 canvas.height = Math.max(1, Math.round(height * dpr));
                 canvas.style.width = '100%';
@@ -443,16 +488,15 @@ const VisualizerInner = () => {
             }
 
             effectsContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+            spectrumGlowContext.setTransform(dpr, 0, 0, dpr, 0, 0);
             particlesContext.setTransform(dpr, 0, 0, dpr, 0, 0);
         };
         resize();
         const observer = new ResizeObserver(resize);
         observer.observe(root);
 
-        const mainCanvas = () =>
-            Array.from(root.querySelectorAll('canvas')).find(
-                (candidate) => candidate !== effectsCanvas && candidate !== particlesCanvas,
-            );
+        // Берём только canvas AudioMotion из его контейнера, не перебирая наши слои.
+        const mainCanvas = () => canvasRef.current?.querySelector('canvas') ?? undefined;
 
         const draw = (timestamp: number) => {
             const settings = amaSettingsRef.current;
@@ -510,40 +554,39 @@ const VisualizerInner = () => {
 
                 if (!(settings as any)[`${prefix}React`]) return 1;
 
-                // FFT-значения AudioAnalyser обычно занимают лишь часть диапазона 0..1.
-                // Порог задаёт начало реакции, а сила плавно растёт по мере превышения.
-                const threshold = Math.min(0.75, Math.max(0, (settings as any)[`${prefix}Threshold`] / 100 * 0.75));
-                const headroom = Math.max(0.05, 0.75 - threshold);
-                const aboveThreshold = Math.max(0, Math.min(1, (next - threshold) / headroom));
-                const sensitivity = Math.max(0, (settings as any)[`${prefix}Sensitivity`] / 100);
-                return Math.min(2, aboveThreshold * sensitivity);
+                const threshold = Math.min(1, Math.max(0, (settings as any)[`${prefix}Threshold`] / 100));
+                const aboveThreshold = threshold >= 1 || next <= threshold ? 0 : (next - threshold) / Math.max(0.001, 1 - threshold);
+                const sensitivity = Math.min(500, Math.max(0, (settings as any)[`${prefix}Sensitivity`])) / 100;
+                return Math.min(5, aboveThreshold * sensitivity);
             };
             const energy = overall;
             const waveGlowEnergy = getFrequencyEnergy('waveGlow');
             const particleGlowEnergy = getFrequencyEnergy('particleGlow');
             const spectrumGlowEnergy = getFrequencyEnergy('spectrumGlow');
+            let particleMotionEnergy = 1;
+            if (settings.particleMotionReact) {
+                const mode = settings.particleMotionFrequency;
+                const ranges: Record<string, [number, number]> = { bass: [20, 250], 'lower-mid': [250, 500], mid: [500, 2000], 'upper-mid': [2000, 6000], treble: [6000, 20000] };
+                const [minHz, maxHz] = mode === 'custom' ? [settings.particleMotionMinFreq, settings.particleMotionMaxFreq] : (ranges[mode] || ranges.bass);
+                const sr = analyzer.context?.sampleRate || 44100;
+                const minBin = Math.max(0, Math.floor(minHz * analyzer.fftSize / sr));
+                const maxBin = Math.min(frequencyData.length - 1, Math.ceil(maxHz * analyzer.fftSize / sr));
+                let sum = 0, count = 0;
+                for (let i = minBin; i <= maxBin; i++) { const v = frequencyData[i] / 255; sum += v * v; count++; }
+                const raw = count ? Math.sqrt(sum / count) : 0;
+                const speedMs = settings.particleMotionSpeed;
+                const previous = glowEnergyRef.current.particleMotion ?? raw;
+                const smoothing = speedMs <= 0 ? 1 : Math.min(1, delta * 16.67 / speedMs);
+                const smoothed = previous + (raw - previous) * smoothing;
+                glowEnergyRef.current.particleMotion = smoothed;
+                const threshold = Math.min(1, Math.max(0, settings.particleMotionThreshold / 100));
+                const sensitivity = Math.min(500, Math.max(0, settings.particleMotionSensitivity)) / 100;
+                particleMotionEnergy = smoothed <= threshold ? 0 : Math.min(5, ((smoothed - threshold) / Math.max(0.001, 1 - threshold)) * sensitivity);
+            }
 
             effectsContext.clearRect(0, 0, width, height);
             particlesContext.clearRect(0, 0, width, height);
             particlesCanvas.style.zIndex = settings.particleLayer === 'behind' ? '0' : '2';
-
-            // Separate blurred spectrum layer: remove the Y-axis gutter and X-axis labels
-            // from the copied frame before drawing the glow underneath the original canvas.
-            const spectrumCanvas = mainCanvas();
-            if (spectrumCanvas && settings.spectrumGlowEnabled && settings.spectrumGlowRadius > 0) {
-                effectsContext.save();
-                effectsContext.filter = `blur(${Math.max(1, settings.spectrumGlowRadius * 0.45)}px)`;
-                effectsContext.globalAlpha = Math.min(1, settings.spectrumGlowIntensity * spectrumGlowEnergy * 0.8);
-                effectsContext.drawImage(spectrumCanvas, 0, 0, width, height);
-                effectsContext.filter = 'none';
-                effectsContext.globalCompositeOperation = 'source-in';
-                effectsContext.fillStyle = settings.spectrumGlowColor;
-                effectsContext.fillRect(0, 0, width, height);
-                effectsContext.globalCompositeOperation = 'source-over';
-                effectsContext.restore();
-                effectsContext.clearRect(0, 0, Math.min(64, width), height);
-                effectsContext.clearRect(0, Math.max(0, height - 28), width, 28);
-            }
 
             if (settings.particlesEnabled) {
                 ensureParticleCount(Math.round(settings.particleCount));
@@ -619,20 +662,28 @@ const VisualizerInner = () => {
                     }
                     const px = particle.x * width;
                     const py = particle.y * height;
-                    const particleRadius = particle.size * settings.particleSize;
-                    if (settings.particleGlowEnabled && settings.particleGlowRadius > 0) {
-                        // Draw a cheap translucent halo instead of Canvas shadowBlur per particle.
-                        particlesContext.globalAlpha = particle.alpha * (settings.particleOpacity / 100) * Math.min(1, 0.2 * settings.particleGlowIntensity * particleGlowEnergy);
-                        particlesContext.fillStyle = settings.particleGlowColor;
-                        particlesContext.shadowColor = settings.particleGlowColor;
-                        particlesContext.shadowBlur = settings.particleGlowRadius;
-                        particlesContext.beginPath();
-                        particlesContext.arc(px, py, particleRadius, 0, Math.PI * 2);
-                        particlesContext.fill();
+                    // Без звуковой реакции каждая частица использует собственные фазу и период.
+                    const pulseWave = 0.5 + 0.5 * Math.sin(timestamp * particle.pulseRate + particle.pulsePhase);
+                    const fadeWave = 0.5 + 0.5 * Math.sin(timestamp * particle.fadeRate + particle.fadePhase);
+                    const pulse = settings.particlePulseEnabled
+                        ? settings.particleMotionReact
+                            ? 1 + Math.min(1, Math.max(0, particleMotionEnergy / 5)) * (settings.particlePulseMultiplier - 1)
+                            : 1 + pulseWave * (settings.particlePulseMultiplier - 1)
+                        : 1;
+                    const fade = settings.particleFadeEnabled
+                        ? settings.particleMotionReact
+                            ? 1 - (settings.particleFadeStrength / 100) * (1 - Math.min(1, Math.max(0, particleMotionEnergy / 5)))
+                            : 1 - (settings.particleFadeStrength / 100) * (1 - fadeWave)
+                        : 1;
+                    const particleRadius = particle.size * settings.particleSize * pulse;
+                    if (settings.particleGlowEnabled && settings.particleGlowRadius > 0 && particleGlowSpriteContext) {
+                        // Кэшированный мягкий ореол: градиент создаётся один раз, а кадры используют drawImage.
+                        updateParticleGlowSprite(settings.particleGlowColor);
+                        particlesContext.globalAlpha = particle.alpha * fade * (settings.particleOpacity / 100) * Math.min(1, settings.particleGlowIntensity * particleGlowEnergy);
+                        const glowSize = Math.max(8, settings.particleGlowRadius * 4);
+                        particlesContext.drawImage(particleGlowSprite, px - glowSize / 2, py - glowSize / 2, glowSize, glowSize);
                     }
-                    particlesContext.globalAlpha = particle.alpha * (settings.particleOpacity / 100);
-                    particlesContext.shadowBlur = 0;
-                    particlesContext.shadowColor = 'transparent';
+                    particlesContext.globalAlpha = particle.alpha * fade * (settings.particleOpacity / 100);
                     particlesContext.fillStyle = settings.particleColor;
                     particlesContext.beginPath();
                     particlesContext.arc(px, py, particleRadius, 0, Math.PI * 2);
@@ -665,6 +716,32 @@ const VisualizerInner = () => {
                 effectsContext.shadowColor = 'transparent';
             }
 
+            // Отдельный слой свечения расположен под исходным canvas. Размывается только изображение спектра;
+            // область подписей и шкал обрезается, поэтому ось Y не получает собственного ореола.
+            spectrumGlowContext.clearRect(0, 0, width, height);
+            const targetCanvas = mainCanvas();
+            const glow = settings.spectrumGlowEnabled ? settings.spectrumGlowIntensity * spectrumGlowEnergy : 0;
+            if (targetCanvas && glow > 0 && settings.spectrumGlowRadius > 0) {
+                const marginLeft = Math.min(width * 0.12, 72);
+                const marginBottom = Math.min(height * 0.14, 52);
+                spectrumGlowContext.save();
+                spectrumGlowContext.beginPath();
+                spectrumGlowContext.rect(marginLeft, 0, Math.max(0, width - marginLeft), Math.max(0, height - marginBottom));
+                spectrumGlowContext.clip();
+                // Прозрачность задаём только при копировании спектра, иначе source-in
+                // повторно умножает её при заливке и делает свечение неравномерным.
+                spectrumGlowContext.globalAlpha = Math.min(1, glow * 0.55);
+                spectrumGlowContext.filter = `blur(${Math.max(1, settings.spectrumGlowRadius)}px)`;
+                spectrumGlowContext.drawImage(targetCanvas, 0, 0, width, height);
+                spectrumGlowContext.filter = 'none';
+                spectrumGlowContext.globalAlpha = 1;
+                // source-atop окрашивает размытую маску, сохраняя её исходную альфу.
+                spectrumGlowContext.globalCompositeOperation = 'source-atop';
+                spectrumGlowContext.fillStyle = settings.spectrumGlowColor;
+                spectrumGlowContext.fillRect(0, 0, width, height);
+                spectrumGlowContext.globalCompositeOperation = 'source-over';
+                spectrumGlowContext.restore();
+            }
 
             if (settings.particlesEnabled || settings.wavesEnabled || settings.spectrumGlowEnabled || settings.waveGlowEnabled || settings.particleGlowEnabled) {
                 frame = requestAnimationFrame(draw);
@@ -679,10 +756,7 @@ const VisualizerInner = () => {
         return () => {
             cancelAnimationFrame(frame);
             observer.disconnect();
-            const currentCanvas = mainCanvas();
-            if (currentCanvas) {
-                currentCanvas.style.filter = '';
-            }
+            spectrumGlowContext.clearRect(0, 0, width, height);
             effectsContext.clearRect(0, 0, width, height);
             particlesContext.clearRect(0, 0, width, height);
         };
@@ -709,6 +783,7 @@ const VisualizerInner = () => {
     return (
         <div className={styles.visualizer} ref={visualizerRootRef} style={{ background, opacity }}>
             <div className={styles.audioMotionHost} ref={canvasRef} />
+            <canvas aria-hidden="true" className={styles.spectrumGlowCanvas} ref={spectrumGlowCanvasRef} />
             <canvas aria-hidden="true" className={styles.particlesCanvas} ref={particlesCanvasRef} />
             <canvas aria-hidden="true" className={styles.effectsCanvas} ref={effectsCanvasRef} />
         </div>

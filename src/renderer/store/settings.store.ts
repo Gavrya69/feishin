@@ -366,7 +366,9 @@ const AudioMotionAnalyzerSettingsSchema = z.object({
     backgroundGradient: z.string(),
     particlesEnabled: z.boolean(),
     particleCount: z.number().min(0).max(200),
-    particleOpacity: z.number().min(0).max(100).default(100),
+    particleOpacity: z.number().min(0).max(100),
+    particlePulseEnabled: z.boolean(), particlePulseMultiplier: z.number().min(1).max(5), particleFadeEnabled: z.boolean(), particleFadeStrength: z.number().min(0).max(100),
+    particleMotionReact: z.boolean(), particleMotionSensitivity: z.number().min(0).max(500), particleMotionThreshold: z.number().min(0).max(100), particleMotionSpeed: z.number().min(0).max(300), particleMotionFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), particleMotionMinFreq: z.number().min(20).max(22000), particleMotionMaxFreq: z.number().min(20).max(22000),
     particleColor: z.string(),
     particleMovement: z.enum(['float', 'bounce', 'center-out', 'center-in', 'rise', 'fall']),
     particleSpeed: z.number().min(0).max(200),
@@ -379,9 +381,9 @@ const AudioMotionAnalyzerSettingsSchema = z.object({
     waveColor: z.string(),
     waveSensitivity: z.number().min(0).max(200),
     waveIntensity: z.number().min(0).max(2),
-    spectrumGlowEnabled: z.boolean(), spectrumGlowColor: z.string(), spectrumGlowRadius: z.number().min(0).max(30), spectrumGlowIntensity: z.number().min(0).max(5), spectrumGlowReact: z.boolean(), spectrumGlowSensitivity: z.number().min(0).max(200), spectrumGlowThreshold: z.number().min(0).max(100), spectrumGlowSpeed: z.number().min(0).max(300), spectrumGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), spectrumGlowMinFreq: z.number().min(20).max(22000), spectrumGlowMaxFreq: z.number().min(20).max(22000),
-    waveGlowEnabled: z.boolean(), waveGlowColor: z.string(), waveGlowRadius: z.number().min(0).max(30), waveGlowIntensity: z.number().min(0).max(5), waveGlowReact: z.boolean(), waveGlowSensitivity: z.number().min(0).max(200), waveGlowThreshold: z.number().min(0).max(100), waveGlowSpeed: z.number().min(0).max(300), waveGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), waveGlowMinFreq: z.number().min(20).max(22000), waveGlowMaxFreq: z.number().min(20).max(22000),
-    particleGlowEnabled: z.boolean(), particleGlowColor: z.string(), particleGlowRadius: z.number().min(0).max(30), particleGlowIntensity: z.number().min(0).max(5), particleGlowReact: z.boolean(), particleGlowSensitivity: z.number().min(0).max(200), particleGlowThreshold: z.number().min(0).max(100), particleGlowSpeed: z.number().min(0).max(300), particleGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), particleGlowMinFreq: z.number().min(20).max(22000), particleGlowMaxFreq: z.number().min(20).max(22000),
+    spectrumGlowEnabled: z.boolean(), spectrumGlowColor: z.string(), spectrumGlowRadius: z.number().min(0).max(30), spectrumGlowIntensity: z.number().min(0).max(5), spectrumGlowReact: z.boolean(), spectrumGlowSensitivity: z.number().min(0).max(500), spectrumGlowThreshold: z.number().min(0).max(100), spectrumGlowSpeed: z.number().min(0).max(300), spectrumGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), spectrumGlowMinFreq: z.number().min(20).max(22000), spectrumGlowMaxFreq: z.number().min(20).max(22000),
+    waveGlowEnabled: z.boolean(), waveGlowColor: z.string(), waveGlowRadius: z.number().min(0).max(30), waveGlowIntensity: z.number().min(0).max(5), waveGlowReact: z.boolean(), waveGlowSensitivity: z.number().min(0).max(500), waveGlowThreshold: z.number().min(0).max(100), waveGlowSpeed: z.number().min(0).max(300), waveGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), waveGlowMinFreq: z.number().min(20).max(22000), waveGlowMaxFreq: z.number().min(20).max(22000),
+    particleGlowEnabled: z.boolean(), particleGlowColor: z.string(), particleGlowRadius: z.number().min(0).max(30), particleGlowIntensity: z.number().min(0).max(5), particleGlowReact: z.boolean(), particleGlowSensitivity: z.number().min(0).max(500), particleGlowThreshold: z.number().min(0).max(100), particleGlowSpeed: z.number().min(0).max(300), particleGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), particleGlowMinFreq: z.number().min(20).max(22000), particleGlowMaxFreq: z.number().min(20).max(22000),
     alphaBars: z
         .boolean()
         .describe(
@@ -2236,6 +2238,7 @@ const initialState: SettingsState = {
             particlesEnabled: false,
             particleCount: 70,
             particleOpacity: 100,
+            particlePulseEnabled: false, particlePulseMultiplier: 1.8, particleFadeEnabled: false, particleFadeStrength: 60, particleMotionReact: false, particleMotionSensitivity: 100, particleMotionThreshold: 10, particleMotionSpeed: 150, particleMotionFrequency: 'bass', particleMotionMinFreq: 20, particleMotionMaxFreq: 250,
             particleColor: '#ffffff',
             particleMovement: 'float',
             particleSpeed: 100,
@@ -3112,10 +3115,25 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     }
                 }
 
+                if (version < 43) {
+                    const ama = state.visualizer?.audiomotionanalyzer as any;
+                    if (ama) ama.particleOpacity ??= 100;
+                }
+
+                if (version < 44) {
+                    const ama = state.visualizer?.audiomotionanalyzer as any;
+                    if (ama) {
+                        ama.particlePulseEnabled ??= false; ama.particlePulseMultiplier ??= 1.8;
+                        ama.particleFadeEnabled ??= false; ama.particleFadeStrength ??= 60;
+                        ama.particleMotionReact ??= false; ama.particleMotionSensitivity ??= 100; ama.particleMotionThreshold ??= 10; ama.particleMotionSpeed ??= 150;
+                        ama.particleMotionFrequency ??= 'bass'; ama.particleMotionMinFreq ??= 20; ama.particleMotionMaxFreq ??= 250;
+                    }
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 42,
+            version: 44,
         },
     ),
 );

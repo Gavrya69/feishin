@@ -471,6 +471,8 @@ const PresetSettings = () => {
             backgroundGradient: 'classic',
             particlesEnabled: false,
             particleCount: 70,
+            particleOpacity: 100,
+            particlePulseEnabled: false, particlePulseMultiplier: 1.8, particleFadeEnabled: false, particleFadeStrength: 60, particleMotionReact: false, particleMotionSensitivity: 100, particleMotionThreshold: 10, particleMotionSpeed: 150, particleMotionFrequency: 'bass' as const, particleMotionMinFreq: 20, particleMotionMaxFreq: 250,
             particleColor: '#ffffff',
             particleMovement: 'float' as const,
             particleSpeed: 100,
@@ -652,6 +654,7 @@ const PresetSettings = () => {
             particlesEnabled: visualizer.audiomotionanalyzer.particlesEnabled,
             particleCount: visualizer.audiomotionanalyzer.particleCount,
             particleOpacity: visualizer.audiomotionanalyzer.particleOpacity,
+            particlePulseEnabled: visualizer.audiomotionanalyzer.particlePulseEnabled, particlePulseMultiplier: visualizer.audiomotionanalyzer.particlePulseMultiplier, particleFadeEnabled: visualizer.audiomotionanalyzer.particleFadeEnabled, particleFadeStrength: visualizer.audiomotionanalyzer.particleFadeStrength, particleMotionReact: visualizer.audiomotionanalyzer.particleMotionReact, particleMotionSensitivity: visualizer.audiomotionanalyzer.particleMotionSensitivity, particleMotionThreshold: visualizer.audiomotionanalyzer.particleMotionThreshold, particleMotionSpeed: visualizer.audiomotionanalyzer.particleMotionSpeed, particleMotionFrequency: visualizer.audiomotionanalyzer.particleMotionFrequency, particleMotionMinFreq: visualizer.audiomotionanalyzer.particleMotionMinFreq, particleMotionMaxFreq: visualizer.audiomotionanalyzer.particleMotionMaxFreq,
             particleColor: visualizer.audiomotionanalyzer.particleColor,
             particleMovement: visualizer.audiomotionanalyzer.particleMovement,
             particleSpeed: visualizer.audiomotionanalyzer.particleSpeed,
@@ -856,6 +859,8 @@ const PresetSettings = () => {
                 backgroundGradient: 'classic',
                 particlesEnabled: false,
                 particleCount: 70,
+            particleOpacity: 100,
+                particlePulseEnabled: false, particlePulseMultiplier: 1.8, particleFadeEnabled: false, particleFadeStrength: 60, particleMotionReact: false, particleMotionSensitivity: 100, particleMotionThreshold: 10, particleMotionSpeed: 150, particleMotionFrequency: 'bass' as const, particleMotionMinFreq: 20, particleMotionMaxFreq: 250,
                 particleColor: '#ffffff',
                 particleLayer: 'front' as const,
                 particleSize: 1,
@@ -2320,7 +2325,7 @@ const WaveSettings = () => {
                         defaultValue={settings.waveSensitivity}
                         disabled={!settings.wavesEnabled}
                         label={t('visualizer.waveSensitivity')}
-                        max={200}
+                        max={500}
                         min={0}
                         onChangeEnd={(value) => updateProperty('waveSensitivity', value)}
                         step={10}
@@ -2387,7 +2392,7 @@ const ParticleSettings = () => {
                         step={10}
                     />
                     <VisualizerSlider
-                        defaultValue={settings.particleOpacity ?? 100}
+                        defaultValue={settings.particleOpacity}
                         disabled={!settings.particlesEnabled}
                         label="Прозрачность частиц"
                         max={100}
@@ -2436,8 +2441,153 @@ const ParticleSettings = () => {
                 </Group>
                 <Divider />
                 <GlowSettings prefix="particleGlow" />
+                <Divider />
+                <ParticleMotionEffectsSettings />
             </Stack>
         </Fieldset>
+    );
+};
+
+const ParticleMotionEffectsSettings = () => {
+    const { updateProperty, visualizer } = useUpdateAudioMotionAnalyzer();
+    const settings = visualizer.audiomotionanalyzer;
+    const set = (key: keyof typeof settings, value: any) => updateProperty(key, value);
+    const effectsEnabled = settings.particlesEnabled && (settings.particlePulseEnabled || settings.particleFadeEnabled);
+    const frequencyOptions = [
+        { label: 'Басы', value: 'bass' },
+        { label: 'Нижняя середина', value: 'lower-mid' },
+        { label: 'Середина', value: 'mid' },
+        { label: 'Верхняя середина', value: 'upper-mid' },
+        { label: 'Высокие', value: 'treble' },
+        { label: 'Свой диапазон', value: 'custom' },
+    ];
+    const ranges: Record<string, [number, number]> = {
+        bass: [20, 250],
+        'lower-mid': [250, 500],
+        mid: [500, 2000],
+        'upper-mid': [2000, 6000],
+        treble: [6000, 20000],
+    };
+    const custom = settings.particleMotionFrequency === 'custom';
+    const changeFrequency = (value: string | null) => {
+        const frequency = value || 'bass';
+        set('particleMotionFrequency', frequency as any);
+        if (frequency !== 'custom') {
+            const [min, max] = ranges[frequency] || ranges.bass;
+            set('particleMotionMinFreq', min);
+            set('particleMotionMaxFreq', max);
+        }
+    };
+
+    return (
+        <Stack>
+            <Text size="sm" weight={600}>Эффекты частиц</Text>
+            <Group grow>
+                <VisualizerToggle
+                    disabled={!settings.particlesEnabled}
+                    label="Увеличение"
+                    value={settings.particlePulseEnabled}
+                    onChange={(value) => set('particlePulseEnabled', value)}
+                />
+                <VisualizerSlider
+                    disabled={!settings.particlesEnabled || !settings.particlePulseEnabled}
+                    defaultValue={settings.particlePulseMultiplier}
+                    label="Множитель увеличения"
+                    min={1}
+                    max={5}
+                    step={0.1}
+                    onChangeEnd={(value) => set('particlePulseMultiplier', value)}
+                />
+                <VisualizerToggle
+                    disabled={!settings.particlesEnabled}
+                    label="Проявление"
+                    value={settings.particleFadeEnabled}
+                    onChange={(value) => set('particleFadeEnabled', value)}
+                />
+                <VisualizerSlider
+                    disabled={!settings.particlesEnabled || !settings.particleFadeEnabled}
+                    defaultValue={settings.particleFadeStrength}
+                    label="Сила проявления"
+                    min={0}
+                    max={100}
+                    step={5}
+                    valueLabel={(value) => `${value}%`}
+                    onChangeEnd={(value) => set('particleFadeStrength', value)}
+                />
+            </Group>
+            <Group grow>
+                <VisualizerToggle
+                    disabled={!effectsEnabled}
+                    label="Реагировать на звук"
+                    value={settings.particleMotionReact}
+                    onChange={(value) => set('particleMotionReact', value)}
+                />
+                <VisualizerSlider
+                    disabled={!effectsEnabled || !settings.particleMotionReact}
+                    defaultValue={settings.particleMotionSensitivity}
+                    label="Чувствительность"
+                    min={0}
+                    max={500}
+                    step={10}
+                    valueLabel={(value) => `${value}%`}
+                    onChangeEnd={(value) => set('particleMotionSensitivity', value)}
+                />
+                <VisualizerSlider
+                    disabled={!effectsEnabled || !settings.particleMotionReact}
+                    defaultValue={settings.particleMotionThreshold}
+                    label="Порог"
+                    min={0}
+                    max={100}
+                    step={5}
+                    valueLabel={(value) => `${value}%`}
+                    onChangeEnd={(value) => set('particleMotionThreshold', value)}
+                />
+                <VisualizerSlider
+                    disabled={!effectsEnabled || !settings.particleMotionReact}
+                    defaultValue={settings.particleMotionSpeed}
+                    label="Скорость (мс)"
+                    min={0}
+                    max={300}
+                    step={50}
+                    onChangeEnd={(value) => set('particleMotionSpeed', value)}
+                />
+            </Group>
+            <Group grow>
+                <VisualizerSelect
+                    data={frequencyOptions}
+                    value={settings.particleMotionFrequency}
+                    disabled={!effectsEnabled || !settings.particleMotionReact}
+                    label="Частоты"
+                    onChange={changeFrequency}
+                />
+                <NumberInput
+                    disabled={!effectsEnabled || !settings.particleMotionReact || !custom}
+                    label="Нижняя граница"
+                    min={20}
+                    max={Math.max(20, settings.particleMotionMaxFreq)}
+                    step={10}
+                    value={settings.particleMotionMinFreq}
+                    onChange={(value) => {
+                        if (value !== '' && Number.isFinite(Number(value))) {
+                            set('particleMotionMinFreq', Math.min(Number(value), settings.particleMotionMaxFreq));
+                        }
+                    }}
+                />
+                <NumberInput
+                    disabled={!effectsEnabled || !settings.particleMotionReact || !custom}
+                    label="Верхняя граница"
+                    min={settings.particleMotionMinFreq}
+                    max={22000}
+                    step={10}
+                    value={settings.particleMotionMaxFreq}
+                    onChange={(value) => {
+                        if (value !== '' && Number.isFinite(Number(value))) {
+                            set('particleMotionMaxFreq', Math.max(Number(value), settings.particleMotionMinFreq));
+                        }
+                    }}
+                />
+            </Group>
+        </Stack>
     );
 };
 
@@ -2489,7 +2639,7 @@ const GlowSettings = ({ prefix }: { prefix: GlowPrefix }) => {
             </Group>
             <Group grow>
                 <VisualizerToggle disabled={!enabled} label="Реагировать на звук" onChange={(value) => set('React', value)} value={react} />
-                <VisualizerSlider disabled={!enabled || !react} defaultValue={get('Sensitivity')} label="Чувствительность" max={200} min={0} onChangeEnd={(value) => set('Sensitivity', value)} step={10} valueLabel={(value) => `${value}%`} />
+                <VisualizerSlider disabled={!enabled || !react} defaultValue={get('Sensitivity')} label="Чувствительность" max={500} min={0} onChangeEnd={(value) => set('Sensitivity', value)} step={10} valueLabel={(value) => `${value}%`} />
                 <VisualizerSlider disabled={!enabled || !react} defaultValue={get('Threshold')} label="Порог" max={100} min={0} onChangeEnd={(value) => set('Threshold', value)} step={5} valueLabel={(value) => `${value}%`} />
                 <VisualizerSlider disabled={!enabled || !react} defaultValue={get('Speed')} label="Скорость (мс)" max={300} min={0} onChangeEnd={(value) => set('Speed', value)} step={50} />
             </Group>
