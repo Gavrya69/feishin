@@ -445,6 +445,7 @@ const PresetSettings = () => {
             backgroundColor: '#080b12',
             backgroundGradientStart: '#101a35',
             backgroundGradientEnd: '#05060a',
+            backgroundGradient: 'classic',
             particlesEnabled: false,
             particleCount: 70,
             particleColor: '#ffffff',
@@ -591,6 +592,7 @@ const PresetSettings = () => {
             backgroundColor: visualizer.audiomotionanalyzer.backgroundColor,
             backgroundGradientStart: visualizer.audiomotionanalyzer.backgroundGradientStart,
             backgroundGradientEnd: visualizer.audiomotionanalyzer.backgroundGradientEnd,
+            backgroundGradient: visualizer.audiomotionanalyzer.backgroundGradient,
             particlesEnabled: visualizer.audiomotionanalyzer.particlesEnabled,
             particleCount: visualizer.audiomotionanalyzer.particleCount,
             particleColor: visualizer.audiomotionanalyzer.particleColor,
@@ -605,6 +607,36 @@ const PresetSettings = () => {
             waveColor: visualizer.audiomotionanalyzer.waveColor,
             waveSensitivity: visualizer.audiomotionanalyzer.waveSensitivity,
             waveIntensity: visualizer.audiomotionanalyzer.waveIntensity,
+            spectrumGlowEnabled: visualizer.audiomotionanalyzer.spectrumGlowEnabled,
+            spectrumGlowColor: visualizer.audiomotionanalyzer.spectrumGlowColor,
+            spectrumGlowRadius: visualizer.audiomotionanalyzer.spectrumGlowRadius,
+            spectrumGlowIntensity: visualizer.audiomotionanalyzer.spectrumGlowIntensity,
+            spectrumGlowReact: visualizer.audiomotionanalyzer.spectrumGlowReact,
+            spectrumGlowSensitivity: visualizer.audiomotionanalyzer.spectrumGlowSensitivity,
+            spectrumGlowSpeed: visualizer.audiomotionanalyzer.spectrumGlowSpeed,
+            spectrumGlowFrequency: visualizer.audiomotionanalyzer.spectrumGlowFrequency,
+            spectrumGlowMinFreq: visualizer.audiomotionanalyzer.spectrumGlowMinFreq,
+            spectrumGlowMaxFreq: visualizer.audiomotionanalyzer.spectrumGlowMaxFreq,
+            waveGlowEnabled: visualizer.audiomotionanalyzer.waveGlowEnabled,
+            waveGlowColor: visualizer.audiomotionanalyzer.waveGlowColor,
+            waveGlowRadius: visualizer.audiomotionanalyzer.waveGlowRadius,
+            waveGlowIntensity: visualizer.audiomotionanalyzer.waveGlowIntensity,
+            waveGlowReact: visualizer.audiomotionanalyzer.waveGlowReact,
+            waveGlowSensitivity: visualizer.audiomotionanalyzer.waveGlowSensitivity,
+            waveGlowSpeed: visualizer.audiomotionanalyzer.waveGlowSpeed,
+            waveGlowFrequency: visualizer.audiomotionanalyzer.waveGlowFrequency,
+            waveGlowMinFreq: visualizer.audiomotionanalyzer.waveGlowMinFreq,
+            waveGlowMaxFreq: visualizer.audiomotionanalyzer.waveGlowMaxFreq,
+            particleGlowEnabled: visualizer.audiomotionanalyzer.particleGlowEnabled,
+            particleGlowColor: visualizer.audiomotionanalyzer.particleGlowColor,
+            particleGlowRadius: visualizer.audiomotionanalyzer.particleGlowRadius,
+            particleGlowIntensity: visualizer.audiomotionanalyzer.particleGlowIntensity,
+            particleGlowReact: visualizer.audiomotionanalyzer.particleGlowReact,
+            particleGlowSensitivity: visualizer.audiomotionanalyzer.particleGlowSensitivity,
+            particleGlowSpeed: visualizer.audiomotionanalyzer.particleGlowSpeed,
+            particleGlowFrequency: visualizer.audiomotionanalyzer.particleGlowFrequency,
+            particleGlowMinFreq: visualizer.audiomotionanalyzer.particleGlowMinFreq,
+            particleGlowMaxFreq: visualizer.audiomotionanalyzer.particleGlowMaxFreq,
             alphaBars: visualizer.audiomotionanalyzer.alphaBars,
             ansiBands: visualizer.audiomotionanalyzer.ansiBands,
             barSpace: visualizer.audiomotionanalyzer.barSpace,
@@ -761,6 +793,7 @@ const PresetSettings = () => {
                 backgroundColor: '#080b12',
                 backgroundGradientStart: '#101a35',
                 backgroundGradientEnd: '#05060a',
+                backgroundGradient: 'classic',
                 particlesEnabled: false,
                 particleCount: 70,
                 particleColor: '#ffffff',
@@ -1184,6 +1217,8 @@ const GeneralSettings = () => {
                 <Divider />
                 <Text size="sm" weight={600}>{t('visualizer.peakBehavior')}</Text>
                 <PeakBehaviorSettings />
+                <Divider />
+                <GlowSettings prefix="spectrumGlow" title="Свечение спектра" />
             </Stack>
         </Fieldset>
     );
@@ -2085,7 +2120,7 @@ const ReflexMirrorSettings = () => {
                 />
                 <VisualizerSlider
                     defaultValue={visualizer.audiomotionanalyzer.reflexRatio}
-                    label={t('visualizer.reflexRatio')}
+                    label="Соотношение"
                     max={1}
                     min={0}
                     onChangeEnd={(e) => updateProperty('reflexRatio', e)}
@@ -2093,7 +2128,7 @@ const ReflexMirrorSettings = () => {
                 />
                 <VisualizerSlider
                     defaultValue={visualizer.audiomotionanalyzer.reflexAlpha}
-                    label={t('visualizer.reflexAlpha')}
+                    label="Альфа-канал"
                     max={1}
                     min={0}
                     onChangeEnd={(e) => updateProperty('reflexAlpha', e)}
@@ -2101,7 +2136,7 @@ const ReflexMirrorSettings = () => {
                 />
                 <VisualizerSlider
                     defaultValue={visualizer.audiomotionanalyzer.reflexBright}
-                    label={t('visualizer.reflexBrightness')}
+                    label="Яркость"
                     max={2}
                     min={0}
                     onChangeEnd={(e) => updateProperty('reflexBright', e)}
@@ -2109,7 +2144,7 @@ const ReflexMirrorSettings = () => {
                 />
                 <VisualizerSlider
                     defaultValue={visualizer.audiomotionanalyzer.mirror}
-                    label={t('visualizer.mirror')}
+                    label="Направление"
                     max={1}
                     min={-1}
                     onChangeEnd={(e) => updateProperty('mirror', e)}
@@ -2124,48 +2159,38 @@ const BackgroundSettings = () => {
     const { t } = useTranslation();
     const { updateProperty, visualizer } = useUpdateAudioMotionAnalyzer();
     const settings = visualizer.audiomotionanalyzer;
-
-    const backgroundModeOptions = [
-        { label: t('visualizer.options.backgroundMode.transparent'), value: 'transparent' },
-        { label: t('visualizer.options.backgroundMode.solid'), value: 'solid' },
-        { label: t('visualizer.options.backgroundMode.gradient'), value: 'gradient' },
+    const customGradients = settings.customGradients || [];
+    const backgroundGradientOptions = [
+        ...customGradients.map((gradient) => ({ label: gradient.name, value: gradient.name })),
+        { label: t('visualizer.options.gradient.classic'), value: 'classic' },
+        { label: t('visualizer.options.gradient.prism'), value: 'prism' },
+        { label: t('visualizer.options.gradient.rainbow'), value: 'rainbow' },
+        { label: t('visualizer.options.gradient.steelblue'), value: 'steelblue' },
     ];
 
     return (
         <Fieldset legend={t('visualizer.backgroundMode')}>
             <Group grow>
                 <VisualizerSelect
-                    data={backgroundModeOptions}
+                    data={[
+                        { label: t('visualizer.options.backgroundMode.transparent'), value: 'transparent' },
+                        { label: t('visualizer.options.backgroundMode.solid'), value: 'solid' },
+                        { label: t('visualizer.options.backgroundMode.gradient'), value: 'gradient' },
+                    ]}
                     defaultValue={settings.backgroundMode}
-                    label={t('visualizer.backgroundMode')}
-                    onChange={(value) =>
-                        updateProperty('backgroundMode', value as 'transparent' | 'solid' | 'gradient')
-                    }
+                    label="Режим"
+                    onChange={(value) => updateProperty('backgroundMode', value as 'transparent' | 'solid' | 'gradient')}
                 />
-                {settings.backgroundMode === 'solid' && (
-                    <ColorInput
-                        format="hex"
-                        label={t('visualizer.backgroundColor')}
-                        onChangeEnd={(value) => updateProperty('backgroundColor', value)}
-                        value={settings.backgroundColor}
+                {settings.backgroundMode === 'solid' ? (
+                    <ColorInput format="hex" label="Цвет" onChangeEnd={(value) => updateProperty('backgroundColor', value)} value={settings.backgroundColor} />
+                ) : settings.backgroundMode === 'gradient' ? (
+                    <VisualizerSelect
+                        data={backgroundGradientOptions}
+                        label="Градиент"
+                        value={settings.backgroundGradient}
+                        onChange={(value) => updateProperty('backgroundGradient', value || 'classic')}
                     />
-                )}
-                {settings.backgroundMode === 'gradient' && (
-                    <>
-                        <ColorInput
-                            format="hex"
-                            label={t('visualizer.backgroundGradientStart')}
-                            onChangeEnd={(value) => updateProperty('backgroundGradientStart', value)}
-                            value={settings.backgroundGradientStart}
-                        />
-                        <ColorInput
-                            format="hex"
-                            label={t('visualizer.backgroundGradientEnd')}
-                            onChangeEnd={(value) => updateProperty('backgroundGradientEnd', value)}
-                            value={settings.backgroundGradientEnd}
-                        />
-                    </>
-                )}
+                ) : <div />}
             </Group>
         </Fieldset>
     );
@@ -2211,6 +2236,8 @@ const WaveSettings = () => {
                     step={0.1}
                 />
             </Group>
+            <Divider />
+            <GlowSettings prefix="waveGlow" title="Свечение волны" />
         </Fieldset>
     );
 };
@@ -2225,6 +2252,8 @@ const ParticleSettings = () => {
         { label: t('visualizer.options.particleMovement.bounce'), value: 'bounce' },
         { label: t('visualizer.options.particleMovement.centerOut'), value: 'center-out' },
         { label: t('visualizer.options.particleMovement.centerIn'), value: 'center-in' },
+        { label: 'Взлёт', value: 'rise' },
+        { label: 'Падение', value: 'fall' },
     ];
     const layerOptions = [
         { label: t('visualizer.options.particleLayer.behind'), value: 'behind' },
@@ -2243,7 +2272,7 @@ const ParticleSettings = () => {
                     <ColorInput
                         disabled={!settings.particlesEnabled}
                         format="hex"
-                        label={t('visualizer.particleColor')}
+                        label={undefined}
                         onChangeEnd={(value) => updateProperty('particleColor', value)}
                         value={settings.particleColor}
                     />
@@ -2264,7 +2293,7 @@ const ParticleSettings = () => {
                         disabled={!settings.particlesEnabled}
                         label={t('visualizer.particleMovement')}
                         onChange={(value) =>
-                            updateProperty('particleMovement', value as 'float' | 'bounce' | 'center-out' | 'center-in')
+                            updateProperty('particleMovement', value as 'float' | 'bounce' | 'center-out' | 'center-in' | 'rise' | 'fall')
                         }
                     />
                     <VisualizerSlider
@@ -2295,7 +2324,45 @@ const ParticleSettings = () => {
                     />
                 </Group>
             </Stack>
+            <Divider />
+            <GlowSettings prefix="particleGlow" title="Свечение частиц" />
         </Fieldset>
+    );
+};
+
+type GlowPrefix = 'spectrumGlow' | 'waveGlow' | 'particleGlow';
+const GlowSettings = ({ prefix, title }: { prefix: GlowPrefix; title: string }) => {
+    const { updateProperty, visualizer } = useUpdateAudioMotionAnalyzer();
+    const settings = visualizer.audiomotionanalyzer;
+    const get = (suffix: string) => (settings as any)[`${prefix}${suffix}`];
+    const set = (suffix: string, value: any) => updateProperty(`${prefix}${suffix}` as keyof typeof settings, value);
+    const frequencyOptions = [
+        { label: 'Басы', value: 'bass' }, { label: 'Нижняя середина', value: 'lower-mid' },
+        { label: 'Середина', value: 'mid' }, { label: 'Верхняя середина', value: 'upper-mid' },
+        { label: 'Высокие', value: 'treble' }, { label: 'Свой диапазон', value: 'custom' },
+    ];
+    return (
+        <Stack>
+            <Text size="sm" weight={600}>{title}</Text>
+            <Group grow>
+                <VisualizerToggle label="Свечение" onChange={(v) => set('Enabled', v)} value={get('Enabled')} />
+                <ColorInput disabled={!get('Enabled')} format="hex" label="Цвет" onChangeEnd={(v) => set('Color', v)} value={get('Color')} />
+                <VisualizerSlider disabled={!get('Enabled')} defaultValue={get('Radius')} label="Радиус" max={50} min={0} onChangeEnd={(v) => set('Radius', v)} step={1} />
+                <VisualizerSlider disabled={!get('Enabled')} defaultValue={get('Intensity')} label="Интенсивность" max={2} min={0} onChangeEnd={(v) => set('Intensity', v)} step={0.1} />
+            </Group>
+            <Group grow>
+                <VisualizerToggle disabled={!get('Enabled')} label="Реагировать на звук" onChange={(v) => set('React', v)} value={get('React')} />
+                <VisualizerSlider disabled={!get('Enabled') || !get('React')} defaultValue={get('Sensitivity')} label="Чувствительность" max={200} min={0} onChangeEnd={(v) => set('Sensitivity', v)} step={10} valueLabel={(v) => `${v}%`} />
+                <VisualizerSlider disabled={!get('Enabled') || !get('React')} defaultValue={get('Speed')} label="Скорость (мс)" max={300} min={0} onChangeEnd={(v) => set('Speed', v)} step={50} />
+                <VisualizerSelect data={frequencyOptions} defaultValue={get('Frequency')} disabled={!get('Enabled') || !get('React')} label="Частоты" onChange={(v) => set('Frequency', v || 'bass')} />
+            </Group>
+            {get('React') && get('Frequency') === 'custom' && (
+                <Group grow>
+                    <NumberInput label="От, Гц" min={20} max={22000} step={10} value={get('MinFreq')} onChange={(v) => set('MinFreq', Number(v) || 20)} />
+                    <NumberInput label="До, Гц" min={20} max={22000} step={10} value={get('MaxFreq')} onChange={(v) => set('MaxFreq', Number(v) || 22000)} />
+                </Group>
+            )}
+        </Stack>
     );
 };
 
@@ -2318,8 +2385,6 @@ const ToggleSettings = () => {
             { label: t('visualizer.showScaleX'), value: 'showScaleX' },
             { label: t('visualizer.noteLabels'), value: 'noteLabels' },
             { label: t('visualizer.showScaleY'), value: 'showScaleY' },
-            { label: t('visualizer.bassReactive'), value: 'bassReactive' },
-            { label: t('visualizer.pulse'), value: 'pulseEnabled' },
         ],
         [t],
     );
@@ -2360,15 +2425,6 @@ const ToggleSettings = () => {
                 ))}
             </Group>
             <Group grow>
-                <VisualizerSlider
-                    defaultValue={visualizer.audiomotionanalyzer.pulseIntensity}
-                    disabled={!visualizer.audiomotionanalyzer.pulseEnabled}
-                    label={t('visualizer.effectIntensity')}
-                    max={2}
-                    min={0}
-                    onChangeEnd={(value) => updateProperty('pulseIntensity', value)}
-                    step={0.1}
-                />
             </Group>
         </Fieldset>
     );

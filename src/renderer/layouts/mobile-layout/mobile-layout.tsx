@@ -85,13 +85,12 @@ export const MobileLayout = ({ shell }: MobileLayoutProps) => {
                     </div>
                 )}
             </AnimatePresence>
-            <AnimatePresence initial={false}>
-                {isFullScreenVisualizerExpanded && (
-                    <div className={styles.fullScreenPlayerOverlay}>
-                        <FullScreenVisualizer />
-                    </div>
-                )}
-            </AnimatePresence>
+            <div
+                className={styles.fullScreenPlayerOverlay}
+                style={{ pointerEvents: isFullScreenVisualizerExpanded ? 'auto' : 'none' }}
+            >
+                <FullScreenVisualizer isExpanded={isFullScreenVisualizerExpanded} />
+            </div>
             <ContextMenuController.Root />
         </>
     );

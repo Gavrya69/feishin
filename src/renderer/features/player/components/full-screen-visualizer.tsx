@@ -70,12 +70,13 @@ const containerVariants: Variants = {
 
 interface VisualizerContainerProps {
     children: ReactNode;
+    isExpanded: boolean;
     isMobile?: boolean;
     windowBarStyle: Platform;
 }
 
 const VisualizerContainer = memo(
-    ({ children, isMobile, windowBarStyle }: VisualizerContainerProps) => {
+    ({ children, isExpanded, isMobile, windowBarStyle }: VisualizerContainerProps) => {
         const hasWindowBar =
             windowBarStyle === Platform.WINDOWS || windowBarStyle === Platform.MACOS;
         const { fullscreenTransitionDuration, fullscreenTransitionEasing } = useGeneralSettings();
@@ -83,7 +84,7 @@ const VisualizerContainer = memo(
         const ease = getMotionEasing(fullscreenTransitionEasing as FullscreenEasing);
         return (
             <motion.div
-                animate="open"
+                animate={isExpanded ? 'open' : 'closed'}
                 className={clsx(styles.container, {
                     [styles.mobileContainer]: isMobile,
                     [styles.mobileContainerWithWindowBar]: isMobile && hasWindowBar,
@@ -91,6 +92,7 @@ const VisualizerContainer = memo(
                 custom={{ duration, ease }}
                 exit="closed"
                 initial="closed"
+                style={{ pointerEvents: isExpanded ? 'auto' : 'none' }}
                 variants={containerVariants}
             >
                 {children}
@@ -101,7 +103,7 @@ const VisualizerContainer = memo(
 
 VisualizerContainer.displayName = 'VisualizerContainer';
 
-export const FullScreenVisualizer = () => {
+export const FullScreenVisualizer = ({ isExpanded = true }: { isExpanded?: boolean }) => {
     const { setStore } = useFullScreenPlayerStoreActions();
     const { visualizerReturnToPlayer } = useFullScreenPlayerStore();
     const { windowBarStyle } = useWindowSettings();
@@ -145,7 +147,7 @@ export const FullScreenVisualizer = () => {
     }, [location, setStore]);
 
     return (
-        <VisualizerContainer isMobile={isMobile} windowBarStyle={windowBarStyle}>
+        <VisualizerContainer isExpanded={isExpanded} isMobile={isMobile} windowBarStyle={windowBarStyle}>
             <div className={styles.visualizerContainer} id={VISUALIZER_FULLSCREEN_TARGET_ID}>
                 {webAudio ? (
                     <Suspense fallback={<></>}>

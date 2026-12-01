@@ -27,6 +27,7 @@ const VisualizerInner = () => {
     const visualizerRootRef = useRef<HTMLDivElement>(null);
     const effectsCanvasRef = useRef<HTMLCanvasElement>(null);
     const particlesCanvasRef = useRef<HTMLCanvasElement>(null);
+    const glowEnergyRef = useRef<Record<string, number>>({});
     const audioPipelineRef = useRef<VisualizerAudioPipeline | undefined>(undefined);
     const visualizer = useSettingsStore((store) => store.visualizer);
     const playbackType = usePlaybackType();
@@ -402,7 +403,7 @@ const VisualizerInner = () => {
         const initialSettings = amaSettingsRef.current;
         if (!initialSettings) return;
 
-        type Particle = { x: number; y: number; vx: number; vy: number; size: number };
+        type Particle = { x: number; y: number; vx: number; vy: number; size: number; alpha: number };
         const particles: Particle[] = [];
         const ensureParticleCount = (count: number) => {
             while (particles.length < count) {
@@ -413,6 +414,7 @@ const VisualizerInner = () => {
                     vx: Math.cos(angle),
                     vy: Math.sin(angle),
                     size: 0.8 + Math.random() * 1.4,
+                    alpha: 1,
                 });
             }
             if (particles.length > count) particles.length = count;
@@ -474,14 +476,36 @@ const VisualizerInner = () => {
             analyzer.getByteFrequencyData(frequencyData);
             analyzer.getByteTimeDomainData(waveformData);
 
-            let bassTotal = 0;
-            const bassBins = Math.max(1, Math.floor(frequencyData.length * 0.02));
-            for (let i = 0; i < bassBins; i++) bassTotal += frequencyData[i];
-            const bass = bassTotal / bassBins / 255;
             let total = 0;
             for (let i = 0; i < frequencyData.length; i++) total += frequencyData[i];
             const overall = frequencyData.length ? total / frequencyData.length / 255 : 0;
-            const energy = settings.bassReactive ? bass : overall;
+            const getFrequencyEnergy = (prefix: 'spectrumGlow' | 'waveGlow' | 'particleGlow') => {
+                const mode = (settings as any)[`${prefix}Frequency`] as string;
+                const ranges: Record<string, [number, number]> = {
+                    bass: [20, 250], 'lower-mid': [250, 500], mid: [500, 2000],
+                    'upper-mid': [2000, 6000], treble: [6000, 20000],
+                };
+                const [minHz, maxHz] = mode === 'custom'
+                    ? [(settings as any)[`${prefix}MinFreq`], (settings as any)[`${prefix}MaxFreq`]]
+                    : ranges[mode] || ranges.bass;
+                const sampleRate = analyzer.context?.sampleRate || 44100;
+                const minBin = Math.max(0, Math.floor(minHz * analyzer.fftSize / sampleRate));
+                const maxBin = Math.min(frequencyData.length - 1, Math.ceil(Math.max(minHz, maxHz) * analyzer.fftSize / sampleRate));
+                let sum = 0;
+                let count = 0;
+                for (let i = minBin; i <= maxBin; i++) { sum += frequencyData[i]; count++; }
+                const target = count ? sum / count / 255 : 0;
+                const speedMs = (settings as any)[`${prefix}Speed`] as number;
+                const previous = glowEnergyRef.current[prefix] ?? target;
+                const smoothing = speedMs <= 0 ? 1 : Math.min(1, delta * 16.67 / speedMs);
+                const next = previous + (target - previous) * smoothing;
+                glowEnergyRef.current[prefix] = next;
+                return (settings as any)[`${prefix}React`] ? Math.min(1, next * (settings as any)[`${prefix}Sensitivity`] / 100) : 1;
+            };
+            const energy = overall;
+            const waveGlowEnergy = getFrequencyEnergy('waveGlow');
+            const particleGlowEnergy = getFrequencyEnergy('particleGlow');
+            const spectrumGlowEnergy = getFrequencyEnergy('spectrumGlow');
 
             effectsContext.clearRect(0, 0, width, height);
             particlesContext.clearRect(0, 0, width, height);
@@ -490,21 +514,33 @@ const VisualizerInner = () => {
             if (settings.particlesEnabled) {
                 ensureParticleCount(Math.round(settings.particleCount));
                 particlesContext.fillStyle = settings.particleColor;
+                particlesContext.shadowColor = settings.particleGlowEnabled ? settings.particleGlowColor : 'transparent';
+                particlesContext.shadowBlur = settings.particleGlowEnabled ? settings.particleGlowRadius * settings.particleGlowIntensity * particleGlowEnergy : 0;
                 particlesContext.globalAlpha = Math.min(1, 0.35 + energy * 0.65);
                 const speed = 0.0015 * (settings.particleSpeed / 100) * (1 + energy * 2);
 
                 for (const particle of particles) {
                     const mode = settings.particleMovement;
                     if (speed > 0) {
-                        if (mode === 'center-out') {
+                        if (mode === 'rise' || mode === 'fall') {
+                            particle.x += particle.vx * speed * delta * 0.45;
+                            particle.y += (mode === 'rise' ? -1 : 1) * (0.65 + Math.abs(particle.vy) * 0.35) * speed * delta;
+                            if (particle.y < 0) { particle.y = 1; particle.x = Math.random(); }
+                            if (particle.y > 1) { particle.y = 0; particle.x = Math.random(); }
+                            if (particle.x < 0) particle.x = 1;
+                            if (particle.x > 1) particle.x = 0;
+                        } else if (mode === 'center-out') {
                             const dx = particle.x - 0.5;
                             const dy = particle.y - 0.5;
                             const distance = Math.hypot(dx, dy);
                             particle.x += (distance < 0.01 ? particle.vx : dx / distance) * speed * delta;
                             particle.y += (distance < 0.01 ? particle.vy : dy / distance) * speed * delta;
+                            const edgeDistance = Math.min(particle.x, particle.y, 1 - particle.x, 1 - particle.y);
+                            particle.alpha = Math.max(0, Math.min(1, edgeDistance * 8));
                             if (particle.x < 0 || particle.x > 1 || particle.y < 0 || particle.y > 1) {
                                 particle.x = 0.5;
                                 particle.y = 0.5;
+                                particle.alpha = 0;
                                 const angle = Math.random() * Math.PI * 2;
                                 particle.vx = Math.cos(angle);
                                 particle.vy = Math.sin(angle);
@@ -513,8 +549,10 @@ const VisualizerInner = () => {
                             const dx = 0.5 - particle.x;
                             const dy = 0.5 - particle.y;
                             const distance = Math.hypot(dx, dy);
+                            particle.alpha = Math.max(0, Math.min(1, distance * 10));
                             if (distance < 0.025) {
                                 const edge = Math.floor(Math.random() * 4);
+                                particle.alpha = 0;
                                 if (edge === 0) { particle.x = Math.random(); particle.y = 0; }
                                 else if (edge === 1) { particle.x = 1; particle.y = Math.random(); }
                                 else if (edge === 2) { particle.x = Math.random(); particle.y = 1; }
@@ -540,6 +578,12 @@ const VisualizerInner = () => {
                         }
                     }
 
+                    if (mode === 'center-out' || mode === 'center-in') {
+                        particle.alpha = Math.min(1, particle.alpha + delta * 0.035);
+                    } else {
+                        particle.alpha = 1;
+                    }
+                    particlesContext.globalAlpha = Math.min(1, 0.35 + energy * 0.65) * particle.alpha;
                     particlesContext.beginPath();
                     particlesContext.arc(
                         particle.x * width,
@@ -551,6 +595,8 @@ const VisualizerInner = () => {
                     particlesContext.fill();
                 }
                 particlesContext.globalAlpha = 1;
+                particlesContext.shadowBlur = 0;
+                particlesContext.shadowColor = 'transparent';
             }
 
             if (settings.wavesEnabled) {
@@ -559,6 +605,8 @@ const VisualizerInner = () => {
                 const amplitude = height * 0.12 * settings.waveIntensity * sensitivity * (0.25 + energy * 1.75);
                 effectsContext.strokeStyle = settings.waveColor;
                 effectsContext.lineWidth = 1.5;
+                effectsContext.shadowColor = settings.waveGlowEnabled ? settings.waveGlowColor : 'transparent';
+                effectsContext.shadowBlur = settings.waveGlowEnabled ? settings.waveGlowRadius * settings.waveGlowIntensity * waveGlowEnergy : 0;
                 effectsContext.globalAlpha = 0.8;
                 effectsContext.beginPath();
                 for (let i = 0; i < waveformData.length; i++) {
@@ -569,23 +617,27 @@ const VisualizerInner = () => {
                 }
                 effectsContext.stroke();
                 effectsContext.globalAlpha = 1;
+                effectsContext.shadowBlur = 0;
+                effectsContext.shadowColor = 'transparent';
             }
 
-            const brightness = settings.pulseEnabled
-                ? 1 + (settings.bassReactive ? bass : overall) * settings.pulseIntensity * 0.65
-                : 1;
             const targetCanvas = mainCanvas();
             if (targetCanvas) {
-                targetCanvas.style.filter = settings.pulseEnabled ? `brightness(${brightness.toFixed(3)})` : '';
+                const glow = settings.spectrumGlowEnabled
+                    ? settings.spectrumGlowIntensity * spectrumGlowEnergy
+                    : 0;
+                targetCanvas.style.filter = glow > 0
+                    ? `drop-shadow(0 0 ${Math.round(settings.spectrumGlowRadius * glow)}px ${settings.spectrumGlowColor})`
+                    : '';
             }
 
-            if (settings.particlesEnabled || settings.wavesEnabled || settings.pulseEnabled) {
+            if (settings.particlesEnabled || settings.wavesEnabled || settings.spectrumGlowEnabled || settings.waveGlowEnabled || settings.particleGlowEnabled) {
                 frame = requestAnimationFrame(draw);
             }
         };
 
         particlesCanvas.style.zIndex = initialSettings.particleLayer === 'behind' ? '0' : '2';
-        if (initialSettings.particlesEnabled || initialSettings.wavesEnabled || initialSettings.pulseEnabled) {
+        if (initialSettings.particlesEnabled || initialSettings.wavesEnabled || initialSettings.spectrumGlowEnabled || initialSettings.waveGlowEnabled || initialSettings.particleGlowEnabled) {
             frame = requestAnimationFrame(draw);
         }
 
@@ -597,14 +649,25 @@ const VisualizerInner = () => {
             effectsContext.clearRect(0, 0, width, height);
             particlesContext.clearRect(0, 0, width, height);
         };
-    }, [motion, amaSettings?.particlesEnabled, amaSettings?.wavesEnabled, amaSettings?.pulseEnabled]);
+    }, [motion, amaSettings?.particlesEnabled, amaSettings?.wavesEnabled, amaSettings?.spectrumGlowEnabled, amaSettings?.waveGlowEnabled, amaSettings?.particleGlowEnabled]);
 
-    const background =
-        amaSettings?.backgroundMode === 'solid'
-            ? amaSettings.backgroundColor
-            : amaSettings?.backgroundMode === 'gradient'
-              ? `linear-gradient(180deg, ${amaSettings.backgroundGradientStart}, ${amaSettings.backgroundGradientEnd})`
-              : 'transparent';
+    const { expanded, visualizerExpanded } = useFullScreenPlayerStore();
+    const backgroundGradient = amaSettings?.customGradients?.find((gradient) => gradient.name === amaSettings.backgroundGradient);
+    const builtinGradients: Record<string, string> = {
+        classic: 'linear-gradient(180deg, #00ffff, #0000ff, #ff00ff, #ff0000, #ffff00)',
+        prism: 'linear-gradient(180deg, #ff0000, #ff8800, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff)',
+        rainbow: 'linear-gradient(180deg, #ff0000, #ff9900, #ffff00, #00cc00, #0099ff, #6600cc)',
+        steelblue: 'linear-gradient(180deg, #4682b4, #1d3448, #080b12)',
+    };
+    const customGradientCss = backgroundGradient
+        ? `linear-gradient(180deg, ${backgroundGradient.colorStops.map((stop) => stop.color).join(', ')})`
+        : undefined;
+    const useTransparentBackground = expanded && !visualizerExpanded;
+    const background = useTransparentBackground || amaSettings?.backgroundMode === 'transparent'
+        ? 'transparent'
+        : amaSettings?.backgroundMode === 'solid'
+          ? amaSettings.backgroundColor
+          : customGradientCss || builtinGradients[amaSettings?.backgroundGradient || 'classic'] || 'linear-gradient(180deg, #00ffff, #0000ff)';
 
     return (
         <div className={styles.visualizer} ref={visualizerRootRef} style={{ background, opacity }}>
