@@ -42,6 +42,7 @@ export const PlayerbarSeekSlider = ({ max, min }: PlayerbarSeekSliderProps) => {
     }, [currentTime, isSeeking, seekValue]);
 
     return (
+        <div onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
         <CustomPlayerbarSlider
             label={(value) => formatDuration(value * 1000)}
             max={max}
@@ -69,5 +70,6 @@ export const PlayerbarSeekSlider = ({ max, min }: PlayerbarSeekSliderProps) => {
             value={isSeeking ? seekValue : currentTime}
             w="100%"
         />
+        </div>
     );
 };

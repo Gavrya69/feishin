@@ -651,6 +651,7 @@ const PresetSettings = () => {
             backgroundGradient: visualizer.audiomotionanalyzer.backgroundGradient,
             particlesEnabled: visualizer.audiomotionanalyzer.particlesEnabled,
             particleCount: visualizer.audiomotionanalyzer.particleCount,
+            particleOpacity: visualizer.audiomotionanalyzer.particleOpacity,
             particleColor: visualizer.audiomotionanalyzer.particleColor,
             particleMovement: visualizer.audiomotionanalyzer.particleMovement,
             particleSpeed: visualizer.audiomotionanalyzer.particleSpeed,
@@ -2311,7 +2312,7 @@ const WaveSettings = () => {
                     <ColorInput
                         disabled={!settings.wavesEnabled}
                         format="hex"
-                        label={t('visualizer.waveColor')}
+                        label={undefined}
                         onChangeEnd={(value) => updateProperty('waveColor', value)}
                         value={settings.waveColor}
                     />
@@ -2384,6 +2385,16 @@ const ParticleSettings = () => {
                         min={0}
                         onChangeEnd={(value) => updateProperty('particleCount', value)}
                         step={10}
+                    />
+                    <VisualizerSlider
+                        defaultValue={settings.particleOpacity ?? 100}
+                        disabled={!settings.particlesEnabled}
+                        label="Прозрачность частиц"
+                        max={100}
+                        min={0}
+                        onChangeEnd={(value) => updateProperty('particleOpacity', value)}
+                        step={5}
+                        valueLabel={(value) => `${value}%`}
                     />
                 </Group>
                 <Group grow>
@@ -2473,8 +2484,8 @@ const GlowSettings = ({ prefix }: { prefix: GlowPrefix }) => {
                     onChangeEnd={(value) => set('Color', value)}
                     value={get('Color')}
                 />
-                <VisualizerSlider disabled={!enabled} defaultValue={get('Radius')} label="Радиус" max={50} min={0} onChangeEnd={(value) => set('Radius', value)} step={1} />
-                <VisualizerSlider disabled={!enabled} defaultValue={get('Intensity')} label="Интенсивность" max={2} min={0} onChangeEnd={(value) => set('Intensity', value)} step={0.1} />
+                <VisualizerSlider disabled={!enabled} defaultValue={get('Radius')} label="Радиус" max={30} min={0} onChangeEnd={(value) => set('Radius', value)} step={1} />
+                <VisualizerSlider disabled={!enabled} defaultValue={get('Intensity')} label="Интенсивность" max={5} min={0} onChangeEnd={(value) => set('Intensity', value)} step={0.1} />
             </Group>
             <Group grow>
                 <VisualizerToggle disabled={!enabled} label="Реагировать на звук" onChange={(value) => set('React', value)} value={react} />

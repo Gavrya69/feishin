@@ -510,10 +510,11 @@ const VisualizerInner = () => {
 
                 if (!(settings as any)[`${prefix}React`]) return 1;
 
-                const threshold = Math.min(1, Math.max(0, (settings as any)[`${prefix}Threshold`] / 100));
-                const aboveThreshold = threshold >= 1 || next <= threshold
-                    ? 0
-                    : Math.sqrt((next - threshold) / (1 - threshold));
+                // FFT-значения AudioAnalyser обычно занимают лишь часть диапазона 0..1.
+                // Порог задаёт начало реакции, а сила плавно растёт по мере превышения.
+                const threshold = Math.min(0.75, Math.max(0, (settings as any)[`${prefix}Threshold`] / 100 * 0.75));
+                const headroom = Math.max(0.05, 0.75 - threshold);
+                const aboveThreshold = Math.max(0, Math.min(1, (next - threshold) / headroom));
                 const sensitivity = Math.max(0, (settings as any)[`${prefix}Sensitivity`] / 100);
                 return Math.min(2, aboveThreshold * sensitivity);
             };
@@ -526,11 +527,29 @@ const VisualizerInner = () => {
             particlesContext.clearRect(0, 0, width, height);
             particlesCanvas.style.zIndex = settings.particleLayer === 'behind' ? '0' : '2';
 
+            // Separate blurred spectrum layer: remove the Y-axis gutter and X-axis labels
+            // from the copied frame before drawing the glow underneath the original canvas.
+            const spectrumCanvas = mainCanvas();
+            if (spectrumCanvas && settings.spectrumGlowEnabled && settings.spectrumGlowRadius > 0) {
+                effectsContext.save();
+                effectsContext.filter = `blur(${Math.max(1, settings.spectrumGlowRadius * 0.45)}px)`;
+                effectsContext.globalAlpha = Math.min(1, settings.spectrumGlowIntensity * spectrumGlowEnergy * 0.8);
+                effectsContext.drawImage(spectrumCanvas, 0, 0, width, height);
+                effectsContext.filter = 'none';
+                effectsContext.globalCompositeOperation = 'source-in';
+                effectsContext.fillStyle = settings.spectrumGlowColor;
+                effectsContext.fillRect(0, 0, width, height);
+                effectsContext.globalCompositeOperation = 'source-over';
+                effectsContext.restore();
+                effectsContext.clearRect(0, 0, Math.min(64, width), height);
+                effectsContext.clearRect(0, Math.max(0, height - 28), width, 28);
+            }
+
             if (settings.particlesEnabled) {
                 ensureParticleCount(Math.round(settings.particleCount));
                 particlesContext.fillStyle = settings.particleColor;
-                particlesContext.shadowColor = settings.particleGlowEnabled ? settings.particleGlowColor : 'transparent';
-                particlesContext.shadowBlur = settings.particleGlowEnabled ? settings.particleGlowRadius * settings.particleGlowIntensity * particleGlowEnergy : 0;
+                particlesContext.shadowColor = 'transparent';
+                particlesContext.shadowBlur = 0;
                 particlesContext.globalAlpha = 1;
                 const speed = 0.0015 * (settings.particleSpeed / 100);
 
@@ -598,15 +617,25 @@ const VisualizerInner = () => {
                     } else {
                         particle.alpha = 1;
                     }
-                    particlesContext.globalAlpha = particle.alpha;
+                    const px = particle.x * width;
+                    const py = particle.y * height;
+                    const particleRadius = particle.size * settings.particleSize;
+                    if (settings.particleGlowEnabled && settings.particleGlowRadius > 0) {
+                        // Draw a cheap translucent halo instead of Canvas shadowBlur per particle.
+                        particlesContext.globalAlpha = particle.alpha * (settings.particleOpacity / 100) * Math.min(1, 0.2 * settings.particleGlowIntensity * particleGlowEnergy);
+                        particlesContext.fillStyle = settings.particleGlowColor;
+                        particlesContext.shadowColor = settings.particleGlowColor;
+                        particlesContext.shadowBlur = settings.particleGlowRadius;
+                        particlesContext.beginPath();
+                        particlesContext.arc(px, py, particleRadius, 0, Math.PI * 2);
+                        particlesContext.fill();
+                    }
+                    particlesContext.globalAlpha = particle.alpha * (settings.particleOpacity / 100);
+                    particlesContext.shadowBlur = 0;
+                    particlesContext.shadowColor = 'transparent';
+                    particlesContext.fillStyle = settings.particleColor;
                     particlesContext.beginPath();
-                    particlesContext.arc(
-                        particle.x * width,
-                        particle.y * height,
-                        particle.size * settings.particleSize,
-                        0,
-                        Math.PI * 2,
-                    );
+                    particlesContext.arc(px, py, particleRadius, 0, Math.PI * 2);
                     particlesContext.fill();
                 }
                 particlesContext.globalAlpha = 1;
@@ -636,15 +665,6 @@ const VisualizerInner = () => {
                 effectsContext.shadowColor = 'transparent';
             }
 
-            const targetCanvas = mainCanvas();
-            if (targetCanvas) {
-                const glow = settings.spectrumGlowEnabled
-                    ? settings.spectrumGlowIntensity * spectrumGlowEnergy
-                    : 0;
-                targetCanvas.style.filter = glow > 0
-                    ? `drop-shadow(0 0 ${Math.round(settings.spectrumGlowRadius * glow)}px ${settings.spectrumGlowColor})`
-                    : '';
-            }
 
             if (settings.particlesEnabled || settings.wavesEnabled || settings.spectrumGlowEnabled || settings.waveGlowEnabled || settings.particleGlowEnabled) {
                 frame = requestAnimationFrame(draw);
@@ -660,7 +680,9 @@ const VisualizerInner = () => {
             cancelAnimationFrame(frame);
             observer.disconnect();
             const currentCanvas = mainCanvas();
-            if (currentCanvas) currentCanvas.style.filter = '';
+            if (currentCanvas) {
+                currentCanvas.style.filter = '';
+            }
             effectsContext.clearRect(0, 0, width, height);
             particlesContext.clearRect(0, 0, width, height);
         };

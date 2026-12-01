@@ -366,6 +366,7 @@ const AudioMotionAnalyzerSettingsSchema = z.object({
     backgroundGradient: z.string(),
     particlesEnabled: z.boolean(),
     particleCount: z.number().min(0).max(200),
+    particleOpacity: z.number().min(0).max(100).default(100),
     particleColor: z.string(),
     particleMovement: z.enum(['float', 'bounce', 'center-out', 'center-in', 'rise', 'fall']),
     particleSpeed: z.number().min(0).max(200),
@@ -378,9 +379,9 @@ const AudioMotionAnalyzerSettingsSchema = z.object({
     waveColor: z.string(),
     waveSensitivity: z.number().min(0).max(200),
     waveIntensity: z.number().min(0).max(2),
-    spectrumGlowEnabled: z.boolean(), spectrumGlowColor: z.string(), spectrumGlowRadius: z.number().min(0).max(50), spectrumGlowIntensity: z.number().min(0).max(2), spectrumGlowReact: z.boolean(), spectrumGlowSensitivity: z.number().min(0).max(200), spectrumGlowThreshold: z.number().min(0).max(100), spectrumGlowSpeed: z.number().min(0).max(300), spectrumGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), spectrumGlowMinFreq: z.number().min(20).max(22000), spectrumGlowMaxFreq: z.number().min(20).max(22000),
-    waveGlowEnabled: z.boolean(), waveGlowColor: z.string(), waveGlowRadius: z.number().min(0).max(50), waveGlowIntensity: z.number().min(0).max(2), waveGlowReact: z.boolean(), waveGlowSensitivity: z.number().min(0).max(200), waveGlowThreshold: z.number().min(0).max(100), waveGlowSpeed: z.number().min(0).max(300), waveGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), waveGlowMinFreq: z.number().min(20).max(22000), waveGlowMaxFreq: z.number().min(20).max(22000),
-    particleGlowEnabled: z.boolean(), particleGlowColor: z.string(), particleGlowRadius: z.number().min(0).max(50), particleGlowIntensity: z.number().min(0).max(2), particleGlowReact: z.boolean(), particleGlowSensitivity: z.number().min(0).max(200), particleGlowThreshold: z.number().min(0).max(100), particleGlowSpeed: z.number().min(0).max(300), particleGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), particleGlowMinFreq: z.number().min(20).max(22000), particleGlowMaxFreq: z.number().min(20).max(22000),
+    spectrumGlowEnabled: z.boolean(), spectrumGlowColor: z.string(), spectrumGlowRadius: z.number().min(0).max(30), spectrumGlowIntensity: z.number().min(0).max(5), spectrumGlowReact: z.boolean(), spectrumGlowSensitivity: z.number().min(0).max(200), spectrumGlowThreshold: z.number().min(0).max(100), spectrumGlowSpeed: z.number().min(0).max(300), spectrumGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), spectrumGlowMinFreq: z.number().min(20).max(22000), spectrumGlowMaxFreq: z.number().min(20).max(22000),
+    waveGlowEnabled: z.boolean(), waveGlowColor: z.string(), waveGlowRadius: z.number().min(0).max(30), waveGlowIntensity: z.number().min(0).max(5), waveGlowReact: z.boolean(), waveGlowSensitivity: z.number().min(0).max(200), waveGlowThreshold: z.number().min(0).max(100), waveGlowSpeed: z.number().min(0).max(300), waveGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), waveGlowMinFreq: z.number().min(20).max(22000), waveGlowMaxFreq: z.number().min(20).max(22000),
+    particleGlowEnabled: z.boolean(), particleGlowColor: z.string(), particleGlowRadius: z.number().min(0).max(30), particleGlowIntensity: z.number().min(0).max(5), particleGlowReact: z.boolean(), particleGlowSensitivity: z.number().min(0).max(200), particleGlowThreshold: z.number().min(0).max(100), particleGlowSpeed: z.number().min(0).max(300), particleGlowFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), particleGlowMinFreq: z.number().min(20).max(22000), particleGlowMaxFreq: z.number().min(20).max(22000),
     alphaBars: z
         .boolean()
         .describe(
@@ -2234,6 +2235,7 @@ const initialState: SettingsState = {
             backgroundGradient: 'classic',
             particlesEnabled: false,
             particleCount: 70,
+            particleOpacity: 100,
             particleColor: '#ffffff',
             particleMovement: 'float',
             particleSpeed: 100,
@@ -3030,6 +3032,7 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     ama.backgroundGradient ??= 'classic';
                     ama.particlesEnabled ??= false;
                     ama.particleCount ??= 70;
+                    ama.particleOpacity ??= 100;
                     ama.particleColor ??= '#ffffff';
                     ama.bassReactive ??= true;
                     ama.pulseEnabled ??= false;
