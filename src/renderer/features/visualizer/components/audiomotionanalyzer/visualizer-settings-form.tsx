@@ -153,6 +153,29 @@ const barSpaceOptions = [
     { label: '1.0', value: '1.0' },
 ];
 
+const GLOW_FREQUENCY_RANGES: Record<string, [number, number]> = {
+    bass: [20, 250],
+    'lower-mid': [250, 500],
+    mid: [500, 2000],
+    'upper-mid': [2000, 6000],
+    treble: [6000, 20000],
+};
+
+const normalizeGlowFrequencyRanges = <T extends object>(settings: T): T => {
+    const normalized = { ...settings } as Record<string, any>;
+
+    for (const prefix of ['spectrumGlow', 'waveGlow', 'particleGlow']) {
+        const frequency = normalized[`${prefix}Frequency`];
+        if (typeof frequency === 'string' && frequency !== 'custom') {
+            const [minFreq, maxFreq] = GLOW_FREQUENCY_RANGES[frequency] || GLOW_FREQUENCY_RANGES.bass;
+            normalized[`${prefix}MinFreq`] = minFreq;
+            normalized[`${prefix}MaxFreq`] = maxFreq;
+        }
+    }
+
+    return normalized as T;
+};
+
 const useUpdateAudioMotionAnalyzer = () => {
     const visualizer = useVisualizerSettings();
     const { setSettings } = useSettingsStoreActions();
@@ -460,6 +483,39 @@ const PresetSettings = () => {
             waveColor: '#66ccff',
             waveSensitivity: 100,
             waveIntensity: 0.8,
+            spectrumGlowEnabled: false,
+            spectrumGlowColor: '#66ccff',
+            spectrumGlowRadius: 12,
+            spectrumGlowIntensity: 1,
+            spectrumGlowReact: false,
+            spectrumGlowSensitivity: 100,
+            spectrumGlowThreshold: 10,
+            spectrumGlowSpeed: 150,
+            spectrumGlowFrequency: 'bass' as const,
+            spectrumGlowMinFreq: 20,
+            spectrumGlowMaxFreq: 250,
+            waveGlowEnabled: false,
+            waveGlowColor: '#66ccff',
+            waveGlowRadius: 12,
+            waveGlowIntensity: 1,
+            waveGlowReact: false,
+            waveGlowSensitivity: 100,
+            waveGlowThreshold: 10,
+            waveGlowSpeed: 150,
+            waveGlowFrequency: 'bass' as const,
+            waveGlowMinFreq: 20,
+            waveGlowMaxFreq: 250,
+            particleGlowEnabled: false,
+            particleGlowColor: '#ffffff',
+            particleGlowRadius: 12,
+            particleGlowIntensity: 1,
+            particleGlowReact: false,
+            particleGlowSensitivity: 100,
+            particleGlowThreshold: 10,
+            particleGlowSpeed: 150,
+            particleGlowFrequency: 'bass' as const,
+            particleGlowMinFreq: 20,
+            particleGlowMaxFreq: 250,
             alphaBars: false,
             ansiBands: false,
             barSpace: 0.1,
@@ -514,10 +570,10 @@ const PresetSettings = () => {
         };
 
         // Merge preset values with initial defaults to ensure all properties are included
-        const presetValue = {
+        const presetValue = normalizeGlowFrequencyRanges({
             ...initialDefaults,
             ...preset.value,
-        };
+        });
 
         setSettings({
             visualizer: {
@@ -613,6 +669,7 @@ const PresetSettings = () => {
             spectrumGlowIntensity: visualizer.audiomotionanalyzer.spectrumGlowIntensity,
             spectrumGlowReact: visualizer.audiomotionanalyzer.spectrumGlowReact,
             spectrumGlowSensitivity: visualizer.audiomotionanalyzer.spectrumGlowSensitivity,
+            spectrumGlowThreshold: visualizer.audiomotionanalyzer.spectrumGlowThreshold,
             spectrumGlowSpeed: visualizer.audiomotionanalyzer.spectrumGlowSpeed,
             spectrumGlowFrequency: visualizer.audiomotionanalyzer.spectrumGlowFrequency,
             spectrumGlowMinFreq: visualizer.audiomotionanalyzer.spectrumGlowMinFreq,
@@ -623,6 +680,7 @@ const PresetSettings = () => {
             waveGlowIntensity: visualizer.audiomotionanalyzer.waveGlowIntensity,
             waveGlowReact: visualizer.audiomotionanalyzer.waveGlowReact,
             waveGlowSensitivity: visualizer.audiomotionanalyzer.waveGlowSensitivity,
+            waveGlowThreshold: visualizer.audiomotionanalyzer.waveGlowThreshold,
             waveGlowSpeed: visualizer.audiomotionanalyzer.waveGlowSpeed,
             waveGlowFrequency: visualizer.audiomotionanalyzer.waveGlowFrequency,
             waveGlowMinFreq: visualizer.audiomotionanalyzer.waveGlowMinFreq,
@@ -633,6 +691,7 @@ const PresetSettings = () => {
             particleGlowIntensity: visualizer.audiomotionanalyzer.particleGlowIntensity,
             particleGlowReact: visualizer.audiomotionanalyzer.particleGlowReact,
             particleGlowSensitivity: visualizer.audiomotionanalyzer.particleGlowSensitivity,
+            particleGlowThreshold: visualizer.audiomotionanalyzer.particleGlowThreshold,
             particleGlowSpeed: visualizer.audiomotionanalyzer.particleGlowSpeed,
             particleGlowFrequency: visualizer.audiomotionanalyzer.particleGlowFrequency,
             particleGlowMinFreq: visualizer.audiomotionanalyzer.particleGlowMinFreq,
@@ -808,6 +867,39 @@ const PresetSettings = () => {
                 waveColor: '#66ccff',
                 waveSensitivity: 100,
                 waveIntensity: 0.8,
+                spectrumGlowEnabled: false,
+                spectrumGlowColor: '#66ccff',
+                spectrumGlowRadius: 12,
+                spectrumGlowIntensity: 1,
+                spectrumGlowReact: false,
+                spectrumGlowSensitivity: 100,
+                spectrumGlowThreshold: 10,
+                spectrumGlowSpeed: 150,
+                spectrumGlowFrequency: 'bass' as const,
+                spectrumGlowMinFreq: 20,
+                spectrumGlowMaxFreq: 250,
+                waveGlowEnabled: false,
+                waveGlowColor: '#66ccff',
+                waveGlowRadius: 12,
+                waveGlowIntensity: 1,
+                waveGlowReact: false,
+                waveGlowSensitivity: 100,
+                waveGlowThreshold: 10,
+                waveGlowSpeed: 150,
+                waveGlowFrequency: 'bass' as const,
+                waveGlowMinFreq: 20,
+                waveGlowMaxFreq: 250,
+                particleGlowEnabled: false,
+                particleGlowColor: '#ffffff',
+                particleGlowRadius: 12,
+                particleGlowIntensity: 1,
+                particleGlowReact: false,
+                particleGlowSensitivity: 100,
+                particleGlowThreshold: 10,
+                particleGlowSpeed: 150,
+                particleGlowFrequency: 'bass' as const,
+                particleGlowMinFreq: 20,
+                particleGlowMaxFreq: 250,
                 alphaBars: false,
                 ansiBands: false,
                 barSpace: 0.1,
@@ -893,11 +985,11 @@ const PresetSettings = () => {
                   ]
                 : pastedCustomGradients;
 
-            const configValue = {
+            const configValue = normalizeGlowFrequencyRanges({
                 ...initialDefaults,
                 ...parsedWithoutCustomGradients,
                 customGradients: customGradientsToUse,
-            };
+            });
 
             setSettings({
                 visualizer: {
@@ -1218,7 +1310,7 @@ const GeneralSettings = () => {
                 <Text size="sm" weight={600}>{t('visualizer.peakBehavior')}</Text>
                 <PeakBehaviorSettings />
                 <Divider />
-                <GlowSettings prefix="spectrumGlow" title="Свечение спектра" />
+                <GlowSettings prefix="spectrumGlow" />
             </Stack>
         </Fieldset>
     );
@@ -2182,7 +2274,13 @@ const BackgroundSettings = () => {
                     onChange={(value) => updateProperty('backgroundMode', value as 'transparent' | 'solid' | 'gradient')}
                 />
                 {settings.backgroundMode === 'solid' ? (
-                    <ColorInput format="hex" label="Цвет" onChangeEnd={(value) => updateProperty('backgroundColor', value)} value={settings.backgroundColor} />
+                    <ColorInput
+                        format="hex"
+                        label="Цвет"
+                        onChangeEnd={(value) => updateProperty('backgroundColor', value)}
+                        styles={{ label: { display: 'flex', justifyContent: 'center', width: '100%' } }}
+                        value={settings.backgroundColor}
+                    />
                 ) : settings.backgroundMode === 'gradient' ? (
                     <VisualizerSelect
                         data={backgroundGradientOptions}
@@ -2203,41 +2301,43 @@ const WaveSettings = () => {
 
     return (
         <Fieldset legend={t('visualizer.waves')}>
-            <Group grow>
-                <VisualizerToggle
-                    label={t('visualizer.waves')}
-                    onChange={(value) => updateProperty('wavesEnabled', value)}
-                    value={settings.wavesEnabled}
-                />
-                <ColorInput
-                    disabled={!settings.wavesEnabled}
-                    format="hex"
-                    label={t('visualizer.waveColor')}
-                    onChangeEnd={(value) => updateProperty('waveColor', value)}
-                    value={settings.waveColor}
-                />
-                <VisualizerSlider
-                    defaultValue={settings.waveSensitivity}
-                    disabled={!settings.wavesEnabled}
-                    label={t('visualizer.waveSensitivity')}
-                    max={200}
-                    min={0}
-                    onChangeEnd={(value) => updateProperty('waveSensitivity', value)}
-                    step={10}
-                    valueLabel={(value) => `${value}%`}
-                />
-                <VisualizerSlider
-                    defaultValue={settings.waveIntensity}
-                    disabled={!settings.wavesEnabled}
-                    label={t('visualizer.effectIntensity')}
-                    max={2}
-                    min={0}
-                    onChangeEnd={(value) => updateProperty('waveIntensity', value)}
-                    step={0.1}
-                />
-            </Group>
-            <Divider />
-            <GlowSettings prefix="waveGlow" title="Свечение волны" />
+            <Stack>
+                <Group grow>
+                    <VisualizerToggle
+                        label={t('visualizer.waves')}
+                        onChange={(value) => updateProperty('wavesEnabled', value)}
+                        value={settings.wavesEnabled}
+                    />
+                    <ColorInput
+                        disabled={!settings.wavesEnabled}
+                        format="hex"
+                        label={t('visualizer.waveColor')}
+                        onChangeEnd={(value) => updateProperty('waveColor', value)}
+                        value={settings.waveColor}
+                    />
+                    <VisualizerSlider
+                        defaultValue={settings.waveSensitivity}
+                        disabled={!settings.wavesEnabled}
+                        label={t('visualizer.waveSensitivity')}
+                        max={200}
+                        min={0}
+                        onChangeEnd={(value) => updateProperty('waveSensitivity', value)}
+                        step={10}
+                        valueLabel={(value) => `${value}%`}
+                    />
+                    <VisualizerSlider
+                        defaultValue={settings.waveIntensity}
+                        disabled={!settings.wavesEnabled}
+                        label={t('visualizer.effectIntensity')}
+                        max={2}
+                        min={0}
+                        onChangeEnd={(value) => updateProperty('waveIntensity', value)}
+                        step={0.1}
+                    />
+                </Group>
+                <Divider />
+                <GlowSettings prefix="waveGlow" />
+            </Stack>
         </Fieldset>
     );
 };
@@ -2323,45 +2423,102 @@ const ParticleSettings = () => {
                         onChange={(value) => updateProperty('particleLayer', value as 'behind' | 'front')}
                     />
                 </Group>
+                <Divider />
+                <GlowSettings prefix="particleGlow" />
             </Stack>
-            <Divider />
-            <GlowSettings prefix="particleGlow" title="Свечение частиц" />
         </Fieldset>
     );
 };
 
 type GlowPrefix = 'spectrumGlow' | 'waveGlow' | 'particleGlow';
-const GlowSettings = ({ prefix, title }: { prefix: GlowPrefix; title: string }) => {
+
+const GlowSettings = ({ prefix }: { prefix: GlowPrefix }) => {
     const { updateProperty, visualizer } = useUpdateAudioMotionAnalyzer();
     const settings = visualizer.audiomotionanalyzer;
     const get = (suffix: string) => (settings as any)[`${prefix}${suffix}`];
     const set = (suffix: string, value: any) => updateProperty(`${prefix}${suffix}` as keyof typeof settings, value);
     const frequencyOptions = [
-        { label: 'Басы', value: 'bass' }, { label: 'Нижняя середина', value: 'lower-mid' },
-        { label: 'Середина', value: 'mid' }, { label: 'Верхняя середина', value: 'upper-mid' },
-        { label: 'Высокие', value: 'treble' }, { label: 'Свой диапазон', value: 'custom' },
+        { label: 'Басы', value: 'bass' },
+        { label: 'Нижняя середина', value: 'lower-mid' },
+        { label: 'Середина', value: 'mid' },
+        { label: 'Верхняя середина', value: 'upper-mid' },
+        { label: 'Высокие', value: 'treble' },
+        { label: 'Свой диапазон', value: 'custom' },
     ];
+    const enabled = get('Enabled');
+    const react = get('React');
+    const customRange = get('Frequency') === 'custom';
+    const minFreq = get('MinFreq') as number;
+    const maxFreq = get('MaxFreq') as number;
+
+    const handleFrequencyChange = (value: string | null) => {
+        const frequency = value || 'bass';
+        set('Frequency', frequency);
+        if (frequency !== 'custom') {
+            const [min, max] = GLOW_FREQUENCY_RANGES[frequency] || GLOW_FREQUENCY_RANGES.bass;
+            set('MinFreq', min);
+            set('MaxFreq', max);
+        }
+    };
+
     return (
         <Stack>
-            <Text size="sm" weight={600}>{title}</Text>
+            <Text size="sm" weight={600}>Свечение</Text>
             <Group grow>
-                <VisualizerToggle label="Свечение" onChange={(v) => set('Enabled', v)} value={get('Enabled')} />
-                <ColorInput disabled={!get('Enabled')} format="hex" label="Цвет" onChangeEnd={(v) => set('Color', v)} value={get('Color')} />
-                <VisualizerSlider disabled={!get('Enabled')} defaultValue={get('Radius')} label="Радиус" max={50} min={0} onChangeEnd={(v) => set('Radius', v)} step={1} />
-                <VisualizerSlider disabled={!get('Enabled')} defaultValue={get('Intensity')} label="Интенсивность" max={2} min={0} onChangeEnd={(v) => set('Intensity', v)} step={0.1} />
+                <VisualizerToggle label="Свечение" onChange={(value) => set('Enabled', value)} value={enabled} />
+                <ColorInput
+                    disabled={!enabled}
+                    format="hex"
+                    label={undefined}
+                    onChangeEnd={(value) => set('Color', value)}
+                    value={get('Color')}
+                />
+                <VisualizerSlider disabled={!enabled} defaultValue={get('Radius')} label="Радиус" max={50} min={0} onChangeEnd={(value) => set('Radius', value)} step={1} />
+                <VisualizerSlider disabled={!enabled} defaultValue={get('Intensity')} label="Интенсивность" max={2} min={0} onChangeEnd={(value) => set('Intensity', value)} step={0.1} />
             </Group>
             <Group grow>
-                <VisualizerToggle disabled={!get('Enabled')} label="Реагировать на звук" onChange={(v) => set('React', v)} value={get('React')} />
-                <VisualizerSlider disabled={!get('Enabled') || !get('React')} defaultValue={get('Sensitivity')} label="Чувствительность" max={200} min={0} onChangeEnd={(v) => set('Sensitivity', v)} step={10} valueLabel={(v) => `${v}%`} />
-                <VisualizerSlider disabled={!get('Enabled') || !get('React')} defaultValue={get('Speed')} label="Скорость (мс)" max={300} min={0} onChangeEnd={(v) => set('Speed', v)} step={50} />
-                <VisualizerSelect data={frequencyOptions} defaultValue={get('Frequency')} disabled={!get('Enabled') || !get('React')} label="Частоты" onChange={(v) => set('Frequency', v || 'bass')} />
+                <VisualizerToggle disabled={!enabled} label="Реагировать на звук" onChange={(value) => set('React', value)} value={react} />
+                <VisualizerSlider disabled={!enabled || !react} defaultValue={get('Sensitivity')} label="Чувствительность" max={200} min={0} onChangeEnd={(value) => set('Sensitivity', value)} step={10} valueLabel={(value) => `${value}%`} />
+                <VisualizerSlider disabled={!enabled || !react} defaultValue={get('Threshold')} label="Порог" max={100} min={0} onChangeEnd={(value) => set('Threshold', value)} step={5} valueLabel={(value) => `${value}%`} />
+                <VisualizerSlider disabled={!enabled || !react} defaultValue={get('Speed')} label="Скорость (мс)" max={300} min={0} onChangeEnd={(value) => set('Speed', value)} step={50} />
             </Group>
-            {get('React') && get('Frequency') === 'custom' && (
-                <Group grow>
-                    <NumberInput label="От, Гц" min={20} max={22000} step={10} value={get('MinFreq')} onChange={(v) => set('MinFreq', Number(v) || 20)} />
-                    <NumberInput label="До, Гц" min={20} max={22000} step={10} value={get('MaxFreq')} onChange={(v) => set('MaxFreq', Number(v) || 22000)} />
-                </Group>
-            )}
+            <Group grow>
+                <VisualizerSelect
+                    data={frequencyOptions}
+                    value={get('Frequency')}
+                    disabled={!enabled || !react}
+                    label="Частоты"
+                    onChange={handleFrequencyChange}
+                />
+                <NumberInput
+                    disabled={!enabled || !react || !customRange}
+                    label="Нижняя граница"
+                    min={20}
+                    max={Math.max(20, maxFreq)}
+                    step={10}
+                    styles={{ label: { display: 'flex', justifyContent: 'center', width: '100%' } }}
+                    value={minFreq}
+                    onChange={(value) => {
+                        if (value === '') return;
+                        const next = Number(value);
+                        if (Number.isFinite(next)) set('MinFreq', Math.min(22000, Math.max(20, Math.min(next, maxFreq))));
+                    }}
+                />
+                <NumberInput
+                    disabled={!enabled || !react || !customRange}
+                    label="Верхняя граница"
+                    min={Math.min(22000, minFreq)}
+                    max={22000}
+                    step={10}
+                    styles={{ label: { display: 'flex', justifyContent: 'center', width: '100%' } }}
+                    value={maxFreq}
+                    onChange={(value) => {
+                        if (value === '') return;
+                        const next = Number(value);
+                        if (Number.isFinite(next)) set('MaxFreq', Math.max(minFreq, Math.min(22000, next)));
+                    }}
+                />
+            </Group>
         </Stack>
     );
 };

@@ -491,16 +491,31 @@ const VisualizerInner = () => {
                 const sampleRate = analyzer.context?.sampleRate || 44100;
                 const minBin = Math.max(0, Math.floor(minHz * analyzer.fftSize / sampleRate));
                 const maxBin = Math.min(frequencyData.length - 1, Math.ceil(Math.max(minHz, maxHz) * analyzer.fftSize / sampleRate));
-                let sum = 0;
+                let squaredSum = 0;
                 let count = 0;
-                for (let i = minBin; i <= maxBin; i++) { sum += frequencyData[i]; count++; }
-                const target = count ? sum / count / 255 : 0;
+                for (let i = minBin; i <= maxBin; i++) {
+                    const value = frequencyData[i] / 255;
+                    squaredSum += value * value;
+                    count++;
+                }
+
+                // RMS лучше сохраняет выраженные пики внутри выбранного диапазона,
+                // чем простое среднее по всем FFT-корзинам.
+                const target = count ? Math.sqrt(squaredSum / count) : 0;
                 const speedMs = (settings as any)[`${prefix}Speed`] as number;
                 const previous = glowEnergyRef.current[prefix] ?? target;
                 const smoothing = speedMs <= 0 ? 1 : Math.min(1, delta * 16.67 / speedMs);
                 const next = previous + (target - previous) * smoothing;
                 glowEnergyRef.current[prefix] = next;
-                return (settings as any)[`${prefix}React`] ? Math.min(1, next * (settings as any)[`${prefix}Sensitivity`] / 100) : 1;
+
+                if (!(settings as any)[`${prefix}React`]) return 1;
+
+                const threshold = Math.min(1, Math.max(0, (settings as any)[`${prefix}Threshold`] / 100));
+                const aboveThreshold = threshold >= 1 || next <= threshold
+                    ? 0
+                    : Math.sqrt((next - threshold) / (1 - threshold));
+                const sensitivity = Math.max(0, (settings as any)[`${prefix}Sensitivity`] / 100);
+                return Math.min(2, aboveThreshold * sensitivity);
             };
             const energy = overall;
             const waveGlowEnergy = getFrequencyEnergy('waveGlow');
@@ -516,8 +531,8 @@ const VisualizerInner = () => {
                 particlesContext.fillStyle = settings.particleColor;
                 particlesContext.shadowColor = settings.particleGlowEnabled ? settings.particleGlowColor : 'transparent';
                 particlesContext.shadowBlur = settings.particleGlowEnabled ? settings.particleGlowRadius * settings.particleGlowIntensity * particleGlowEnergy : 0;
-                particlesContext.globalAlpha = Math.min(1, 0.35 + energy * 0.65);
-                const speed = 0.0015 * (settings.particleSpeed / 100) * (1 + energy * 2);
+                particlesContext.globalAlpha = 1;
+                const speed = 0.0015 * (settings.particleSpeed / 100);
 
                 for (const particle of particles) {
                     const mode = settings.particleMovement;
@@ -583,12 +598,12 @@ const VisualizerInner = () => {
                     } else {
                         particle.alpha = 1;
                     }
-                    particlesContext.globalAlpha = Math.min(1, 0.35 + energy * 0.65) * particle.alpha;
+                    particlesContext.globalAlpha = particle.alpha;
                     particlesContext.beginPath();
                     particlesContext.arc(
                         particle.x * width,
                         particle.y * height,
-                        particle.size * settings.particleSize * (0.7 + energy * 0.6),
+                        particle.size * settings.particleSize,
                         0,
                         Math.PI * 2,
                     );
