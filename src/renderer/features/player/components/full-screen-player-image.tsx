@@ -1,11 +1,12 @@
 import clsx from 'clsx';
 import { AnimatePresence, HTMLMotionProps, motion, Variants } from 'motion/react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import styles from './full-screen-player-image.module.css';
 
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
+import { useFullScreenCoverReactivity } from '/@/renderer/features/player/hooks/use-fullscreen-cover-reactivity';
 import { SharedFullscreenPlayerMetadata } from '/@/renderer/features/player/components/shared-full-screen-player-metadata';
 import {
     useIsRadioActive,
@@ -105,7 +106,15 @@ export const FullScreenPlayerImage = () => {
     const currentSong = usePlayerSong();
     const { nextSong } = usePlayerData();
     const { blurExplicitImages, playerItems } = useGeneralSettings();
-    const { coverArtSize, titleDisplayType, titleLineCount } = useFullScreenPlayerStore();
+    const {
+        coverArtSize, titleDisplayType, titleLineCount, coverGlowColor, coverGlowRadius,
+        coverGlowIntensity, coverScaleMultiplier,
+    } = useFullScreenPlayerStore();
+    const coverReaction = useFullScreenCoverReactivity();
+    const normalizedGlowColor = /^#[0-9a-f]{6}$/i.test(coverGlowColor) ? coverGlowColor : '#66ccff';
+    const coverGlowAlpha = Math.min(1, Math.max(0, coverReaction.glow * coverGlowIntensity));
+    const coverGlowRgba = `${normalizedGlowColor}${Math.round(coverGlowAlpha * 255).toString(16).padStart(2, '0')}`;
+    const coverScale = 1 + (coverScaleMultiplier - 1) * coverReaction.scale;
 
     const currentImageUrl = useItemImageUrl({
         id: currentSong?.imageId || undefined,
@@ -269,7 +278,10 @@ export const FullScreenPlayerImage = () => {
                 style={{
                     marginBottom: showMetadata ? '2rem' : undefined,
                     maxHeight: `${coverArtSize}%`,
-                }}
+                    '--cover-glow-radius': `${coverGlowRadius}px`,
+                    '--cover-glow-color': coverGlowRgba,
+                    '--cover-reactive-scale': coverScale,
+                } as CSSProperties}
             >
                 <AnimatePresence initial={false} mode="sync">
                     {!isRadioActive && imageState.current === 0 && (

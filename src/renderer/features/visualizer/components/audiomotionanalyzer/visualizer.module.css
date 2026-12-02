@@ -74,3 +74,17 @@
     /* Волна рисуется под спектром AudioMotion Analyzer. */
     z-index: 0;
 }
+
+.fps-counter {
+    position: absolute;
+    z-index: 4;
+    top: 0.35rem;
+    right: 5.25rem;
+    color: #00ff00;
+    font-family: sans-serif;
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+    user-select: none;
+}

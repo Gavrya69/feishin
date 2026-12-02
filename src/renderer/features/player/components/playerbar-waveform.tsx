@@ -40,6 +40,9 @@ export const PlayerbarWaveform = () => {
     const seekTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const lastSeekValueRef = useRef<null | number>(null);
     const containerPositionRef = useRef<DOMRect | null>(null);
+    const pointerDownRef = useRef(false);
+    const suppressClickRef = useRef(false);
+    const suppressClickTimerRef = useRef<number | undefined>(undefined);
 
     const songDuration = currentSong?.duration ? currentSong.duration / 1000 : 0;
 
@@ -85,7 +88,65 @@ export const PlayerbarWaveform = () => {
     useEffect(() => {
         setIsLoading(true);
         setHasError(false);
+        setIsDragging(false);
+        setTooltipPosition(null);
+        lastSeekValueRef.current = null;
+        if (seekTimeoutRef.current) {
+            clearTimeout(seekTimeoutRef.current);
+            seekTimeoutRef.current = null;
+        }
     }, [streamUrl]);
+
+    // Reset WaveSurfer's independent progress cursor on every track change. The
+    // player clock remains authoritative and will position it again below.
+    useEffect(() => {
+        if (!wavesurfer) return;
+        setIsDragging(false);
+        setTooltipPosition(null);
+        lastSeekValueRef.current = null;
+        if (seekTimeoutRef.current) {
+            clearTimeout(seekTimeoutRef.current);
+            seekTimeoutRef.current = null;
+        }
+        if (getFiniteDuration(wavesurfer) > 0) wavesurfer.seekTo(0);
+    }, [wavesurfer, streamUrl, currentSong?.id]);
+
+    // Releasing a drag outside the seek control can synthesize a click on the
+    // player panel. Suppress that click so the panel does not toggle fullscreen.
+    useEffect(() => {
+        const handlePointerUp = () => {
+            if (!pointerDownRef.current) return;
+            pointerDownRef.current = false;
+            suppressClickRef.current = true;
+            if (suppressClickTimerRef.current !== undefined) {
+                window.clearTimeout(suppressClickTimerRef.current);
+            }
+            suppressClickTimerRef.current = window.setTimeout(() => {
+                suppressClickRef.current = false;
+                suppressClickTimerRef.current = undefined;
+            }, 250);
+        };
+        const handleClickCapture = (event: MouseEvent) => {
+            if (!suppressClickRef.current) return;
+            suppressClickRef.current = false;
+            if (suppressClickTimerRef.current !== undefined) {
+                window.clearTimeout(suppressClickTimerRef.current);
+                suppressClickTimerRef.current = undefined;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+        };
+        document.addEventListener('pointerup', handlePointerUp, true);
+        document.addEventListener('click', handleClickCapture, true);
+        return () => {
+            document.removeEventListener('pointerup', handlePointerUp, true);
+            document.removeEventListener('click', handleClickCapture, true);
+            if (suppressClickTimerRef.current !== undefined) {
+                window.clearTimeout(suppressClickTimerRef.current);
+            }
+        };
+    }, []);
 
     // Handle waveform ready state
     useEffect(() => {
@@ -386,6 +447,10 @@ export const PlayerbarWaveform = () => {
     return (
         <div
             className={styles.wavesurferContainer}
+            onPointerDownCapture={() => {
+                pointerDownRef.current = true;
+            }}
+            onPointerUp={(e) => e.stopPropagation()}
             onClick={(e) => {
                 e?.stopPropagation();
             }}

@@ -9,3 +9,35 @@
 .select-label {
     text-align: center;
 }
+
+.container :global(.mantine-Fieldset-legend) {
+    font-weight: 700;
+}
+
+.container :global(.mantine-InputWrapper-label),
+.container :global(.mantine-Slider-label),
+.container :global(.mantine-Checkbox-label),
+.container :global(.mantine-Switch-label) {
+    font-style: italic;
+    font-weight: 400;
+}
+
+.subheading {
+    font-style: italic;
+    font-weight: 400;
+}
+
+.field-label {
+    font-style: italic;
+    font-weight: 400;
+}
+
+.container :global(.mantine-Button-root) {
+    font-style: normal;
+    font-weight: 400;
+}
+
+.value-label {
+    font-style: normal;
+    font-weight: 400;
+}

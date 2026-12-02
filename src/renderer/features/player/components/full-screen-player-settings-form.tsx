@@ -11,9 +11,15 @@ import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
     useGeneralSettings,
+    useSettingsStore,
 } from '/@/renderer/store';
 import { Fieldset } from '/@/shared/components/fieldset/fieldset';
 import { NumberInput } from '/@/shared/components/number-input/number-input';
+import { ColorInput } from '/@/shared/components/color-input/color-input';
+import { Divider } from '/@/shared/components/divider/divider';
+import { Group } from '/@/shared/components/group/group';
+import { Button } from '/@/shared/components/button/button';
+import { Text } from '/@/shared/components/text/text';
 import { SegmentedControl } from '/@/shared/components/segmented-control/segmented-control';
 import { Select } from '/@/shared/components/select/select';
 import { Slider } from '/@/shared/components/slider/slider';
@@ -23,6 +29,7 @@ export const FullScreenPlayerSettingsForm = () => {
     const { t } = useTranslation();
     const {
         coverArtSize,
+        mergeVisualizer, mergeVisualizerRadial,
         dynamicBackground,
         dynamicImageBlur,
         dynamicIsImage,
@@ -35,6 +42,7 @@ export const FullScreenPlayerSettingsForm = () => {
     const { setStore } = useFullScreenPlayerStoreActions();
     const { playerItems, fullscreenTransitionDuration, fullscreenTransitionEasing } = useGeneralSettings();
     const { setSettings } = useSettingsStoreActions();
+    const visualizerType = useSettingsStore((state) => state.visualizer.type);
 
     const isTitleEnabled = !playerItems.find((item) => item.id === PlayerItem.TITLE)?.disabled;
 
@@ -196,7 +204,20 @@ export const FullScreenPlayerSettingsForm = () => {
 
     return (
         <Stack>
-            <Fieldset legend={t('page.fullscreenPlayer.config.animation')} p="md">
+            <Fieldset legend={t('page.fullscreenPlayer.config.visualizerMerge')} p="md" styles={{ legend: { fontWeight: 700 } }}>
+                <Stack>
+                    <ListConfigTable options={[
+                        { id: 'mergeVisualizer', label: t('page.fullscreenPlayer.config.mergeVisualizer'), isHidden: visualizerType !== 'audiomotionanalyzer', component: (
+                            <ListConfigBooleanControl onChange={(value) => setStore({ mergeVisualizer: value })} value={mergeVisualizer} />
+                        ) },
+                        { id: 'mergeVisualizerRadial', label: t('page.fullscreenPlayer.config.mergeVisualizerRadial'), isHidden: !mergeVisualizer || visualizerType !== 'audiomotionanalyzer', component: (
+                            <ListConfigBooleanControl onChange={(value) => setStore({ mergeVisualizerRadial: value })} value={mergeVisualizerRadial} />
+                        ) },
+                    ]} />
+                </Stack>
+            </Fieldset>
+            <FullScreenCoverEffectsSettings />
+            <Fieldset legend={t('page.fullscreenPlayer.config.animation')} p="md" styles={{ legend: { fontWeight: 700 } }}>
                 <div style={{ alignItems: 'center', display: 'flex', gap: '1rem', width: '100%' }}>
                     <Select
                         data={[
@@ -241,5 +262,91 @@ export const FullScreenPlayerSettingsForm = () => {
                 <FullscreenPlayerSettings showDescription={false} />
             </Fieldset>
         </Stack>
+    );
+};
+
+
+const FULLSCREEN_FREQUENCIES = [
+    { label: 'Свой диапазон', value: 'custom' },
+    { label: 'Басы', value: 'bass' },
+    { label: 'Нижняя середина', value: 'lower-mid' },
+    { label: 'Середина', value: 'mid' },
+    { label: 'Верхняя середина', value: 'upper-mid' },
+    { label: 'Высокие', value: 'treble' },
+];
+
+const COVER_FREQUENCY_RANGES: Record<string, [number, number]> = {
+    bass: [20, 250], 'lower-mid': [250, 500], mid: [500, 2000],
+    'upper-mid': [2000, 6000], treble: [6000, 20000],
+};
+
+const FullScreenCoverEffectsSettings = () => {
+    const { t } = useTranslation();
+    const settings = useFullScreenPlayerStore();
+    const { setStore } = useFullScreenPlayerStoreActions();
+    const update = (key: string, value: unknown) => setStore({ [key]: value } as any);
+
+    const renderReaction = (prefix: 'coverGlow' | 'coverScale') => {
+        const enabled = prefix === 'coverGlow' ? settings.coverGlowEnabled : settings.coverScaleEnabled;
+        const react = prefix === 'coverGlow' ? settings.coverGlowReact : settings.coverScaleReact;
+        const frequency = prefix === 'coverGlow' ? settings.coverGlowFrequency : settings.coverScaleFrequency;
+        const minFreq = prefix === 'coverGlow' ? settings.coverGlowMinFreq : settings.coverScaleMinFreq;
+        const maxFreq = prefix === 'coverGlow' ? settings.coverGlowMaxFreq : settings.coverScaleMaxFreq;
+        const sensitivity = prefix === 'coverGlow' ? settings.coverGlowSensitivity : settings.coverScaleSensitivity;
+        const threshold = prefix === 'coverGlow' ? settings.coverGlowThreshold : settings.coverScaleThreshold;
+        const speed = prefix === 'coverGlow' ? settings.coverGlowSpeed : settings.coverScaleSpeed;
+        const updateFrequency = (value: string | null) => {
+            const next = value || 'bass';
+            update(`${prefix}Frequency`, next);
+            if (next !== 'custom') {
+                const [min, max] = COVER_FREQUENCY_RANGES[next] || COVER_FREQUENCY_RANGES.bass;
+                update(`${prefix}MinFreq`, min);
+                update(`${prefix}MaxFreq`, max);
+            }
+        };
+
+        return (
+            <>
+                <Group grow>
+                    <Button disabled={!enabled} onClick={() => update(`${prefix}React`, !react)} variant={react ? 'filled' : 'default'}>
+                        {t('page.fullscreenPlayer.config.reactToSound')}
+                    </Button>
+                    <Slider disabled={!enabled || !react} defaultValue={sensitivity} label={(value) => `${t('page.fullscreenPlayer.config.sensitivity')}: ${value}%`} max={500} min={0} step={10} onChangeEnd={(value) => update(`${prefix}Sensitivity`, value)} />
+                    <Slider disabled={!enabled || !react} defaultValue={threshold} label={(value) => `${t('page.fullscreenPlayer.config.threshold')}: ${value}%`} max={100} min={0} step={5} onChangeEnd={(value) => update(`${prefix}Threshold`, value)} />
+                    <Slider disabled={!enabled || !react} defaultValue={speed} label={(value) => `${t('page.fullscreenPlayer.config.responseSpeed')}: ${value} ms`} max={300} min={0} step={10} onChangeEnd={(value) => update(`${prefix}Speed`, value)} />
+                </Group>
+                <Group grow>
+                    <Select data={FULLSCREEN_FREQUENCIES} disabled={!enabled || !react} label={t('page.fullscreenPlayer.config.frequencyRange')} onChange={updateFrequency} value={frequency} />
+                    <NumberInput disabled={!enabled || !react || frequency !== 'custom'} label={t('page.fullscreenPlayer.config.minFrequency')} min={20} max={Math.max(20, maxFreq)} step={10} value={minFreq} onChange={(value) => { if (value !== '' && Number.isFinite(Number(value))) update(`${prefix}MinFreq`, Math.min(Number(value), maxFreq)); }} />
+                    <NumberInput disabled={!enabled || !react || frequency !== 'custom'} label={t('page.fullscreenPlayer.config.maxFrequency')} min={minFreq} max={22000} step={10} value={maxFreq} onChange={(value) => { if (value !== '' && Number.isFinite(Number(value))) update(`${prefix}MaxFreq`, Math.max(Number(value), minFreq)); }} />
+                </Group>
+            </>
+        );
+    };
+
+    return (
+        <Fieldset legend={t('page.fullscreenPlayer.config.coverAudioEffects')} p="md" styles={{ legend: { fontWeight: 700 } }}>
+            <Stack>
+                <Text style={{ fontStyle: 'italic', fontWeight: 400 }}>{t('page.fullscreenPlayer.config.coverGlow')}</Text>
+                <Group grow>
+                    <Button onClick={() => update('coverGlowEnabled', !settings.coverGlowEnabled)} style={{ fontStyle: 'normal', fontWeight: 400 }} variant={settings.coverGlowEnabled ? 'filled' : 'default'}>
+                        {t('page.fullscreenPlayer.config.coverGlow')}
+                    </Button>
+                    <ColorInput disabled={!settings.coverGlowEnabled} format="hex" label={t('page.fullscreenPlayer.config.color')} value={settings.coverGlowColor} onChangeEnd={(value) => update('coverGlowColor', value)} />
+                    <Slider disabled={!settings.coverGlowEnabled} defaultValue={settings.coverGlowRadius} label={(value) => `${t('page.fullscreenPlayer.config.radius')}: ${value} px`} max={60} min={0} step={1} onChangeEnd={(value) => update('coverGlowRadius', value)} />
+                    <Slider disabled={!settings.coverGlowEnabled} defaultValue={settings.coverGlowIntensity} label={(value) => `${t('page.fullscreenPlayer.config.intensity')}: ${value.toFixed(1)}`} max={5} min={0} step={0.1} onChangeEnd={(value) => update('coverGlowIntensity', value)} />
+                </Group>
+                {renderReaction('coverGlow')}
+                <Divider />
+                <Text style={{ fontStyle: 'italic', fontWeight: 400 }}>{t('page.fullscreenPlayer.config.coverScale')}</Text>
+                <Group grow>
+                    <Button onClick={() => update('coverScaleEnabled', !settings.coverScaleEnabled)} style={{ fontStyle: 'normal', fontWeight: 400 }} variant={settings.coverScaleEnabled ? 'filled' : 'default'}>
+                        {t('page.fullscreenPlayer.config.coverScale')}
+                    </Button>
+                    <Slider disabled={!settings.coverScaleEnabled} defaultValue={settings.coverScaleMultiplier} label={(value) => `${t('page.fullscreenPlayer.config.scaleMultiplier')}: ×${value.toFixed(2)}`} max={1.3} min={1} step={0.01} onChangeEnd={(value) => update('coverScaleMultiplier', value)} />
+                </Group>
+                {renderReaction('coverScale')}
+            </Stack>
+        </Fieldset>
     );
 };

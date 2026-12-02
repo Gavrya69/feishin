@@ -329,6 +329,7 @@ const PlayerContainer = memo(
                     transitionEasing={fullscreenTransitionEasing}
                 />
                 <BackgroundOverlay dynamicBackground={dynamicBackground} opacity={opacity} />
+                <div className={styles.fullscreenVisualizerEffectsRoot} id="fullscreen-visualizer-effects-root" />
                 {children}
             </motion.div>
         );

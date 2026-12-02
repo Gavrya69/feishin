@@ -367,7 +367,7 @@ const AudioMotionAnalyzerSettingsSchema = z.object({
     particlesEnabled: z.boolean(),
     particleCount: z.number().min(0).max(200),
     particleOpacity: z.number().min(0).max(100),
-    particlePulseEnabled: z.boolean(), particlePulseMultiplier: z.number().min(1).max(5), particleFadeEnabled: z.boolean(), particleFadeStrength: z.number().min(0).max(100),
+    particlePulseEnabled: z.boolean(), particlePulseMultiplier: z.number().min(1).max(10), particleFadeEnabled: z.boolean(), particleFadeStrength: z.number().min(0).max(100),
     particleMotionReact: z.boolean(), particleMotionSensitivity: z.number().min(0).max(500), particleMotionThreshold: z.number().min(0).max(100), particleMotionSpeed: z.number().min(0).max(300), particleMotionFrequency: z.enum(['bass','lower-mid','mid','upper-mid','treble','custom']), particleMotionMinFreq: z.number().min(20).max(22000), particleMotionMaxFreq: z.number().min(20).max(22000),
     particleColor: z.string(),
     particleMovement: z.enum(['float', 'bounce', 'center-out', 'center-in', 'rise', 'fall']),

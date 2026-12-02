@@ -374,7 +374,7 @@ const VisualizerSlider = (props: SliderProps & { label?: React.ReactNode }) => {
             {label && (
                 <div style={{ display: 'flex', justifyContent: 'center' }}>
                     {typeof label === 'string' ? (
-                        <Text fw="500" size="sm" ta="center">
+                        <Text className={styles.fieldLabel} size="sm" ta="center">
                             {label}
                         </Text>
                     ) : (
@@ -413,7 +413,7 @@ const VisualizerSlider = (props: SliderProps & { label?: React.ReactNode }) => {
                 />
             ) : (
                 <Text
-                    fw="500"
+                    className={styles.valueLabel}
                     onClick={handleTextClick}
                     size="sm"
                     style={{ cursor: 'pointer', userSelect: 'none' }}
@@ -436,6 +436,7 @@ const VisualizerToggle = (props: {
 
     return (
         <Button
+            className={styles.fieldButton}
             disabled={disabled}
             onClick={() => onChange(!value)}
             variant={value ? 'filled' : 'default'}
@@ -1307,13 +1308,13 @@ const GeneralSettings = () => {
                 </Group>
 
                 <Divider />
-                <Text size="sm" weight={600}>{t('visualizer.colors')}</Text>
+                <Text className={styles.subheading} size="sm">{t('visualizer.colors')}</Text>
                 <ColorSettings />
                 <Divider />
-                <Text size="sm" weight={600}>{t('visualizer.radialSpectrum')}</Text>
+                <Text className={styles.subheading} size="sm">{t('visualizer.radialSpectrum')}</Text>
                 <RadialSpectrumSettings />
                 <Divider />
-                <Text size="sm" weight={600}>{t('visualizer.peakBehavior')}</Text>
+                <Text className={styles.subheading} size="sm">{t('visualizer.peakBehavior')}</Text>
                 <PeakBehaviorSettings />
                 <Divider />
                 <GlowSettings prefix="spectrumGlow" />
@@ -2454,12 +2455,12 @@ const ParticleMotionEffectsSettings = () => {
     const set = (key: keyof typeof settings, value: any) => updateProperty(key, value);
     const effectsEnabled = settings.particlesEnabled && (settings.particlePulseEnabled || settings.particleFadeEnabled);
     const frequencyOptions = [
+        { label: 'Свой диапазон', value: 'custom' },
         { label: 'Басы', value: 'bass' },
         { label: 'Нижняя середина', value: 'lower-mid' },
         { label: 'Середина', value: 'mid' },
         { label: 'Верхняя середина', value: 'upper-mid' },
         { label: 'Высокие', value: 'treble' },
-        { label: 'Свой диапазон', value: 'custom' },
     ];
     const ranges: Record<string, [number, number]> = {
         bass: [20, 250],
@@ -2481,7 +2482,7 @@ const ParticleMotionEffectsSettings = () => {
 
     return (
         <Stack>
-            <Text size="sm" weight={600}>Эффекты частиц</Text>
+            <Text className={styles.subheading} size="sm">Эффекты частиц</Text>
             <Group grow>
                 <VisualizerToggle
                     disabled={!settings.particlesEnabled}
@@ -2494,7 +2495,7 @@ const ParticleMotionEffectsSettings = () => {
                     defaultValue={settings.particlePulseMultiplier}
                     label="Множитель увеличения"
                     min={1}
-                    max={5}
+                    max={10}
                     step={0.1}
                     onChangeEnd={(value) => set('particlePulseMultiplier', value)}
                 />
@@ -2599,12 +2600,12 @@ const GlowSettings = ({ prefix }: { prefix: GlowPrefix }) => {
     const get = (suffix: string) => (settings as any)[`${prefix}${suffix}`];
     const set = (suffix: string, value: any) => updateProperty(`${prefix}${suffix}` as keyof typeof settings, value);
     const frequencyOptions = [
+        { label: 'Свой диапазон', value: 'custom' },
         { label: 'Басы', value: 'bass' },
         { label: 'Нижняя середина', value: 'lower-mid' },
         { label: 'Середина', value: 'mid' },
         { label: 'Верхняя середина', value: 'upper-mid' },
         { label: 'Высокие', value: 'treble' },
-        { label: 'Свой диапазон', value: 'custom' },
     ];
     const enabled = get('Enabled');
     const react = get('React');
@@ -2624,7 +2625,7 @@ const GlowSettings = ({ prefix }: { prefix: GlowPrefix }) => {
 
     return (
         <Stack>
-            <Text size="sm" weight={600}>Свечение</Text>
+            <Text className={styles.subheading} size="sm">Свечение</Text>
             <Group grow>
                 <VisualizerToggle label="Свечение" onChange={(value) => set('Enabled', value)} value={enabled} />
                 <ColorInput

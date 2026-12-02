@@ -90,3 +90,11 @@
     right: 0;
     bottom: 0;
 }
+
+.merged-visualizer-hidden {
+    position: absolute;
+    z-index: 0;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+}

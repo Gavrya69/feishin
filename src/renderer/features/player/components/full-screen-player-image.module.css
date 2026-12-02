@@ -3,11 +3,12 @@
     max-width: 100%;
     height: 100%;
     border-radius: 5px;
-    filter: drop-shadow(rgb(0 0 0 / 35%) 0 5px 15px);
+    filter: drop-shadow(rgb(0 0 0 / 35%) 0 5px 15px) drop-shadow(0 0 var(--cover-glow-radius, 0px) var(--cover-glow-color, transparent));
+    transform: scale(var(--cover-reactive-scale, 1));
 }
 
 .censored.image {
-    filter: blur(30px);
+    filter: blur(30px) drop-shadow(0 0 var(--cover-glow-radius, 0px) var(--cover-glow-color, transparent));
 }
 
 .image-container {

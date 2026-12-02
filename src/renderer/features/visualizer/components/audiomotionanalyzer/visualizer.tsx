@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import styles from './visualizer.module.css';
 
@@ -21,7 +22,17 @@ import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Group } from '/@/shared/components/group/group';
 import { PlayerStatus, PlayerType } from '/@/shared/types/types';
 
-const VisualizerInner = () => {
+interface VisualizerProps {
+    isPersistentMergedLayer?: boolean;
+    mergeFullscreen?: boolean;
+    spectrumRadial?: boolean;
+}
+
+const VisualizerInner = ({
+    isPersistentMergedLayer = false,
+    mergeFullscreen = false,
+    spectrumRadial = false,
+}: VisualizerProps) => {
     const { webAudio } = useWebAudio();
     const canvasRef = useRef<HTMLDivElement>(null);
     const visualizerRootRef = useRef<HTMLDivElement>(null);
@@ -37,14 +48,26 @@ const VisualizerInner = () => {
     const normalizationSensitivity = useSettingsStore((store) => store.visualizer.normalizationSensitivity);
     const [motion, setMotion] = useState<any>();
     const [libraryLoaded, setLibraryLoaded] = useState(false);
+    const [displayFps, setDisplayFps] = useState(0);
+    const [mergedEffectsRoot, setMergedEffectsRoot] = useState<HTMLElement | null>(null);
     const AudioMotionAnalyzerRef = useRef<any>(null);
     const pauseTimerRef = useRef<NodeJS.Timeout | undefined>(undefined);
     const playerStatus = usePlayerStatus();
+    const { activeTab, expanded, visualizerExpanded } = useFullScreenPlayerStore();
     const isPlaying = playerStatus === PlayerStatus.PLAYING;
     const amaSettings =
         visualizer.type === 'audiomotionanalyzer' ? visualizer.audiomotionanalyzer : undefined;
     const amaSettingsRef = useRef(amaSettings);
     amaSettingsRef.current = amaSettings;
+
+    useEffect(() => {
+        if (!mergeFullscreen) {
+            setMergedEffectsRoot(null);
+            return;
+        }
+
+        setMergedEffectsRoot(document.getElementById('fullscreen-visualizer-effects-root'));
+    }, [mergeFullscreen]);
 
     useEffect(() => {
         let isMounted = true;
@@ -147,7 +170,7 @@ const VisualizerInner = () => {
             peakFadeTime: ama.peakFadeTime,
             peakHoldTime: ama.peakHoldTime,
             peakLine: ama.peakLine,
-            radial: ama.radial,
+            radial: mergeFullscreen ? spectrumRadial : ama.radial,
             radialInvert: ama.radialInvert,
             radius: ama.radius,
             reflexAlpha: ama.reflexAlpha,
@@ -155,7 +178,8 @@ const VisualizerInner = () => {
             reflexFit: ama.reflexFit,
             reflexRatio: ama.reflexRatio,
             roundBars: ama.roundBars,
-            showFPS: ama.showFPS,
+            // FPS отображается отдельным DOM-элементом и не попадает в маску свечения.
+            showFPS: false,
             showPeaks: ama.showPeaks,
             showScaleX: ama.showScaleX,
             showScaleY: ama.showScaleY,
@@ -166,7 +190,7 @@ const VisualizerInner = () => {
             volume: ama.volume,
             weightingFilter: (ama.weightingFilter || '') as any,
         };
-    }, [visualizer, gradientsRegistered, isCustomGradient]);
+    }, [visualizer, gradientsRegistered, isCustomGradient, mergeFullscreen, spectrumRadial]);
 
     const transformGradientForVisualizer = useCallback(
         (gradient: {
@@ -388,15 +412,31 @@ const VisualizerInner = () => {
         });
     }, [normalizationEnabled, normalizationSensitivity]);
 
+    // FPS вынесен из canvas AudioMotion: иначе его текст также размывается эффектом свечения.
+    useEffect(() => {
+        if (!motion || !amaSettings?.showFPS) {
+            setDisplayFps(0);
+            return;
+        }
+
+        const updateFps = () => setDisplayFps(Math.round(Number(motion.fps) || 0));
+        updateFps();
+        const timer = window.setInterval(updateFps, 500);
+        return () => window.clearInterval(timer);
+    }, [motion, amaSettings?.showFPS]);
+
     // Draw the waveform and particles on separate canvases so particles can sit
     // either behind or in front of the AudioMotion spectrum independently.
     useEffect(() => {
         const effectsCanvas = effectsCanvasRef.current;
         const spectrumGlowCanvas = spectrumGlowCanvasRef.current;
         const particlesCanvas = particlesCanvasRef.current;
-        const root = visualizerRootRef.current;
+        const spectrumRoot = visualizerRootRef.current;
+        const { activeTab } = useFullScreenPlayerStore.getState();
+        const shouldRenderMergedEffects = mergeFullscreen && (isPersistentMergedLayer || activeTab === 'visualizer');
+        const effectsRoot = shouldRenderMergedEffects && mergedEffectsRoot ? mergedEffectsRoot : spectrumRoot;
         const analyzer = audioPipelineRef.current?.analyzer;
-        if (!effectsCanvas || !spectrumGlowCanvas || !particlesCanvas || !root || !analyzer) return;
+        if (!effectsCanvas || !spectrumGlowCanvas || !particlesCanvas || !effectsRoot || !spectrumRoot || !analyzer) return;
 
         const effectsContext = effectsCanvas.getContext('2d');
         const spectrumGlowContext = spectrumGlowCanvas.getContext('2d');
@@ -473,19 +513,28 @@ const VisualizerInner = () => {
         let lastRenderedTimestamp = 0;
         let width = 0;
         let height = 0;
+        let spectrumWidth = 0;
+        let spectrumHeight = 0;
 
         const resize = () => {
-            const bounds = root.getBoundingClientRect();
+            const effectsBounds = effectsRoot.getBoundingClientRect();
+            const spectrumBounds = spectrumRoot.getBoundingClientRect();
             const dpr = Math.max(1, window.devicePixelRatio || 1);
-            width = bounds.width;
-            height = bounds.height;
+            width = effectsBounds.width;
+            height = effectsBounds.height;
+            spectrumWidth = spectrumBounds.width;
+            spectrumHeight = spectrumBounds.height;
 
-            for (const canvas of [effectsCanvas, spectrumGlowCanvas, particlesCanvas]) {
+            for (const canvas of [effectsCanvas, particlesCanvas]) {
                 canvas.width = Math.max(1, Math.round(width * dpr));
                 canvas.height = Math.max(1, Math.round(height * dpr));
                 canvas.style.width = '100%';
                 canvas.style.height = '100%';
             }
+            spectrumGlowCanvas.width = Math.max(1, Math.round(spectrumWidth * dpr));
+            spectrumGlowCanvas.height = Math.max(1, Math.round(spectrumHeight * dpr));
+            spectrumGlowCanvas.style.width = '100%';
+            spectrumGlowCanvas.style.height = '100%';
 
             effectsContext.setTransform(dpr, 0, 0, dpr, 0, 0);
             spectrumGlowContext.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -493,7 +542,8 @@ const VisualizerInner = () => {
         };
         resize();
         const observer = new ResizeObserver(resize);
-        observer.observe(root);
+        observer.observe(effectsRoot);
+        if (spectrumRoot !== effectsRoot) observer.observe(spectrumRoot);
 
         // Берём только canvas AudioMotion из его контейнера, не перебирая наши слои.
         const mainCanvas = () => canvasRef.current?.querySelector('canvas') ?? undefined;
@@ -509,7 +559,7 @@ const VisualizerInner = () => {
                 return;
             }
 
-            if (width <= 0 || height <= 0) {
+            if (width <= 0 || height <= 0 || spectrumWidth <= 0 || spectrumHeight <= 0) {
                 frame = requestAnimationFrame(draw);
                 return;
             }
@@ -665,14 +715,17 @@ const VisualizerInner = () => {
                     // Без звуковой реакции каждая частица использует собственные фазу и период.
                     const pulseWave = 0.5 + 0.5 * Math.sin(timestamp * particle.pulseRate + particle.pulsePhase);
                     const fadeWave = 0.5 + 0.5 * Math.sin(timestamp * particle.fadeRate + particle.fadePhase);
+                    // Энергия реакции уже масштабирована чувствительностью: 100% — полный диапазон,
+                    // значения выше 100% быстрее усиливают реакцию, но не выходят за пределы.
+                    const reactionAmount = Math.min(1, Math.max(0, particleMotionEnergy));
                     const pulse = settings.particlePulseEnabled
                         ? settings.particleMotionReact
-                            ? 1 + Math.min(1, Math.max(0, particleMotionEnergy / 5)) * (settings.particlePulseMultiplier - 1)
+                            ? 1 + reactionAmount * (settings.particlePulseMultiplier - 1)
                             : 1 + pulseWave * (settings.particlePulseMultiplier - 1)
                         : 1;
                     const fade = settings.particleFadeEnabled
                         ? settings.particleMotionReact
-                            ? 1 - (settings.particleFadeStrength / 100) * (1 - Math.min(1, Math.max(0, particleMotionEnergy / 5)))
+                            ? 1 - (settings.particleFadeStrength / 100) * (1 - reactionAmount)
                             : 1 - (settings.particleFadeStrength / 100) * (1 - fadeWave)
                         : 1;
                     const particleRadius = particle.size * settings.particleSize * pulse;
@@ -716,29 +769,23 @@ const VisualizerInner = () => {
                 effectsContext.shadowColor = 'transparent';
             }
 
-            // Отдельный слой свечения расположен под исходным canvas. Размывается только изображение спектра;
-            // область подписей и шкал обрезается, поэтому ось Y не получает собственного ореола.
-            spectrumGlowContext.clearRect(0, 0, width, height);
+            // Свечение использует альфа-маску всего canvas спектра. Не обрезаем
+            // фиксированными отступами: у разных режимов и размеров спектр занимает разные области.
+            // Основной canvas находится выше этого слоя, поэтому исходный объект не перекрашивается.
+            spectrumGlowContext.clearRect(0, 0, spectrumWidth, spectrumHeight);
             const targetCanvas = mainCanvas();
             const glow = settings.spectrumGlowEnabled ? settings.spectrumGlowIntensity * spectrumGlowEnergy : 0;
             if (targetCanvas && glow > 0 && settings.spectrumGlowRadius > 0) {
-                const marginLeft = Math.min(width * 0.12, 72);
-                const marginBottom = Math.min(height * 0.14, 52);
                 spectrumGlowContext.save();
-                spectrumGlowContext.beginPath();
-                spectrumGlowContext.rect(marginLeft, 0, Math.max(0, width - marginLeft), Math.max(0, height - marginBottom));
-                spectrumGlowContext.clip();
-                // Прозрачность задаём только при копировании спектра, иначе source-in
-                // повторно умножает её при заливке и делает свечение неравномерным.
                 spectrumGlowContext.globalAlpha = Math.min(1, glow * 0.55);
                 spectrumGlowContext.filter = `blur(${Math.max(1, settings.spectrumGlowRadius)}px)`;
-                spectrumGlowContext.drawImage(targetCanvas, 0, 0, width, height);
+                spectrumGlowContext.drawImage(targetCanvas, 0, 0, spectrumWidth, spectrumHeight);
                 spectrumGlowContext.filter = 'none';
                 spectrumGlowContext.globalAlpha = 1;
-                // source-atop окрашивает размытую маску, сохраняя её исходную альфу.
+                // source-atop окрашивает только непрозрачную размытую область.
                 spectrumGlowContext.globalCompositeOperation = 'source-atop';
                 spectrumGlowContext.fillStyle = settings.spectrumGlowColor;
-                spectrumGlowContext.fillRect(0, 0, width, height);
+                spectrumGlowContext.fillRect(0, 0, spectrumWidth, spectrumHeight);
                 spectrumGlowContext.globalCompositeOperation = 'source-over';
                 spectrumGlowContext.restore();
             }
@@ -756,13 +803,13 @@ const VisualizerInner = () => {
         return () => {
             cancelAnimationFrame(frame);
             observer.disconnect();
-            spectrumGlowContext.clearRect(0, 0, width, height);
+            spectrumGlowContext.clearRect(0, 0, spectrumWidth, spectrumHeight);
             effectsContext.clearRect(0, 0, width, height);
             particlesContext.clearRect(0, 0, width, height);
         };
-    }, [motion, amaSettings?.particlesEnabled, amaSettings?.wavesEnabled, amaSettings?.spectrumGlowEnabled, amaSettings?.waveGlowEnabled, amaSettings?.particleGlowEnabled]);
+    }, [motion, mergeFullscreen, isPersistentMergedLayer, mergedEffectsRoot, activeTab, amaSettings?.particlesEnabled, amaSettings?.wavesEnabled, amaSettings?.spectrumGlowEnabled, amaSettings?.waveGlowEnabled, amaSettings?.particleGlowEnabled]);
 
-    const { expanded, visualizerExpanded } = useFullScreenPlayerStore();
+    const shouldRenderMergedEffects = mergeFullscreen && (isPersistentMergedLayer || activeTab === 'visualizer');
     const backgroundGradient = amaSettings?.customGradients?.find((gradient) => gradient.name === amaSettings.backgroundGradient);
     const builtinGradients: Record<string, string> = {
         classic: 'linear-gradient(180deg, #00ffff, #0000ff, #ff00ff, #ff0000, #ffff00)',
@@ -784,13 +831,34 @@ const VisualizerInner = () => {
         <div className={styles.visualizer} ref={visualizerRootRef} style={{ background, opacity }}>
             <div className={styles.audioMotionHost} ref={canvasRef} />
             <canvas aria-hidden="true" className={styles.spectrumGlowCanvas} ref={spectrumGlowCanvasRef} />
-            <canvas aria-hidden="true" className={styles.particlesCanvas} ref={particlesCanvasRef} />
-            <canvas aria-hidden="true" className={styles.effectsCanvas} ref={effectsCanvasRef} />
+            {mergeFullscreen ? (
+                shouldRenderMergedEffects && mergedEffectsRoot ? createPortal(
+                    <>
+                        <canvas aria-hidden="true" className={styles.particlesCanvas} ref={particlesCanvasRef} />
+                        <canvas aria-hidden="true" className={styles.effectsCanvas} ref={effectsCanvasRef} />
+                    </>,
+                    mergedEffectsRoot,
+                ) : null
+            ) : (
+                <>
+                    <canvas aria-hidden="true" className={styles.particlesCanvas} ref={particlesCanvasRef} />
+                    <canvas aria-hidden="true" className={styles.effectsCanvas} ref={effectsCanvasRef} />
+                </>
+            )}
+            {amaSettings?.showFPS && (
+                <div aria-hidden="true" className={styles.fpsCounter}>
+                    {displayFps}
+                </div>
+            )}
         </div>
     );
 };
 
-export const Visualizer = () => {
+export const Visualizer = ({
+    isPersistentMergedLayer = false,
+    mergeFullscreen = false,
+    spectrumRadial = false,
+}: VisualizerProps = {}) => {
     const { expanded, visualizerExpanded, visualizerReturnToPlayer } = useFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
 
@@ -833,7 +901,11 @@ export const Visualizer = () => {
                 />
             </Group>
             <ComponentErrorBoundary>
-                <VisualizerInner />
+                <VisualizerInner
+                    isPersistentMergedLayer={isPersistentMergedLayer}
+                    mergeFullscreen={mergeFullscreen}
+                    spectrumRadial={spectrumRadial}
+                />
             </ComponentErrorBoundary>
         </div>
     );

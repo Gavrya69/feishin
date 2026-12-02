@@ -18,6 +18,28 @@ export type FullScreenPlayerTitleDisplayType = 'multiLine' | 'scroll';
 interface FullScreenPlayerState {
     activeTab: 'lyrics' | 'queue' | 'related' | string;
     coverArtSize: number;
+    coverGlowEnabled: boolean;
+    coverGlowColor: string;
+    coverGlowRadius: number;
+    coverGlowIntensity: number;
+    coverGlowReact: boolean;
+    coverGlowSensitivity: number;
+    coverGlowThreshold: number;
+    coverGlowSpeed: number;
+    coverGlowFrequency: 'bass' | 'lower-mid' | 'mid' | 'upper-mid' | 'treble' | 'custom';
+    coverGlowMinFreq: number;
+    coverGlowMaxFreq: number;
+    coverScaleEnabled: boolean;
+    coverScaleMultiplier: number;
+    coverScaleReact: boolean;
+    coverScaleSensitivity: number;
+    coverScaleThreshold: number;
+    coverScaleSpeed: number;
+    coverScaleFrequency: 'bass' | 'lower-mid' | 'mid' | 'upper-mid' | 'treble' | 'custom';
+    coverScaleMinFreq: number;
+    coverScaleMaxFreq: number;
+    mergeVisualizer: boolean;
+    mergeVisualizerRadial: boolean;
     dynamicBackground?: boolean;
     dynamicImageBlur: number;
     dynamicIsImage?: boolean;
@@ -42,6 +64,28 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
                 },
                 activeTab: '',
                 coverArtSize: 75,
+                coverGlowEnabled: false,
+                coverGlowColor: '#66ccff',
+                coverGlowRadius: 18,
+                coverGlowIntensity: 1.5,
+                coverGlowReact: true,
+                coverGlowSensitivity: 100,
+                coverGlowThreshold: 10,
+                coverGlowSpeed: 100,
+                coverGlowFrequency: 'bass',
+                coverGlowMinFreq: 20,
+                coverGlowMaxFreq: 250,
+                coverScaleEnabled: false,
+                coverScaleMultiplier: 1.08,
+                coverScaleReact: true,
+                coverScaleSensitivity: 100,
+                coverScaleThreshold: 10,
+                coverScaleSpeed: 100,
+                coverScaleFrequency: 'bass',
+                coverScaleMinFreq: 20,
+                coverScaleMaxFreq: 250,
+                mergeVisualizer: false,
+                mergeVisualizerRadial: false,
                 dynamicBackground: true,
                 dynamicImageBlur: 6,
                 dynamicIsImage: false,
@@ -85,7 +129,7 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
             // the "shrink visualizer" action back to the full-screen player; it isn't
             // meaningful across app restarts, so it's excluded from persistence.
             partialize: (state) => omit(state, ['visualizerReturnToPlayer']),
-            version: 5,
+            version: 6,
         },
     ),
 );

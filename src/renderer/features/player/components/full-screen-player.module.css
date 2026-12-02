@@ -87,3 +87,12 @@
     z-index: -1;
     pointer-events: none;
 }
+
+
+.fullscreen-visualizer-effects-root {
+    position: absolute;
+    z-index: 0;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
