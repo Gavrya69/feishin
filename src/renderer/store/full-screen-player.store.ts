@@ -148,6 +148,16 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
                     }
                 }
 
+                if (version < 9) {
+                    const state = persistedState as Partial<FullScreenPlayerState>;
+                    if (typeof state.coverScaleMultiplier === 'number') {
+                        state.coverScaleMultiplier = Math.min(1.10, Math.max(1, state.coverScaleMultiplier));
+                    }
+                    if (typeof state.coverScaleSensitivity === 'number') {
+                        state.coverScaleSensitivity = Math.min(200, Math.max(0, state.coverScaleSensitivity));
+                    }
+                }
+
                 return persistedState;
             },
             name: 'store_full_screen_player',
@@ -155,7 +165,7 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
             // the "shrink visualizer" action back to the full-screen player; it isn't
             // meaningful across app restarts, so it's excluded from persistence.
             partialize: (state) => omit(state, ['visualizerReturnToPlayer']),
-            version: 8,
+            version: 9,
         },
     ),
 );

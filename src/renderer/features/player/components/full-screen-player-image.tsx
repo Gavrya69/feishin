@@ -97,7 +97,7 @@ const ImageWithPlaceholder = ({
 
 export const FullScreenPlayerImage = () => {
     const { t } = useTranslation();
-    const mainImageRef = useRef<HTMLImageElement | null>(null);
+    const mainImageRef = useRef<HTMLDivElement | null>(null);
     const [imageContainerWidth, setImageContainerWidth] = useState<null | number>(null);
 
     const isRadioActive = useIsRadioActive();
@@ -114,7 +114,7 @@ export const FullScreenPlayerImage = () => {
     const normalizedGlowColor = /^#[0-9a-f]{6}$/i.test(coverGlowColor) ? coverGlowColor : '#66ccff';
     const coverGlowAlpha = Math.min(1, Math.max(0, coverReaction.glow * coverGlowIntensity));
     const coverGlowRgba = `${normalizedGlowColor}${Math.round(coverGlowAlpha * 255).toString(16).padStart(2, '0')}`;
-    const safeCoverScaleMultiplier = Math.min(1.06, Math.max(1, coverScaleMultiplier));
+    const safeCoverScaleMultiplier = Math.min(1.10, Math.max(1, coverScaleMultiplier));
     const coverScale = 1 + (safeCoverScaleMultiplier - 1) * coverReaction.scale;
 
     const currentImageUrl = useItemImageUrl({
@@ -197,6 +197,8 @@ export const FullScreenPlayerImage = () => {
         showTitle ||
         showArtist ||
         showAlbum;
+    // Reserve room below the centered cover when track information is visible.
+    const effectiveCoverArtSize = showMetadata ? Math.min(coverArtSize, 80) : coverArtSize;
 
     useLayoutEffect(() => {
         const updateImageContainerWidth = () => {
@@ -221,7 +223,7 @@ export const FullScreenPlayerImage = () => {
         };
 
         updateImageContainerWidth();
-    }, [titleDisplayType, titleLineCount, coverArtSize]);
+    }, [titleDisplayType, titleLineCount, effectiveCoverArtSize]);
 
     // Keep ref in sync
     useEffect(() => {
@@ -271,14 +273,14 @@ export const FullScreenPlayerImage = () => {
             h="100%"
             justify="center"
             p="1rem"
+            style={{ '--cover-art-size-half': `${effectiveCoverArtSize / 2}%` } as CSSProperties}
             w="100%"
         >
             <div
                 className={styles.imageContainer}
                 ref={mainImageRef}
                 style={{
-                    marginBottom: showMetadata ? '2rem' : undefined,
-                    maxHeight: `${coverArtSize}%`,
+                    maxHeight: `${effectiveCoverArtSize}%`,
                     '--cover-glow-radius': `${coverGlowRadius}px`,
                     '--cover-glow-color': coverGlowRgba,
                     '--cover-reactive-scale': coverScale,

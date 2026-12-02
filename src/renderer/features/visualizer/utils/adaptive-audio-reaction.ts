@@ -1,7 +1,11 @@
+export type AudioReactionMode = 'adaptive' | 'flux';
+
 export interface AdaptiveReactionState {
     average: number;
     level: number;
     initialized: boolean;
+    previousLevel: number;
+    mode: AudioReactionMode;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -10,6 +14,8 @@ export const createAdaptiveReactionState = (): AdaptiveReactionState => ({
     average: 0,
     level: 0,
     initialized: false,
+    previousLevel: 0,
+    mode: 'adaptive',
 });
 
 /**
@@ -85,3 +91,90 @@ export const updateAdaptiveReaction = (
     state.level += (target - state.level) * responseAlpha;
     return clamp(state.level, 0, 1);
 };
+
+/**
+ * Alternative onset-oriented detector. It reacts to positive changes in the selected
+ * band's energy rather than its absolute adaptive level. Threshold, sensitivity and
+ * response speed retain the same meanings and ranges as the adaptive mode.
+ */
+export const updateSpectralFluxReaction = (
+    state: AdaptiveReactionState,
+    rawLevel: number,
+    deltaMs: number,
+    thresholdPercent: number,
+    sensitivityPercent: number,
+    responseMs: number,
+): number => {
+    const dt = clamp(deltaMs, 0, 100);
+    const level = Math.max(0, Number.isFinite(rawLevel) ? rawLevel : 0);
+
+    if (!state.initialized) {
+        state.average = Math.max(level, 0.00002);
+        state.previousLevel = level;
+        state.level = 0;
+        state.initialized = true;
+    }
+
+    const baseline = Math.max(state.average, 0.00002);
+    const positiveChange = Math.max(0, level - state.previousLevel);
+    state.previousLevel = level;
+
+    // Follow broad track dynamics slowly, but evaluate frame-to-frame rises immediately.
+    state.average += (level - state.average) * (1 - Math.exp(-dt / 2200));
+    const flux = level > 0.0000316
+        ? clamp(positiveChange / Math.max(baseline * 0.15, 0.00002), 0, 1)
+        : 0;
+    const threshold = clamp(thresholdPercent / 100, 0, 0.95);
+    const gated = flux <= threshold ? 0 : (flux - threshold) / (1 - threshold);
+    const sensitivity = clamp(sensitivityPercent / 100, 0, 5);
+    const target = clamp(gated * sensitivity, 0, 1);
+    // Give attacks a faster rise and keep the configured response time for the tail.
+    // This lets a short transient remain visible instead of disappearing after one frame.
+    const timeConstant = target > state.level
+        ? Math.max(12, responseMs * 0.25)
+        : Math.max(16, responseMs);
+    const responseAlpha = responseMs <= 0
+        ? 1
+        : 1 - Math.exp(-dt / timeConstant);
+
+    state.level += (target - state.level) * responseAlpha;
+    return clamp(state.level, 0, 1);
+};
+
+/** Shared entry point for the globally selected audio-reaction model. */
+export const updateAudioReaction = (
+    state: AdaptiveReactionState,
+    rawLevel: number,
+    deltaMs: number,
+    thresholdPercent: number,
+    sensitivityPercent: number,
+    responseMs: number,
+    mode: AudioReactionMode = 'adaptive',
+): number => {
+    if (state.mode !== mode) {
+        state.average = 0;
+        state.level = 0;
+        state.initialized = false;
+        state.previousLevel = 0;
+        state.mode = mode;
+    }
+
+    return mode === 'flux'
+        ? updateSpectralFluxReaction(
+              state,
+              rawLevel,
+              deltaMs,
+              thresholdPercent,
+              sensitivityPercent,
+              responseMs,
+          )
+        : updateAdaptiveReaction(
+              state,
+              rawLevel,
+              deltaMs,
+              thresholdPercent,
+              sensitivityPercent,
+              responseMs,
+          );
+};
+

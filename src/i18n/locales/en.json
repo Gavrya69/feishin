@@ -1349,7 +1349,11 @@
     "sidebarImageEnabled": "Expand album art button",
     "sidebarImageEnabled_description": "Show a button on the player bar's album art to expand it into the sidebar. Disabling this also hides the button and collapses the album art if it is currently expanded",
     "fullscreenTransitionDuration": "Fullscreen player animation duration",
-    "fullscreenTransitionDuration_description": "Duration of opening and closing the fullscreen player."
+    "fullscreenTransitionDuration_description": "Duration of opening and closing the fullscreen player.",
+    "visualizerReactionType": "Audio reaction model",
+    "visualizerReactionType_description": "Global audio-reaction algorithm for visualizer effects and album art. Threshold, sensitivity and response speed remain configured separately for each effect.",
+    "visualizerReactionAdaptive": "Adaptive level",
+    "visualizerReactionFlux": "Musical attacks (band-energy rise)"
   },
   "table": {
     "column": {

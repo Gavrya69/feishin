@@ -4,8 +4,9 @@ import { createVisualizerAudioPipeline } from '/@/renderer/features/visualizer/u
 import {
     createAdaptiveReactionState,
     getFrequencyBandRms,
-    updateAdaptiveReaction,
+    updateAudioReaction,
     type AdaptiveReactionState,
+    type AudioReactionMode,
 } from '/@/renderer/features/visualizer/utils/adaptive-audio-reaction';
 import { useWebAudio } from '/@/renderer/features/player/hooks/use-webaudio';
 import { getVisualizerAudioNodes } from '/@/renderer/features/player/utils/get-visualizer-audio-nodes';
@@ -36,6 +37,9 @@ export const useFullScreenCoverReactivity = (): CoverEffectLevels => {
     const playerStatus = usePlayerStatus();
     const normalizationEnabled = useSettingsStore((state) => state.visualizer.normalizationEnabled);
     const normalizationSensitivity = useSettingsStore((state) => state.visualizer.normalizationSensitivity);
+    const reactionMode = useSettingsStore((state) => state.visualizer.reactionMode ?? 'adaptive');
+    const reactionModeRef = useRef<AudioReactionMode>(reactionMode);
+    reactionModeRef.current = reactionMode;
     const settingsRef = useRef(settings);
     settingsRef.current = settings;
     const [levels, setLevels] = useState<CoverEffectLevels>({ glow: 0, scale: 0 });
@@ -91,13 +95,14 @@ export const useFullScreenCoverReactivity = (): CoverEffectLevels => {
 
         const getReactiveLevel = (prefix: EffectPrefix, rawLevel: number, deltaMs: number) => {
             const current = settingsRef.current;
-            const level = updateAdaptiveReaction(
+            const level = updateAudioReaction(
                 trackers[prefix],
                 rawLevel,
                 deltaMs,
                 current[`${prefix}Threshold`],
                 current[`${prefix}Sensitivity`],
                 current[`${prefix}Speed`],
+                reactionModeRef.current,
             );
             return current[`${prefix}React`] ? level : 1;
         };

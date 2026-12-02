@@ -314,16 +314,25 @@ const FullScreenCoverEffectsSettings = () => {
                         {t('page.fullscreenPlayer.config.reactToSound')}
                     </Button>
                     <div style={{ minWidth: 0 }}>
-                        <Text size="xs" style={{ fontStyle: 'italic' }}>{t('page.fullscreenPlayer.config.sensitivity')}: {sensitivity}%</Text>
-                        <Slider disabled={!enabled || !react} defaultValue={sensitivity} label={null} max={prefix === 'coverScale' ? 100 : 200} min={0} step={5} onChangeEnd={(value) => update(`${prefix}Sensitivity`, value)} style={{ width: '100%' }} />
+                        <Stack gap="sm">
+                            <Text size="sm" style={{ fontStyle: 'italic', fontWeight: 400 }} ta="center">{t('page.fullscreenPlayer.config.sensitivity')}</Text>
+                            <Slider disabled={!enabled || !react} value={sensitivity} label={null} max={200} min={0} step={5} onChange={(value) => update(`${prefix}Sensitivity`, value)} style={{ width: '100%' }} />
+                            <Text size="sm" ta="center">{sensitivity}%</Text>
+                        </Stack>
                     </div>
                     <div style={{ minWidth: 0 }}>
-                        <Text size="xs" style={{ fontStyle: 'italic' }}>{t('page.fullscreenPlayer.config.threshold')}: {threshold}%</Text>
-                        <Slider disabled={!enabled || !react} defaultValue={threshold} label={null} max={100} min={0} step={5} onChangeEnd={(value) => update(`${prefix}Threshold`, value)} style={{ width: '100%' }} />
+                        <Stack gap="sm">
+                            <Text size="sm" style={{ fontStyle: 'italic', fontWeight: 400 }} ta="center">{t('page.fullscreenPlayer.config.threshold')}</Text>
+                            <Slider disabled={!enabled || !react} value={threshold} label={null} max={100} min={0} step={5} onChange={(value) => update(`${prefix}Threshold`, value)} style={{ width: '100%' }} />
+                            <Text size="sm" ta="center">{threshold}%</Text>
+                        </Stack>
                     </div>
                     <div style={{ minWidth: 0 }}>
-                        <Text size="xs" style={{ fontStyle: 'italic' }}>{t('page.fullscreenPlayer.config.responseSpeed')}: {speed} ms</Text>
-                        <Slider disabled={!enabled || !react} defaultValue={speed} label={null} max={500} min={0} step={10} onChangeEnd={(value) => update(`${prefix}Speed`, value)} style={{ width: '100%' }} />
+                        <Stack gap="sm">
+                            <Text size="sm" style={{ fontStyle: 'italic', fontWeight: 400 }} ta="center">{t('page.fullscreenPlayer.config.responseSpeed')}</Text>
+                            <Slider disabled={!enabled || !react} value={speed} label={null} max={500} min={0} step={10} onChange={(value) => update(`${prefix}Speed`, value)} style={{ width: '100%' }} />
+                            <Text size="sm" ta="center">{speed} ms</Text>
+                        </Stack>
                     </div>
                 </div>
                 <div style={{ display: 'grid', gap: '0.75rem', gridTemplateColumns: '1.25fr 1fr 1fr', minWidth: 0 }}>
@@ -347,10 +356,22 @@ const FullScreenCoverEffectsSettings = () => {
                         <ColorInput aria-label="Цвет свечения обложки" disabled={!settings.coverGlowEnabled} format="hex" label={null} styles={{ label: { display: 'none' } }} value={settings.coverGlowColor} onChangeEnd={(value) => update('coverGlowColor', value)} />
                     </div>
                     <div style={{ minWidth: 0 }}>
-                        <Slider disabled={!settings.coverGlowEnabled} defaultValue={settings.coverGlowRadius} label={(value) => `${t('page.fullscreenPlayer.config.radius')}: ${value} px`} max={60} min={0} step={1} onChangeEnd={(value) => update('coverGlowRadius', value)} style={{ width: '100%' }} />
+                        <Stack gap="sm">
+                            <Text size="sm" style={{ fontStyle: 'italic', fontWeight: 400 }} ta="center">
+                                {t('page.fullscreenPlayer.config.radius')}
+                            </Text>
+                            <Slider disabled={!settings.coverGlowEnabled} value={settings.coverGlowRadius} label={null} max={60} min={0} step={1} onChange={(value) => update('coverGlowRadius', value)} style={{ width: '100%' }} />
+                            <Text size="sm" ta="center">{settings.coverGlowRadius} px</Text>
+                        </Stack>
                     </div>
                     <div style={{ minWidth: 0 }}>
-                        <Slider disabled={!settings.coverGlowEnabled} defaultValue={settings.coverGlowIntensity} label={(value) => `${t('page.fullscreenPlayer.config.intensity')}: ${value.toFixed(1)}`} max={5} min={0} step={0.1} onChangeEnd={(value) => update('coverGlowIntensity', value)} style={{ width: '100%' }} />
+                        <Stack gap="sm">
+                            <Text size="sm" style={{ fontStyle: 'italic', fontWeight: 400 }} ta="center">
+                                {t('page.fullscreenPlayer.config.intensity')}
+                            </Text>
+                            <Slider disabled={!settings.coverGlowEnabled} value={settings.coverGlowIntensity} label={null} max={5} min={0} step={0.1} onChange={(value) => update('coverGlowIntensity', value)} style={{ width: '100%' }} />
+                            <Text size="sm" ta="center">{settings.coverGlowIntensity.toFixed(1)}</Text>
+                        </Stack>
                     </div>
                 </div>
                 {renderReaction('coverGlow')}
@@ -361,12 +382,12 @@ const FullScreenCoverEffectsSettings = () => {
                         {t('page.fullscreenPlayer.config.coverScale')}
                     </Button>
                     <div style={{ minWidth: 0, paddingRight: '0.5rem' }}>
-                        <Stack gap={4}>
-                            <Group justify="space-between" wrap="nowrap">
-                                <Text size="xs" style={{ fontStyle: 'italic' }}>{t('page.fullscreenPlayer.config.scaleMultiplier')}</Text>
-                                <Text size="xs">×{settings.coverScaleMultiplier.toFixed(2)}</Text>
-                            </Group>
-                            <Slider disabled={!settings.coverScaleEnabled} defaultValue={Math.min(1.06, Math.max(1, settings.coverScaleMultiplier))} label={null} max={1.06} min={1} step={0.005} onChangeEnd={(value) => update('coverScaleMultiplier', value)} style={{ width: '100%' }} />
+                        <Stack gap="sm">
+                            <Text size="sm" style={{ fontStyle: 'italic', fontWeight: 400 }} ta="center">
+                                {t('page.fullscreenPlayer.config.scaleMultiplier')}
+                            </Text>
+                            <Slider disabled={!settings.coverScaleEnabled} value={Math.min(1.10, Math.max(1, settings.coverScaleMultiplier))} label={null} max={1.10} min={1} step={0.005} onChange={(value) => update('coverScaleMultiplier', value)} style={{ width: '100%' }} />
+                            <Text size="sm" ta="center" style={{ fontStyle: 'normal', fontWeight: 400 }}>×{settings.coverScaleMultiplier.toFixed(3)}</Text>
                         </Stack>
                     </div>
                 </div>

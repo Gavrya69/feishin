@@ -498,6 +498,7 @@ const ButterchurnSettingsSchema = z.object({
 const VisualizerSettingsSchema = z.object({
     normalizationEnabled: z.boolean(),
     normalizationSensitivity: z.number().min(0).max(200),
+    reactionMode: z.enum(['adaptive', 'flux']),
     audiomotionanalyzer: AudioMotionAnalyzerSettingsSchema,
     butterchurn: ButterchurnSettingsSchema,
     type: z.enum(['audiomotionanalyzer', 'butterchurn']),
@@ -2229,6 +2230,7 @@ const initialState: SettingsState = {
     visualizer: {
         normalizationEnabled: true,
         normalizationSensitivity: 100,
+        reactionMode: 'adaptive',
         audiomotionanalyzer: {
             backgroundMode: 'transparent',
             backgroundColor: '#080b12',
@@ -3147,10 +3149,14 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     }
                 }
 
+                if (version < 46) {
+                    state.visualizer.reactionMode ??= 'adaptive';
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 45,
+            version: 46,
         },
     ),
 );

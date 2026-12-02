@@ -1417,7 +1417,11 @@
     "confirmQueueChanges": "Подтверждать изменение очереди",
     "confirmQueueChanges_description": "Запрашивать подтверждение перед очисткой текущей очереди",
     "fullscreenTransitionDuration": "Длительность анимации полноэкранного плеера",
-    "fullscreenTransitionDuration_description": "Время открытия и закрытия полноэкранного плеера."
+    "fullscreenTransitionDuration_description": "Время открытия и закрытия полноэкранного плеера.",
+    "visualizerReactionType": "Модель реакции на звук",
+    "visualizerReactionType_description": "Глобальный алгоритм реакции на звук для эффектов визуализатора и обложки. Порог, чувствительность и скорость реакции настраиваются отдельно для каждого эффекта.",
+    "visualizerReactionAdaptive": "Адаптивный уровень",
+    "visualizerReactionFlux": "Музыкальные атаки (рост энергии диапазона)"
   },
   "releaseType": {
     "secondary": {

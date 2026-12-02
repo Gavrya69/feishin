@@ -10,8 +10,9 @@ import {
 import {
     createAdaptiveReactionState,
     getFrequencyBandRms,
-    updateAdaptiveReaction,
+    updateAudioReaction,
     type AdaptiveReactionState,
+    type AudioReactionMode,
 } from '/@/renderer/features/visualizer/utils/adaptive-audio-reaction';
 
 import { useWebAudio } from '/@/renderer/features/player/hooks/use-webaudio';
@@ -48,6 +49,8 @@ const VisualizerInner = ({
     const reactionStatesRef = useRef<Record<string, AdaptiveReactionState>>({});
     const audioPipelineRef = useRef<VisualizerAudioPipeline | undefined>(undefined);
     const visualizer = useSettingsStore((store) => store.visualizer);
+    const reactionModeRef = useRef<AudioReactionMode>(visualizer.reactionMode ?? 'adaptive');
+    reactionModeRef.current = visualizer.reactionMode ?? 'adaptive';
     const playbackType = usePlaybackType();
     const opacity = useSettingsStore((store) => store.visualizer.audiomotionanalyzer.opacity);
     const normalizationEnabled = useSettingsStore((store) => store.visualizer.normalizationEnabled);
@@ -594,13 +597,14 @@ const VisualizerInner = ({
                 const rawLevel = getFrequencyBandRms(frequencyData, analyzer, minHz, maxHz);
                 const state = reactionStatesRef.current[prefix] ??= createAdaptiveReactionState();
                 const react = Boolean((settings as any)[`${prefix}React`]);
-                const level = updateAdaptiveReaction(
+                const level = updateAudioReaction(
                     state,
                     rawLevel,
                     deltaMs,
                     (settings as any)[`${prefix}Threshold`],
                     (settings as any)[`${prefix}Sensitivity`],
                     (settings as any)[`${prefix}Speed`],
+                    reactionModeRef.current,
                 );
                 return react ? level : 1;
             };
@@ -617,13 +621,14 @@ const VisualizerInner = ({
                     : (ranges[mode] || ranges.bass);
                 const rawLevel = getFrequencyBandRms(frequencyData, analyzer, minHz, maxHz);
                 const state = reactionStatesRef.current.particleMotion ??= createAdaptiveReactionState();
-                particleMotionEnergy = updateAdaptiveReaction(
+                particleMotionEnergy = updateAudioReaction(
                     state,
                     rawLevel,
                     deltaMs,
                     settings.particleMotionThreshold,
                     settings.particleMotionSensitivity,
                     settings.particleMotionSpeed,
+                    reactionModeRef.current,
                 );
             }
 

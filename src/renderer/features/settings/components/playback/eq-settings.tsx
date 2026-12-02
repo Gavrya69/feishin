@@ -14,7 +14,7 @@ import {
     SettingOption,
     SettingsSection,
 } from '/@/renderer/features/settings/components/settings-section';
-import { usePlaybackSettings, useSettingsStoreActions } from '/@/renderer/store/settings.store';
+import { usePlaybackSettings, useSettingsStore, useSettingsStoreActions } from '/@/renderer/store/settings.store';
 import { Button } from '/@/shared/components/button/button';
 import { Divider } from '/@/shared/components/divider/divider';
 import { Group } from '/@/shared/components/group/group';
@@ -260,6 +260,7 @@ function EqBandSlider({
 export const EqSettings = memo(() => {
     const { t } = useTranslation();
     const settings = usePlaybackSettings();
+    const reactionMode = useSettingsStore((state) => state.visualizer.reactionMode ?? 'adaptive');
     const { setSettings } = useSettingsStoreActions();
 
     // Ref pattern to avoid stale closure when reading webAudio DSP nodes.
@@ -713,6 +714,25 @@ export const EqSettings = memo(() => {
                     ? t('setting.compressor', { context: 'descriptionMpv' })
                     : t('setting.compressor', { context: 'descriptionWebAudio' }),
             title: t('setting.compressor'),
+        },
+        {
+            control: (
+                <Select
+                    data={[
+                        { label: t('setting.visualizerReactionAdaptive'), value: 'adaptive' },
+                        { label: t('setting.visualizerReactionFlux'), value: 'flux' },
+                    ]}
+                    onChange={(value) => {
+                        if (value === 'adaptive' || value === 'flux') {
+                            setSettings({ visualizer: { reactionMode: value } });
+                        }
+                    }}
+                    value={reactionMode}
+                    w={260}
+                />
+            ),
+            description: t('setting.visualizerReactionType_description'),
+            title: t('setting.visualizerReactionType'),
         },
         ...(settings.compressor.enabled
             ? ([
