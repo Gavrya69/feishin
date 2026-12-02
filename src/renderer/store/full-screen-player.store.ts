@@ -40,6 +40,7 @@ interface FullScreenPlayerState {
     coverScaleMaxFreq: number;
     mergeVisualizer: boolean;
     mergeVisualizerRadial: boolean;
+    mergeVisualizerCoverColor: boolean;
     dynamicBackground?: boolean;
     dynamicImageBlur: number;
     dynamicIsImage?: boolean;
@@ -86,6 +87,7 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
                 coverScaleMaxFreq: 250,
                 mergeVisualizer: false,
                 mergeVisualizerRadial: false,
+                mergeVisualizerCoverColor: false,
                 dynamicBackground: true,
                 dynamicImageBlur: 6,
                 dynamicIsImage: false,

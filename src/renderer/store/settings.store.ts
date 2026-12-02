@@ -589,6 +589,8 @@ export const GeneralSettingsSchema = z.object({
     pathReplaceWith: z.string(),
     playButtonBehavior: z.nativeEnum(Play),
     playerbarOpenDrawer: z.boolean(),
+    fullscreenPlayerCoverClickToggle: z.boolean(),
+    fullscreenPlayerEscapeToggle: z.boolean(),
     playerbarSlider: PlayerbarSliderSchema,
     playerItems: z.array(SortableItemSchema(PlayerItemSchema)),
     playlistTarget: PlaylistTargetSchema,
@@ -1416,6 +1418,8 @@ const initialState: SettingsState = {
         fullscreenTransitionDuration: 500,
         fullscreenTransitionEasing: 'easeOutCubic',
         playerbarOpenDrawer: true,
+        fullscreenPlayerCoverClickToggle: true,
+        fullscreenPlayerEscapeToggle: true,
         playerbarSlider: {
             barAlign: BarAlign.CENTER,
             barGap: 1,
@@ -3153,10 +3157,15 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     state.visualizer.reactionMode ??= 'adaptive';
                 }
 
+                if (version < 47) {
+                    state.general.fullscreenPlayerCoverClickToggle ??= true;
+                    state.general.fullscreenPlayerEscapeToggle ??= true;
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 46,
+            version: 47,
         },
     ),
 );

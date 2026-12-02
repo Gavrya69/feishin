@@ -736,6 +736,44 @@ export const ApplicationSettings = memo(() => {
         },
         {
             control: (
+                <Switch
+                    aria-label={t('setting.fullscreenPlayerCoverClickToggle')}
+                    defaultChecked={settings.fullscreenPlayerCoverClickToggle}
+                    onChange={(e) =>
+                        setSettings({
+                            general: {
+                                ...settings,
+                                fullscreenPlayerCoverClickToggle: e.currentTarget.checked,
+                            },
+                        })
+                    }
+                />
+            ),
+            description: t('setting.fullscreenPlayerCoverClickToggle', { context: 'description' }),
+            isHidden: false,
+            title: t('setting.fullscreenPlayerCoverClickToggle'),
+        },
+        {
+            control: (
+                <Switch
+                    aria-label={t('setting.fullscreenPlayerEscapeToggle')}
+                    defaultChecked={settings.fullscreenPlayerEscapeToggle}
+                    onChange={(e) =>
+                        setSettings({
+                            general: {
+                                ...settings,
+                                fullscreenPlayerEscapeToggle: e.currentTarget.checked,
+                            },
+                        })
+                    }
+                />
+            ),
+            description: t('setting.fullscreenPlayerEscapeToggle', { context: 'description' }),
+            isHidden: false,
+            title: t('setting.fullscreenPlayerEscapeToggle'),
+        },
+        {
+            control: (
                 <NumberInput
                     max={120}
                     min={0}

@@ -16,10 +16,12 @@ import {
 } from '/@/renderer/features/visualizer/utils/adaptive-audio-reaction';
 
 import { useWebAudio } from '/@/renderer/features/player/hooks/use-webaudio';
+import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
+import { useFastAverageColor } from '/@/renderer/hooks/use-fast-average-color';
 import { getVisualizerAudioNodes } from '/@/renderer/features/player/utils/get-visualizer-audio-nodes';
 import { openVisualizerSettingsModal } from '/@/renderer/features/player/utils/open-visualizer-settings-modal';
 import { ComponentErrorBoundary } from '/@/renderer/features/shared/components/component-error-boundary';
-import { usePlaybackType, useSettingsStore } from '/@/renderer/store';
+import { usePlaybackType, usePlayerSong, useSettingsStore } from '/@/renderer/store';
 import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
@@ -28,17 +30,20 @@ import { usePlayerStatus } from '/@/renderer/store/player.store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Group } from '/@/shared/components/group/group';
 import { PlayerStatus, PlayerType } from '/@/shared/types/types';
+import { LibraryItem } from '/@/shared/types/domain-types';
 
 interface VisualizerProps {
     isPersistentMergedLayer?: boolean;
     mergeFullscreen?: boolean;
     spectrumRadial?: boolean;
+    spectrumCoverColor?: boolean;
 }
 
 const VisualizerInner = ({
     isPersistentMergedLayer = false,
     mergeFullscreen = false,
-    spectrumRadial = false,
+    spectrumRadial,
+    spectrumCoverColor = false,
 }: VisualizerProps) => {
     const { webAudio } = useWebAudio();
     const canvasRef = useRef<HTMLDivElement>(null);
@@ -114,6 +119,49 @@ const VisualizerInner = ({
     );
 
     const [gradientsRegistered, setGradientsRegistered] = useState(false);
+    const currentSong = usePlayerSong();
+    const coverImagePrimaryUrl = useItemImageUrl({
+        id: currentSong?.imageId || undefined,
+        imageUrl: currentSong?.imageId ? undefined : currentSong?.imageUrl || undefined,
+        itemType: LibraryItem.SONG,
+        serverId: currentSong?._serverId,
+        type: 'fullScreenPlayer',
+    });
+    const coverImageFallbackUrl = useItemImageUrl({
+        id: currentSong?.imageId || undefined,
+        itemType: LibraryItem.SONG,
+        serverId: currentSong?._serverId,
+        type: 'table',
+    });
+    const coverImageUrl = coverImagePrimaryUrl || coverImageFallbackUrl;
+    const { background: coverAverageColor } = useFastAverageColor({
+        algorithm: 'dominant',
+        src: spectrumCoverColor ? coverImageUrl : undefined,
+        srcLoaded: spectrumCoverColor && Boolean(coverImageUrl),
+    });
+    const coverSpectrumGradient = useMemo(() => {
+        const channels = coverAverageColor?.match(/[0-9]+(?:\.[0-9]+)?/g)?.slice(0, 3).map(Number);
+        if (!channels || channels.length !== 3 || channels.some((channel) => !Number.isFinite(channel))) {
+            return undefined;
+        }
+        const toRgb = (mixWithWhite: number, darken: number) => {
+            const color = channels.map((channel) => {
+                const base = channel * darken;
+                return Math.round(base + (255 - base) * mixWithWhite);
+            });
+            return `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
+        };
+        const dark = `rgb(${channels.map((channel) => Math.round(channel * 0.22)).join(', ')})`;
+        return {
+            colorStops: [
+                { color: dark, level: 0.28 },
+                { color: toRgb(0.18, 0.72), level: 0.46 },
+                { color: toRgb(0.38, 0.88), level: 0.64 },
+                { color: toRgb(0.62, 1), level: 0.82 },
+                { color: toRgb(0.82, 1), level: 1 },
+            ],
+        };
+    }, [coverAverageColor]);
 
     const options = useMemo(() => {
         if (visualizer.type !== 'audiomotionanalyzer') {
@@ -146,6 +194,16 @@ const VisualizerInner = ({
             gradients.gradientRight = getSafeGradient(ama.gradientRight);
         }
 
+        const useCoverGradient = spectrumCoverColor && Boolean(coverSpectrumGradient);
+        if (useCoverGradient) {
+            if (ama.channelLayout === 'single') {
+                gradients.gradient = 'feishin-cover-derived-spectrum';
+            } else {
+                gradients.gradientLeft = 'feishin-cover-derived-spectrum';
+                gradients.gradientRight = 'feishin-cover-derived-spectrum';
+            }
+        }
+
         return {
             ...defaults,
             ...gradients,
@@ -153,7 +211,7 @@ const VisualizerInner = ({
             ansiBands: ama.ansiBands,
             barSpace: ama.barSpace,
             channelLayout: ama.channelLayout,
-            colorMode: ama.colorMode,
+            colorMode: useCoverGradient ? 'bar-level' : ama.colorMode,
             connectSpeakers: false,
             fadePeaks: ama.showPeaks ? true : ama.fadePeaks,
             fftSize: ama.fftSize,
@@ -180,7 +238,7 @@ const VisualizerInner = ({
             peakHoldTime: ama.showPeaks ? Math.min(ama.peakHoldTime ?? 60, 60) : ama.peakHoldTime,
             // Peak-line mode bypasses fadePeaks in AudioMotion; use fading peak markers instead.
             peakLine: ama.showPeaks ? false : ama.peakLine,
-            radial: mergeFullscreen ? spectrumRadial : ama.radial,
+            radial: spectrumRadial !== undefined ? spectrumRadial : ama.radial,
             radialInvert: ama.radialInvert,
             radius: ama.radius,
             reflexAlpha: ama.reflexAlpha,
@@ -200,7 +258,7 @@ const VisualizerInner = ({
             volume: ama.volume,
             weightingFilter: (ama.weightingFilter || '') as any,
         };
-    }, [visualizer, gradientsRegistered, isCustomGradient, mergeFullscreen, spectrumRadial]);
+    }, [visualizer, gradientsRegistered, isCustomGradient, spectrumRadial, spectrumCoverColor, coverSpectrumGradient]);
 
     const transformGradientForVisualizer = useCallback(
         (gradient: {
@@ -407,12 +465,20 @@ const VisualizerInner = ({
         visualizer.type,
     ]);
 
-    // Update visualizer settings when they change
+    // Register the cover-derived gradient before selecting it in AudioMotion.
     useEffect(() => {
-        if (motion) {
-            motion.setOptions(options);
+        if (!motion) return;
+
+        if (spectrumCoverColor && coverSpectrumGradient) {
+            try {
+                motion.registerGradient('feishin-cover-derived-spectrum', coverSpectrumGradient);
+            } catch (error) {
+                console.error('Failed to register cover-derived spectrum gradient:', error);
+            }
         }
-    }, [motion, options]);
+
+        motion.setOptions(options);
+    }, [motion, options, spectrumCoverColor, coverSpectrumGradient]);
 
     // Keep normalization and sensitivity live without changing the source playback graph.
     useEffect(() => {
@@ -450,6 +516,8 @@ const VisualizerInner = ({
         const effectsContext = effectsCanvas.getContext('2d');
         const spectrumGlowContext = spectrumGlowCanvas.getContext('2d');
         const particlesContext = particlesCanvas.getContext('2d');
+        const spectrumMaskCanvas = document.createElement('canvas');
+        const spectrumMaskContext = spectrumMaskCanvas.getContext('2d', { willReadFrequently: true });
         if (!effectsContext || !spectrumGlowContext || !particlesContext) return;
 
         const initialSettings = amaSettingsRef.current;
@@ -525,6 +593,7 @@ const VisualizerInner = ({
         let height = 0;
         let spectrumWidth = 0;
         let spectrumHeight = 0;
+        let lastGlowMaskTimestamp = 0;
 
         const resize = () => {
             const effectsBounds = effectsRoot.getBoundingClientRect();
@@ -543,6 +612,9 @@ const VisualizerInner = ({
             }
             spectrumGlowCanvas.width = Math.max(1, Math.round(spectrumWidth * dpr));
             spectrumGlowCanvas.height = Math.max(1, Math.round(spectrumHeight * dpr));
+            spectrumMaskCanvas.width = spectrumGlowCanvas.width;
+            spectrumMaskCanvas.height = spectrumGlowCanvas.height;
+            lastGlowMaskTimestamp = 0;
             spectrumGlowCanvas.style.width = '100%';
             spectrumGlowCanvas.style.height = '100%';
 
@@ -557,6 +629,85 @@ const VisualizerInner = ({
 
         // Берём только canvas AudioMotion из его контейнера, не перебирая наши слои.
         const mainCanvas = () => canvasRef.current?.querySelector('canvas') ?? undefined;
+
+        // Фильтруем Y-шкалу до размытия: горизонтальные штрихи сетки слишком короткие
+        // по вертикали и удаляются, а непрерывные вертикальные участки столбцов сохраняются.
+        // В радиальном режиме оставляем исходный canvas без фильтрации.
+        const getSpectrumGlowSource = (
+            targetCanvas: HTMLCanvasElement,
+            settings: NonNullable<typeof amaSettingsRef.current>,
+            timestamp: number,
+        ): HTMLCanvasElement => {
+            if (!spectrumMaskContext || (spectrumRadial ?? settings.radial)) return targetCanvas;
+
+            const sourceWidth = targetCanvas.width;
+            const sourceHeight = targetCanvas.height;
+            if (spectrumMaskCanvas.width !== sourceWidth || spectrumMaskCanvas.height !== sourceHeight) {
+                spectrumMaskCanvas.width = sourceWidth;
+                spectrumMaskCanvas.height = sourceHeight;
+                lastGlowMaskTimestamp = 0;
+            }
+
+            // Ограничиваем обработку маски примерно 20 раз в секунду.
+            if (lastGlowMaskTimestamp > 0 && timestamp - lastGlowMaskTimestamp < 50) {
+                return spectrumMaskCanvas;
+            }
+
+            try {
+                spectrumMaskContext.clearRect(0, 0, sourceWidth, sourceHeight);
+                spectrumMaskContext.drawImage(targetCanvas, 0, 0);
+                const image = spectrumMaskContext.getImageData(0, 0, sourceWidth, sourceHeight);
+                const pixels = image.data;
+                const pixelRatio = sourceWidth / Math.max(1, spectrumWidth);
+                const yScaleMargin = settings.showScaleY
+                    ? Math.min(Math.round(54 * pixelRatio), Math.floor(sourceWidth * 0.16))
+                    : 0;
+                const xScaleMargin = settings.showScaleX
+                    ? Math.min(Math.round(22 * pixelRatio), Math.floor(sourceHeight * 0.08))
+                    : 0;
+                const startX = yScaleMargin;
+                const endX = sourceWidth;
+                const endY = Math.max(0, sourceHeight - xScaleMargin);
+                const minVerticalRun = Math.max(4, Math.round(3 * pixelRatio));
+                const alphaThreshold = 10;
+
+                for (let x = 0; x < sourceWidth; x++) {
+                    if (x < startX || x >= endX) {
+                        for (let y = 0; y < sourceHeight; y++) {
+                            pixels[(y * sourceWidth + x) * 4 + 3] = 0;
+                        }
+                        continue;
+                    }
+
+                    let runStart = -1;
+                    for (let y = 0; y <= endY; y++) {
+                        const alpha = y < endY ? pixels[(y * sourceWidth + x) * 4 + 3] : 0;
+                        if (alpha > alphaThreshold) {
+                            if (runStart < 0) runStart = y;
+                        } else if (runStart >= 0) {
+                            if (y - runStart < minVerticalRun) {
+                                for (let clearY = runStart; clearY < y; clearY++) {
+                                    pixels[(clearY * sourceWidth + x) * 4 + 3] = 0;
+                                }
+                            }
+                            runStart = -1;
+                        }
+                    }
+                    for (let y = endY; y < sourceHeight; y++) {
+                        pixels[(y * sourceWidth + x) * 4 + 3] = 0;
+                    }
+                }
+
+                spectrumMaskContext.putImageData(image, 0, 0);
+                lastGlowMaskTimestamp = timestamp;
+            } catch (error) {
+                // Если canvas недоступен для чтения, не отключаем свечение полностью.
+                console.warn('Could not build spectrum glow mask; using original AudioMotion canvas.', error);
+                return targetCanvas;
+            }
+
+            return spectrumMaskCanvas;
+        };
 
         const draw = (timestamp: number) => {
             const settings = amaSettingsRef.current;
@@ -779,7 +930,8 @@ const VisualizerInner = ({
                 spectrumGlowContext.save();
                 spectrumGlowContext.globalAlpha = Math.min(1, glow * 0.55);
                 spectrumGlowContext.filter = `blur(${Math.max(1, settings.spectrumGlowRadius)}px)`;
-                spectrumGlowContext.drawImage(targetCanvas, 0, 0, spectrumWidth, spectrumHeight);
+                const glowSource = getSpectrumGlowSource(targetCanvas, settings, timestamp);
+                spectrumGlowContext.drawImage(glowSource, 0, 0, spectrumWidth, spectrumHeight);
                 spectrumGlowContext.filter = 'none';
                 spectrumGlowContext.globalAlpha = 1;
                 // source-atop окрашивает только непрозрачную размытую область.
@@ -857,7 +1009,8 @@ const VisualizerInner = ({
 export const Visualizer = ({
     isPersistentMergedLayer = false,
     mergeFullscreen = false,
-    spectrumRadial = false,
+    spectrumRadial,
+    spectrumCoverColor = false,
 }: VisualizerProps = {}) => {
     const { expanded, visualizerExpanded, visualizerReturnToPlayer } = useFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
@@ -905,6 +1058,7 @@ export const Visualizer = ({
                     isPersistentMergedLayer={isPersistentMergedLayer}
                     mergeFullscreen={mergeFullscreen}
                     spectrumRadial={spectrumRadial}
+                    spectrumCoverColor={spectrumCoverColor}
                 />
             </ComponentErrorBoundary>
         </div>

@@ -19,6 +19,7 @@ import {
     useNativeAspectRatio,
     usePlayerData,
     usePlayerSong,
+    useSetFullScreenPlayerStore,
 } from '/@/renderer/store';
 import { formatPartialIsoDateUTC } from '/@/renderer/utils';
 import { Badge } from '/@/shared/components/badge/badge';
@@ -105,7 +106,8 @@ export const FullScreenPlayerImage = () => {
 
     const currentSong = usePlayerSong();
     const { nextSong } = usePlayerData();
-    const { blurExplicitImages, playerItems } = useGeneralSettings();
+    const { blurExplicitImages, playerItems, fullscreenPlayerCoverClickToggle } = useGeneralSettings();
+    const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
     const {
         coverArtSize, titleDisplayType, titleLineCount, coverGlowColor, coverGlowRadius,
         coverGlowIntensity, coverScaleMultiplier,
@@ -117,26 +119,55 @@ export const FullScreenPlayerImage = () => {
     const safeCoverScaleMultiplier = Math.min(1.10, Math.max(1, coverScaleMultiplier));
     const coverScale = 1 + (safeCoverScaleMultiplier - 1) * coverReaction.scale;
 
-    const currentImageUrl = useItemImageUrl({
+    const currentImagePrimaryUrl = useItemImageUrl({
         id: currentSong?.imageId || undefined,
+        imageUrl: currentSong?.imageId ? undefined : currentSong?.imageUrl || undefined,
         itemType: LibraryItem.SONG,
         serverId: currentSong?._serverId,
         type: 'fullScreenPlayer',
     });
 
-    const nextImageUrl = useItemImageUrl({
+    const nextImagePrimaryUrl = useItemImageUrl({
         id: nextSong?.imageId || undefined,
+        imageUrl: nextSong?.imageId ? undefined : nextSong?.imageUrl || undefined,
         itemType: LibraryItem.SONG,
         serverId: nextSong?._serverId,
         type: 'fullScreenPlayer',
     });
 
-    const radioImage = useItemImageUrl({
+    // Playerbar uses the table-sized endpoint; keep it as a fallback if the
+    // high-resolution fullscreen artwork is temporarily unavailable.
+    const currentImageFallbackUrl = useItemImageUrl({
+        id: currentSong?.imageId || undefined,
+        itemType: LibraryItem.SONG,
+        serverId: currentSong?._serverId,
+        type: 'table',
+    });
+
+    const nextImageFallbackUrl = useItemImageUrl({
+        id: nextSong?.imageId || undefined,
+        itemType: LibraryItem.SONG,
+        serverId: nextSong?._serverId,
+        type: 'table',
+    });
+
+    const currentImageUrl = currentImagePrimaryUrl || currentImageFallbackUrl;
+    const nextImageUrl = nextImagePrimaryUrl || nextImageFallbackUrl;
+
+    const radioImagePrimaryUrl = useItemImageUrl({
         id: currentRadioStationArt?.imageId || undefined,
+        imageUrl: currentRadioStationArt?.imageUrl || undefined,
         itemType: LibraryItem.RADIO_STATION,
         serverId: currentRadioStationArt?.serverId,
         type: 'fullScreenPlayer',
     });
+    const radioImageFallbackUrl = useItemImageUrl({
+        id: currentRadioStationArt?.imageId || undefined,
+        itemType: LibraryItem.RADIO_STATION,
+        serverId: currentRadioStationArt?.serverId,
+        type: 'table',
+    });
+    const radioImage = radioImagePrimaryUrl || radioImageFallbackUrl;
 
     const [imageState, setImageState] = useSetState({
         bottomExplicit: nextSong?.explicitStatus === ExplicitStatus.EXPLICIT,
@@ -155,6 +186,27 @@ export const FullScreenPlayerImage = () => {
     // Track previous song to detect changes
     const previousSongRef = useRef<string | undefined>(currentSong?._uniqueId);
     const imageStateRef = useRef(imageState);
+
+    const handleTopImageError = () => {
+        const failedUrl = imageStateRef.current.topImage;
+        const isCurrentImage = imageStateRef.current.current === 0;
+        const primaryUrl = isCurrentImage ? currentImagePrimaryUrl : nextImagePrimaryUrl;
+        const fallbackUrl = isCurrentImage ? currentImageFallbackUrl : nextImageFallbackUrl;
+        setImageState({
+            topImage:
+                failedUrl === primaryUrl && fallbackUrl !== primaryUrl ? fallbackUrl : undefined,
+        });
+    };
+    const handleBottomImageError = () => {
+        const failedUrl = imageStateRef.current.bottomImage;
+        const isCurrentImage = imageStateRef.current.current === 1;
+        const primaryUrl = isCurrentImage ? currentImagePrimaryUrl : nextImagePrimaryUrl;
+        const fallbackUrl = isCurrentImage ? currentImageFallbackUrl : nextImageFallbackUrl;
+        setImageState({
+            bottomImage:
+                failedUrl === primaryUrl && fallbackUrl !== primaryUrl ? fallbackUrl : undefined,
+        });
+    };
 
     const builtDataItems = {
         bit_depth: currentSong?.bitDepth && <Badge>{currentSong?.bitDepth} bit</Badge>,
@@ -235,25 +287,39 @@ export const FullScreenPlayerImage = () => {
         if (isRadioActive) {
             return;
         }
-        if (currentSong?._uniqueId === previousSongRef.current) {
+
+        const isTop = imageStateRef.current.current === 0;
+        const isNewSong = currentSong?._uniqueId !== previousSongRef.current;
+
+        if (isNewSong) {
+            // Сохраняем перекрёстное переключение между двумя слоями при смене трека.
+            setImageState({
+                bottomExplicit:
+                (isTop ? currentSong?.explicitStatus : nextSong?.explicitStatus) ===
+                ExplicitStatus.EXPLICIT,
+                bottomImage: isTop ? currentImageUrl : nextImageUrl,
+                current: isTop ? 1 : 0,
+                topExplicit:
+                (isTop ? nextSong?.explicitStatus : currentSong?.explicitStatus) ===
+                ExplicitStatus.EXPLICIT,
+                topImage: isTop ? nextImageUrl : currentImageUrl,
+            });
+            previousSongRef.current = currentSong?._uniqueId;
             return;
         }
 
-        const isTop = imageStateRef.current.current === 0;
-
+        // URL изображения может прийти позже метаданных трека. В таком случае
+        // обновляем активный слой и слой следующего трека без повторного fade-перехода.
         setImageState({
             bottomExplicit:
-                (isTop ? currentSong?.explicitStatus : nextSong?.explicitStatus) ===
-                ExplicitStatus.EXPLICIT,
-            bottomImage: isTop ? currentImageUrl : nextImageUrl,
-            current: isTop ? 1 : 0,
-            topExplicit:
                 (isTop ? nextSong?.explicitStatus : currentSong?.explicitStatus) ===
                 ExplicitStatus.EXPLICIT,
-            topImage: isTop ? nextImageUrl : currentImageUrl,
+            bottomImage: isTop ? nextImageUrl : currentImageUrl,
+            topExplicit:
+                (isTop ? currentSong?.explicitStatus : nextSong?.explicitStatus) ===
+                ExplicitStatus.EXPLICIT,
+            topImage: isTop ? currentImageUrl : nextImageUrl,
         });
-
-        previousSongRef.current = currentSong?._uniqueId;
     }, [
         isRadioActive,
         currentSong?._uniqueId,
@@ -262,7 +328,17 @@ export const FullScreenPlayerImage = () => {
         nextImageUrl,
         setImageState,
         currentSong?.explicitStatus,
+        currentSong?.imageId,
+        currentSong?._serverId,
+        currentSong?.imageUrl,
         nextSong?.explicitStatus,
+        nextSong?.imageId,
+        nextSong?._serverId,
+        nextSong?.imageUrl,
+        currentImagePrimaryUrl,
+        nextImagePrimaryUrl,
+        currentImageFallbackUrl,
+        nextImageFallbackUrl,
     ]);
 
     return (
@@ -273,11 +349,27 @@ export const FullScreenPlayerImage = () => {
             h="100%"
             justify="center"
             p="1rem"
-            style={{ '--cover-art-size-half': `${effectiveCoverArtSize / 2}%` } as CSSProperties}
+            style={{
+                '--cover-art-size-half': `${(effectiveCoverArtSize * coverScale) / 2}%`,
+            } as CSSProperties}
             w="100%"
         >
             <div
-                className={styles.imageContainer}
+                className={clsx(styles.imageContainer, {
+                    [styles.clickable]: fullscreenPlayerCoverClickToggle,
+                })}
+                onClick={
+                    fullscreenPlayerCoverClickToggle
+                        ? (event) => {
+                              event.stopPropagation();
+                              setFullScreenPlayerStore({
+                                  expanded: false,
+                                  visualizerExpanded: false,
+                                  visualizerReturnToPlayer: false,
+                              });
+                          }
+                        : undefined
+                }
                 ref={mainImageRef}
                 style={{
                     maxHeight: `${effectiveCoverArtSize}%`,
@@ -297,6 +389,7 @@ export const FullScreenPlayerImage = () => {
                             explicit={blurExplicitImages && imageState.topExplicit}
                             initial="closed"
                             key={`top-${currentSong?._uniqueId || 'none'}`}
+                            onError={handleTopImageError}
                             placeholder="var(--theme-colors-foreground-muted)"
                             src={imageState.topImage || ''}
                             variants={imageVariants}
@@ -313,6 +406,7 @@ export const FullScreenPlayerImage = () => {
                             explicit={blurExplicitImages && imageState.bottomExplicit}
                             initial="closed"
                             key={`bottom-${currentSong?._uniqueId || 'none'}`}
+                            onError={handleBottomImageError}
                             placeholder="var(--theme-colors-foreground-muted)"
                             src={imageState.bottomImage || ''}
                             variants={imageVariants}

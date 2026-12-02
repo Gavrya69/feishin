@@ -90,6 +90,23 @@
     cursor: default;
 }
 
+.container.data-row.current-track {
+    box-shadow: inset 0 1px 0 var(--theme-colors-primary),
+        inset 0 -1px 0 var(--theme-colors-primary);
+}
+
+.container.data-row.current-track-first {
+    box-shadow: inset 1px 0 0 var(--theme-colors-primary),
+        inset 0 1px 0 var(--theme-colors-primary),
+        inset 0 -1px 0 var(--theme-colors-primary);
+}
+
+.container.data-row.current-track-last {
+    box-shadow: inset -1px 0 0 var(--theme-colors-primary),
+        inset 0 1px 0 var(--theme-colors-primary),
+        inset 0 -1px 0 var(--theme-colors-primary);
+}
+
 .container.data-row::before {
     position: absolute;
     inset: 0;

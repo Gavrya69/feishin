@@ -479,6 +479,12 @@
     position: relative;
 }
 
+.track-row.track-row-current {
+    z-index: 2;
+    box-shadow: inset 0 0 0 1px var(--theme-colors-primary);
+    border-radius: 4px;
+}
+
 .track-row::before {
     position: absolute;
     inset: 0;

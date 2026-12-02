@@ -132,7 +132,7 @@ const Controls = () => {
 export const FullScreenPlayerControls = Controls;
 
 export const FullScreenPlayerQueue = () => {
-    const { activeTab, mergeVisualizer, mergeVisualizerRadial } = useFullScreenPlayerStore();
+    const { activeTab, mergeVisualizer, mergeVisualizerRadial, mergeVisualizerCoverColor } = useFullScreenPlayerStore();
     const { fullscreenTransitionDuration, fullscreenTransitionEasing } = useGeneralSettings();
     const { webAudio } = usePlaybackSettings();
     const visualizerType = useSettingsStore((store) => store.visualizer.type);
@@ -199,6 +199,7 @@ export const FullScreenPlayerQueue = () => {
                             mergeFullscreen
                             isPersistentMergedLayer
                             spectrumRadial={mergeVisualizerRadial}
+                            spectrumCoverColor={mergeVisualizerCoverColor}
                         />
                     </Suspense>
                 </div>
@@ -215,7 +216,10 @@ export const FullScreenPlayerQueue = () => {
                         {visualizerType === 'butterchurn' ? (
                             <ButterchurnVisualizer />
                         ) : (
-                            <AudioMotionAnalyzerVisualizer />
+                            <AudioMotionAnalyzerVisualizer
+                                spectrumRadial={mergeVisualizerRadial}
+                                spectrumCoverColor={mergeVisualizerCoverColor}
+                            />
                         )}
                     </Suspense>
                 </motion.div>
