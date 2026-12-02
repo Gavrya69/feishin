@@ -7,6 +7,12 @@ import {
     createVisualizerAudioPipeline,
     type VisualizerAudioPipeline,
 } from '/@/renderer/features/visualizer/utils/audio-pipeline';
+import {
+    createAdaptiveReactionState,
+    getFrequencyBandRms,
+    updateAdaptiveReaction,
+    type AdaptiveReactionState,
+} from '/@/renderer/features/visualizer/utils/adaptive-audio-reaction';
 
 import { useWebAudio } from '/@/renderer/features/player/hooks/use-webaudio';
 import { getVisualizerAudioNodes } from '/@/renderer/features/player/utils/get-visualizer-audio-nodes';
@@ -39,7 +45,7 @@ const VisualizerInner = ({
     const effectsCanvasRef = useRef<HTMLCanvasElement>(null);
     const spectrumGlowCanvasRef = useRef<HTMLCanvasElement>(null);
     const particlesCanvasRef = useRef<HTMLCanvasElement>(null);
-    const glowEnergyRef = useRef<Record<string, number>>({});
+    const reactionStatesRef = useRef<Record<string, AdaptiveReactionState>>({});
     const audioPipelineRef = useRef<VisualizerAudioPipeline | undefined>(undefined);
     const visualizer = useSettingsStore((store) => store.visualizer);
     const playbackType = usePlaybackType();
@@ -53,7 +59,7 @@ const VisualizerInner = ({
     const AudioMotionAnalyzerRef = useRef<any>(null);
     const pauseTimerRef = useRef<NodeJS.Timeout | undefined>(undefined);
     const playerStatus = usePlayerStatus();
-    const { activeTab, expanded, visualizerExpanded } = useFullScreenPlayerStore();
+    const { expanded, visualizerExpanded } = useFullScreenPlayerStore();
     const isPlaying = playerStatus === PlayerStatus.PLAYING;
     const amaSettings =
         visualizer.type === 'audiomotionanalyzer' ? visualizer.audiomotionanalyzer : undefined;
@@ -146,7 +152,7 @@ const VisualizerInner = ({
             channelLayout: ama.channelLayout,
             colorMode: ama.colorMode,
             connectSpeakers: false,
-            fadePeaks: ama.fadePeaks,
+            fadePeaks: ama.showPeaks ? true : ama.fadePeaks,
             fftSize: ama.fftSize,
             fillAlpha: ama.fillAlpha,
             frequencyScale: ama.frequencyScale,
@@ -167,9 +173,10 @@ const VisualizerInner = ({
             noteLabels: ama.noteLabels,
             outlineBars: ama.outlineBars,
             overlay: true,
-            peakFadeTime: ama.peakFadeTime,
-            peakHoldTime: ama.peakHoldTime,
-            peakLine: ama.peakLine,
+            peakFadeTime: ama.showPeaks ? Math.min(ama.peakFadeTime ?? 120, 120) : ama.peakFadeTime,
+            peakHoldTime: ama.showPeaks ? Math.min(ama.peakHoldTime ?? 60, 60) : ama.peakHoldTime,
+            // Peak-line mode bypasses fadePeaks in AudioMotion; use fading peak markers instead.
+            peakLine: ama.showPeaks ? false : ama.peakLine,
             radial: mergeFullscreen ? spectrumRadial : ama.radial,
             radialInvert: ama.radialInvert,
             radius: ama.radius,
@@ -432,8 +439,7 @@ const VisualizerInner = ({
         const spectrumGlowCanvas = spectrumGlowCanvasRef.current;
         const particlesCanvas = particlesCanvasRef.current;
         const spectrumRoot = visualizerRootRef.current;
-        const { activeTab } = useFullScreenPlayerStore.getState();
-        const shouldRenderMergedEffects = mergeFullscreen && (isPersistentMergedLayer || activeTab === 'visualizer');
+        const shouldRenderMergedEffects = mergeFullscreen && isPersistentMergedLayer;
         const effectsRoot = shouldRenderMergedEffects && mergedEffectsRoot ? mergedEffectsRoot : spectrumRoot;
         const analyzer = audioPipelineRef.current?.analyzer;
         if (!effectsCanvas || !spectrumGlowCanvas || !particlesCanvas || !effectsRoot || !spectrumRoot || !analyzer) return;
@@ -506,7 +512,8 @@ const VisualizerInner = ({
         };
         ensureParticleCount(initialSettings.particlesEnabled ? Math.round(initialSettings.particleCount) : 0);
 
-        const frequencyData = new Uint8Array(analyzer.frequencyBinCount);
+        const frequencyData = new Float32Array(analyzer.frequencyBinCount);
+        const frequencyByteData = new Uint8Array(analyzer.frequencyBinCount);
         const waveformData = new Uint8Array(analyzer.fftSize);
         let frame = 0;
         let lastTimestamp = 0;
@@ -564,15 +571,17 @@ const VisualizerInner = ({
                 return;
             }
 
-            const delta = lastTimestamp ? Math.min((timestamp - lastTimestamp) / 16.67, 3) : 1;
+            const deltaMs = Math.max(0, Math.min(lastTimestamp ? timestamp - lastTimestamp : 16.67, 100));
+            const delta = deltaMs / 16.67;
             lastTimestamp = timestamp;
             lastRenderedTimestamp = timestamp;
-            analyzer.getByteFrequencyData(frequencyData);
+            analyzer.getFloatFrequencyData(frequencyData);
+            analyzer.getByteFrequencyData(frequencyByteData);
             analyzer.getByteTimeDomainData(waveformData);
 
             let total = 0;
-            for (let i = 0; i < frequencyData.length; i++) total += frequencyData[i];
-            const overall = frequencyData.length ? total / frequencyData.length / 255 : 0;
+            for (let i = 0; i < frequencyByteData.length; i++) total += frequencyByteData[i];
+            const overall = frequencyByteData.length ? total / frequencyByteData.length / 255 : 0;
             const getFrequencyEnergy = (prefix: 'spectrumGlow' | 'waveGlow' | 'particleGlow') => {
                 const mode = (settings as any)[`${prefix}Frequency`] as string;
                 const ranges: Record<string, [number, number]> = {
@@ -582,32 +591,18 @@ const VisualizerInner = ({
                 const [minHz, maxHz] = mode === 'custom'
                     ? [(settings as any)[`${prefix}MinFreq`], (settings as any)[`${prefix}MaxFreq`]]
                     : ranges[mode] || ranges.bass;
-                const sampleRate = analyzer.context?.sampleRate || 44100;
-                const minBin = Math.max(0, Math.floor(minHz * analyzer.fftSize / sampleRate));
-                const maxBin = Math.min(frequencyData.length - 1, Math.ceil(Math.max(minHz, maxHz) * analyzer.fftSize / sampleRate));
-                let squaredSum = 0;
-                let count = 0;
-                for (let i = minBin; i <= maxBin; i++) {
-                    const value = frequencyData[i] / 255;
-                    squaredSum += value * value;
-                    count++;
-                }
-
-                // RMS лучше сохраняет выраженные пики внутри выбранного диапазона,
-                // чем простое среднее по всем FFT-корзинам.
-                const target = count ? Math.sqrt(squaredSum / count) : 0;
-                const speedMs = (settings as any)[`${prefix}Speed`] as number;
-                const previous = glowEnergyRef.current[prefix] ?? target;
-                const smoothing = speedMs <= 0 ? 1 : Math.min(1, delta * 16.67 / speedMs);
-                const next = previous + (target - previous) * smoothing;
-                glowEnergyRef.current[prefix] = next;
-
-                if (!(settings as any)[`${prefix}React`]) return 1;
-
-                const threshold = Math.min(1, Math.max(0, (settings as any)[`${prefix}Threshold`] / 100));
-                const aboveThreshold = threshold >= 1 || next <= threshold ? 0 : (next - threshold) / Math.max(0.001, 1 - threshold);
-                const sensitivity = Math.min(500, Math.max(0, (settings as any)[`${prefix}Sensitivity`])) / 100;
-                return Math.min(5, aboveThreshold * sensitivity);
+                const rawLevel = getFrequencyBandRms(frequencyData, analyzer, minHz, maxHz);
+                const state = reactionStatesRef.current[prefix] ??= createAdaptiveReactionState();
+                const react = Boolean((settings as any)[`${prefix}React`]);
+                const level = updateAdaptiveReaction(
+                    state,
+                    rawLevel,
+                    deltaMs,
+                    (settings as any)[`${prefix}Threshold`],
+                    (settings as any)[`${prefix}Sensitivity`],
+                    (settings as any)[`${prefix}Speed`],
+                );
+                return react ? level : 1;
             };
             const energy = overall;
             const waveGlowEnergy = getFrequencyEnergy('waveGlow');
@@ -617,21 +612,19 @@ const VisualizerInner = ({
             if (settings.particleMotionReact) {
                 const mode = settings.particleMotionFrequency;
                 const ranges: Record<string, [number, number]> = { bass: [20, 250], 'lower-mid': [250, 500], mid: [500, 2000], 'upper-mid': [2000, 6000], treble: [6000, 20000] };
-                const [minHz, maxHz] = mode === 'custom' ? [settings.particleMotionMinFreq, settings.particleMotionMaxFreq] : (ranges[mode] || ranges.bass);
-                const sr = analyzer.context?.sampleRate || 44100;
-                const minBin = Math.max(0, Math.floor(minHz * analyzer.fftSize / sr));
-                const maxBin = Math.min(frequencyData.length - 1, Math.ceil(maxHz * analyzer.fftSize / sr));
-                let sum = 0, count = 0;
-                for (let i = minBin; i <= maxBin; i++) { const v = frequencyData[i] / 255; sum += v * v; count++; }
-                const raw = count ? Math.sqrt(sum / count) : 0;
-                const speedMs = settings.particleMotionSpeed;
-                const previous = glowEnergyRef.current.particleMotion ?? raw;
-                const smoothing = speedMs <= 0 ? 1 : Math.min(1, delta * 16.67 / speedMs);
-                const smoothed = previous + (raw - previous) * smoothing;
-                glowEnergyRef.current.particleMotion = smoothed;
-                const threshold = Math.min(1, Math.max(0, settings.particleMotionThreshold / 100));
-                const sensitivity = Math.min(500, Math.max(0, settings.particleMotionSensitivity)) / 100;
-                particleMotionEnergy = smoothed <= threshold ? 0 : Math.min(5, ((smoothed - threshold) / Math.max(0.001, 1 - threshold)) * sensitivity);
+                const [minHz, maxHz] = mode === 'custom'
+                    ? [settings.particleMotionMinFreq, settings.particleMotionMaxFreq]
+                    : (ranges[mode] || ranges.bass);
+                const rawLevel = getFrequencyBandRms(frequencyData, analyzer, minHz, maxHz);
+                const state = reactionStatesRef.current.particleMotion ??= createAdaptiveReactionState();
+                particleMotionEnergy = updateAdaptiveReaction(
+                    state,
+                    rawLevel,
+                    deltaMs,
+                    settings.particleMotionThreshold,
+                    settings.particleMotionSensitivity,
+                    settings.particleMotionSpeed,
+                );
             }
 
             effectsContext.clearRect(0, 0, width, height);
@@ -723,20 +716,22 @@ const VisualizerInner = ({
                             ? 1 + reactionAmount * (settings.particlePulseMultiplier - 1)
                             : 1 + pulseWave * (settings.particlePulseMultiplier - 1)
                         : 1;
-                    const fade = settings.particleFadeEnabled
+                    const primaryOpacity = Math.min(1, Math.max(0, settings.particleOpacity / 100));
+                    const secondaryOpacity = Math.min(1, Math.max(0, settings.particleFadeStrength / 100));
+                    const particleOpacity = settings.particleFadeEnabled
                         ? settings.particleMotionReact
-                            ? 1 - (settings.particleFadeStrength / 100) * (1 - reactionAmount)
-                            : 1 - (settings.particleFadeStrength / 100) * (1 - fadeWave)
-                        : 1;
+                            ? secondaryOpacity + (primaryOpacity - secondaryOpacity) * reactionAmount
+                            : secondaryOpacity + (primaryOpacity - secondaryOpacity) * fadeWave
+                        : primaryOpacity;
                     const particleRadius = particle.size * settings.particleSize * pulse;
                     if (settings.particleGlowEnabled && settings.particleGlowRadius > 0 && particleGlowSpriteContext) {
-                        // Кэшированный мягкий ореол: градиент создаётся один раз, а кадры используют drawImage.
+                        // Glow остаётся отдельным нижним слоем и масштабируется вместе с частицей.
                         updateParticleGlowSprite(settings.particleGlowColor);
-                        particlesContext.globalAlpha = particle.alpha * fade * (settings.particleOpacity / 100) * Math.min(1, settings.particleGlowIntensity * particleGlowEnergy);
-                        const glowSize = Math.max(8, settings.particleGlowRadius * 4);
+                        particlesContext.globalAlpha = particle.alpha * particleOpacity * Math.min(1, settings.particleGlowIntensity * particleGlowEnergy);
+                        const glowSize = Math.max(8, settings.particleGlowRadius * 5 + particleRadius * 3);
                         particlesContext.drawImage(particleGlowSprite, px - glowSize / 2, py - glowSize / 2, glowSize, glowSize);
                     }
-                    particlesContext.globalAlpha = particle.alpha * fade * (settings.particleOpacity / 100);
+                    particlesContext.globalAlpha = particle.alpha * particleOpacity;
                     particlesContext.fillStyle = settings.particleColor;
                     particlesContext.beginPath();
                     particlesContext.arc(px, py, particleRadius, 0, Math.PI * 2);
@@ -807,9 +802,9 @@ const VisualizerInner = ({
             effectsContext.clearRect(0, 0, width, height);
             particlesContext.clearRect(0, 0, width, height);
         };
-    }, [motion, mergeFullscreen, isPersistentMergedLayer, mergedEffectsRoot, activeTab, amaSettings?.particlesEnabled, amaSettings?.wavesEnabled, amaSettings?.spectrumGlowEnabled, amaSettings?.waveGlowEnabled, amaSettings?.particleGlowEnabled]);
+    }, [motion, mergeFullscreen, isPersistentMergedLayer, mergedEffectsRoot, amaSettings?.particlesEnabled, amaSettings?.wavesEnabled, amaSettings?.spectrumGlowEnabled, amaSettings?.waveGlowEnabled, amaSettings?.particleGlowEnabled]);
 
-    const shouldRenderMergedEffects = mergeFullscreen && (isPersistentMergedLayer || activeTab === 'visualizer');
+    const shouldRenderMergedEffects = mergeFullscreen && isPersistentMergedLayer;
     const backgroundGradient = amaSettings?.customGradients?.find((gradient) => gradient.name === amaSettings.backgroundGradient);
     const builtinGradients: Record<string, string> = {
         classic: 'linear-gradient(180deg, #00ffff, #0000ff, #ff00ff, #ff0000, #ffff00)',

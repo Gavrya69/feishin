@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { createVisualizerAudioPipeline } from '/@/renderer/features/visualizer/utils/audio-pipeline';
+import {
+    createAdaptiveReactionState,
+    getFrequencyBandRms,
+    updateAdaptiveReaction,
+    type AdaptiveReactionState,
+} from '/@/renderer/features/visualizer/utils/adaptive-audio-reaction';
 import { useWebAudio } from '/@/renderer/features/player/hooks/use-webaudio';
 import { getVisualizerAudioNodes } from '/@/renderer/features/player/utils/get-visualizer-audio-nodes';
 import {
@@ -21,8 +27,6 @@ const FREQUENCY_RANGES: Record<string, [number, number]> = {
     'upper-mid': [2000, 6000],
     treble: [6000, 20000],
 };
-
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /** Audio-reactive levels for the full-screen album artwork. */
 export const useFullScreenCoverReactivity = (): CoverEffectLevels => {
@@ -66,8 +70,11 @@ export const useFullScreenCoverReactivity = (): CoverEffectLevels => {
             sensitivity: normalizationSensitivity,
         });
         const analyzer = pipeline.analyzer;
-        const data = new Uint8Array(analyzer.frequencyBinCount);
-        const smoothed: Record<EffectPrefix, number> = { coverGlow: 0, coverScale: 0 };
+        const data = new Float32Array(analyzer.frequencyBinCount);
+        const trackers: Record<EffectPrefix, AdaptiveReactionState> = {
+            coverGlow: createAdaptiveReactionState(),
+            coverScale: createAdaptiveReactionState(),
+        };
         let frame = 0;
         let lastTimestamp = 0;
         let lastUiUpdate = 0;
@@ -79,42 +86,31 @@ export const useFullScreenCoverReactivity = (): CoverEffectLevels => {
             const [minHz, maxHz] = mode === 'custom'
                 ? [current[`${prefix}MinFreq`], current[`${prefix}MaxFreq`]]
                 : FREQUENCY_RANGES[mode] || FREQUENCY_RANGES.bass;
-            const minBin = Math.max(0, Math.floor(minHz * analyzer.fftSize / analyzer.context.sampleRate));
-            const maxBin = Math.min(data.length - 1, Math.ceil(maxHz * analyzer.fftSize / analyzer.context.sampleRate));
-            let sum = 0;
-            let count = 0;
-            for (let i = minBin; i <= maxBin; i++) {
-                const value = data[i] / 255;
-                sum += value * value;
-                count++;
-            }
-            return count ? Math.sqrt(sum / count) : 0;
+            return getFrequencyBandRms(data, analyzer, minHz, maxHz);
         };
 
-        const getReactiveLevel = (prefix: EffectPrefix, target: number, delta: number) => {
+        const getReactiveLevel = (prefix: EffectPrefix, rawLevel: number, deltaMs: number) => {
             const current = settingsRef.current;
-            const react = current[`${prefix}React`];
-            if (!react) return 1;
-            const speed = current[`${prefix}Speed`];
-            const smoothing = speed <= 0 ? 1 : Math.min(1, delta / speed);
-            smoothed[prefix] += (target - smoothed[prefix]) * smoothing;
-            const threshold = clamp(current[`${prefix}Threshold`] / 100, 0, 1);
-            const aboveThreshold = smoothed[prefix] <= threshold
-                ? 0
-                : (smoothed[prefix] - threshold) / Math.max(0.001, 1 - threshold);
-            const sensitivity = clamp(current[`${prefix}Sensitivity`] / 100, 0, 5);
-            return clamp(aboveThreshold * sensitivity, 0, 1);
+            const level = updateAdaptiveReaction(
+                trackers[prefix],
+                rawLevel,
+                deltaMs,
+                current[`${prefix}Threshold`],
+                current[`${prefix}Sensitivity`],
+                current[`${prefix}Speed`],
+            );
+            return current[`${prefix}React`] ? level : 1;
         };
 
         const draw = (timestamp: number) => {
             if (destroyed) return;
-            analyzer.getByteFrequencyData(data);
-            const delta = lastTimestamp ? Math.min(timestamp - lastTimestamp, 100) : 16.67;
+            analyzer.getFloatFrequencyData(data);
+            const deltaMs = lastTimestamp ? Math.min(timestamp - lastTimestamp, 100) : 16.67;
             lastTimestamp = timestamp;
             const glowTarget = wantsGlow ? getBandLevel('coverGlow') : 0;
             const scaleTarget = wantsScale ? getBandLevel('coverScale') : 0;
-            const glow = wantsGlow ? getReactiveLevel('coverGlow', glowTarget, delta) : 0;
-            const scale = wantsScale ? getReactiveLevel('coverScale', scaleTarget, delta) : 0;
+            const glow = wantsGlow ? getReactiveLevel('coverGlow', glowTarget, deltaMs) : 0;
+            const scale = wantsScale ? getReactiveLevel('coverScale', scaleTarget, deltaMs) : 0;
 
             if (timestamp - lastUiUpdate >= 33) {
                 lastUiUpdate = timestamp;
@@ -142,8 +138,6 @@ export const useFullScreenCoverReactivity = (): CoverEffectLevels => {
         settings.coverScaleReact,
     ]);
 
-    // When the scale reaction is disabled, keep a subtle breathing animation rather than
-    // leaving an enabled scale effect visually inactive.
     const scale = settings.coverScaleEnabled && !settings.coverScaleReact
         ? breathingScale
         : levels.scale;

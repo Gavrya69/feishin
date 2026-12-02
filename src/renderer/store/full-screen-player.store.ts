@@ -69,17 +69,17 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
                 coverGlowRadius: 18,
                 coverGlowIntensity: 1.5,
                 coverGlowReact: true,
-                coverGlowSensitivity: 100,
-                coverGlowThreshold: 10,
+                coverGlowSensitivity: 70,
+                coverGlowThreshold: 15,
                 coverGlowSpeed: 100,
                 coverGlowFrequency: 'bass',
                 coverGlowMinFreq: 20,
                 coverGlowMaxFreq: 250,
                 coverScaleEnabled: false,
-                coverScaleMultiplier: 1.08,
+                coverScaleMultiplier: 1.035,
                 coverScaleReact: true,
-                coverScaleSensitivity: 100,
-                coverScaleThreshold: 10,
+                coverScaleSensitivity: 35,
+                coverScaleThreshold: 15,
                 coverScaleSpeed: 100,
                 coverScaleFrequency: 'bass',
                 coverScaleMinFreq: 20,
@@ -122,6 +122,32 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
                     }
                 }
 
+                if (version < 7) {
+                    const state = persistedState as Partial<FullScreenPlayerState>;
+                    if (typeof state.coverScaleMultiplier === 'number') {
+                        state.coverScaleMultiplier = Math.min(1.12, Math.max(1, state.coverScaleMultiplier));
+                    }
+                    if (typeof state.coverScaleSensitivity === 'number') {
+                        state.coverScaleSensitivity = Math.min(60, state.coverScaleSensitivity);
+                    }
+                    if (typeof state.coverGlowSensitivity === 'number') {
+                        state.coverGlowSensitivity = Math.min(70, state.coverGlowSensitivity);
+                    }
+                    for (const key of ['coverGlowThreshold', 'coverScaleThreshold'] as const) {
+                        if (typeof state[key] === 'number' && state[key]! > 35) state[key] = 15;
+                    }
+                }
+
+                if (version < 8) {
+                    const state = persistedState as Partial<FullScreenPlayerState>;
+                    if (typeof state.coverScaleMultiplier === 'number') {
+                        state.coverScaleMultiplier = Math.min(1.06, Math.max(1, state.coverScaleMultiplier));
+                    }
+                    if (typeof state.coverScaleSensitivity === 'number') {
+                        state.coverScaleSensitivity = Math.min(35, state.coverScaleSensitivity);
+                    }
+                }
+
                 return persistedState;
             },
             name: 'store_full_screen_player',
@@ -129,7 +155,7 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
             // the "shrink visualizer" action back to the full-screen player; it isn't
             // meaningful across app restarts, so it's excluded from persistence.
             partialize: (state) => omit(state, ['visualizerReturnToPlayer']),
-            version: 6,
+            version: 8,
         },
     ),
 );

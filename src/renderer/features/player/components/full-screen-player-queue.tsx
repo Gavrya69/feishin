@@ -146,6 +146,7 @@ export const FullScreenPlayerQueue = () => {
         fullscreenTransitionEasing,
     );
     const isCollapsed = !isPanelOpen;
+    const useMergedAudioMotion = mergeVisualizer && webAudio && visualizerType === 'audiomotionanalyzer';
 
     return (
         <div
@@ -180,31 +181,44 @@ export const FullScreenPlayerQueue = () => {
                     >
                         <Lyrics fadeOutNoLyricsMessage={false} />
                     </motion.div>
-                ) : activeTab === 'visualizer' && webAudio ? (
-                    <motion.div
-                        animate="animate"
-                        className={styles.moduleContent}
-                        exit="exit"
-                        initial="initial"
-                        key="visualizer"
-                        variants={variants}
-                    >
-                        <Suspense fallback={<></>}>
-                            {visualizerType === 'butterchurn' ? (
-                                <ButterchurnVisualizer />
-                            ) : (
-                                <AudioMotionAnalyzerVisualizer mergeFullscreen={mergeVisualizer} spectrumRadial={mergeVisualizerRadial} />
-                            )}
-                        </Suspense>
-                    </motion.div>
                 ) : null}
             </AnimatePresence>
-            {mergeVisualizer && activeTab !== 'visualizer' && webAudio && visualizerType === 'audiomotionanalyzer' ? (
-                <div className={styles.mergedVisualizerHidden}>
+
+            {useMergedAudioMotion ? (
+                // Оставляем один экземпляр визуализатора смонтированным при смене вкладок.
+                // Его спектр скрывается вместе с панелью, а canvas частиц/волны остаются
+                // в портале на фоне и сохраняют исходные координаты частиц.
+                <div
+                    aria-hidden={activeTab !== 'visualizer'}
+                    className={clsx(styles.moduleContent, {
+                        [styles.mergedVisualizerHidden]: activeTab !== 'visualizer',
+                    })}
+                >
                     <Suspense fallback={<></>}>
-                        <AudioMotionAnalyzerVisualizer mergeFullscreen isPersistentMergedLayer spectrumRadial={mergeVisualizerRadial} />
+                        <AudioMotionAnalyzerVisualizer
+                            mergeFullscreen
+                            isPersistentMergedLayer
+                            spectrumRadial={mergeVisualizerRadial}
+                        />
                     </Suspense>
                 </div>
+            ) : activeTab === 'visualizer' && webAudio ? (
+                <motion.div
+                    animate="animate"
+                    className={styles.moduleContent}
+                    exit="exit"
+                    initial="initial"
+                    key="visualizer"
+                    variants={variants}
+                >
+                    <Suspense fallback={<></>}>
+                        {visualizerType === 'butterchurn' ? (
+                            <ButterchurnVisualizer />
+                        ) : (
+                            <AudioMotionAnalyzerVisualizer />
+                        )}
+                    </Suspense>
+                </motion.div>
             ) : null}
         </div>
     );

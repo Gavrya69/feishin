@@ -2508,7 +2508,7 @@ const ParticleMotionEffectsSettings = () => {
                 <VisualizerSlider
                     disabled={!settings.particlesEnabled || !settings.particleFadeEnabled}
                     defaultValue={settings.particleFadeStrength}
-                    label="Сила проявления"
+                    label="Вторая граница прозрачности"
                     min={0}
                     max={100}
                     step={5}

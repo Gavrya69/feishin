@@ -218,7 +218,7 @@ export const FullScreenPlayerSettingsForm = () => {
             </Fieldset>
             <FullScreenCoverEffectsSettings />
             <Fieldset legend={t('page.fullscreenPlayer.config.animation')} p="md" styles={{ legend: { fontWeight: 700 } }}>
-                <div style={{ alignItems: 'center', display: 'flex', gap: '1rem', width: '100%' }}>
+                <div style={{ alignItems: 'center', display: 'flex', gap: '1rem', minWidth: 0, width: '100%' }}>
                     <Select
                         data={[
                             { label: t('page.fullscreenPlayer.config.animationEasingLinear'), value: 'linear' },
@@ -237,22 +237,24 @@ export const FullScreenPlayerSettingsForm = () => {
                             : fullscreenTransitionEasing}
                         width="45%"
                     />
-                    <Slider
-                        defaultValue={fullscreenTransitionDuration}
-                        label={(value) => `${value} ms`}
-                        marks={[
-                            { label: '0 ms', value: 0 },
-                            { label: '500 ms', value: 500 },
-                            { label: '1000 ms', value: 1000 },
-                        ]}
-                        max={1000}
-                        min={0}
-                        onChangeEnd={(value) =>
-                            setSettings({ general: { fullscreenTransitionDuration: Number(value) } })
-                        }
-                        step={50}
-                        style={{ flex: 1 }}
-                    />
+                    <div style={{ boxSizing: 'border-box', flex: 1, minWidth: 0, paddingRight: '2rem' }}>
+                        <Slider
+                            defaultValue={fullscreenTransitionDuration}
+                            label={(value) => `${value} ms`}
+                            marks={[
+                                { label: '0 ms', value: 0 },
+                                { label: '500 ms', value: 500 },
+                                { label: '1000 ms', value: 1000 },
+                            ]}
+                            max={1000}
+                            min={0}
+                            onChangeEnd={(value) =>
+                                setSettings({ general: { fullscreenTransitionDuration: Number(value) } })
+                            }
+                            step={50}
+                            style={{ minWidth: 0, width: '100%' }}
+                        />
+                    </div>
                 </div>
             </Fieldset>
             <Fieldset p="md">
@@ -306,45 +308,68 @@ const FullScreenCoverEffectsSettings = () => {
         };
 
         return (
-            <>
-                <Group grow>
-                    <Button disabled={!enabled} onClick={() => update(`${prefix}React`, !react)} variant={react ? 'filled' : 'default'}>
+            <Stack gap="sm">
+                <div style={{ display: 'grid', gap: '0.75rem', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', minWidth: 0 }}>
+                    <Button disabled={!enabled} onClick={() => update(`${prefix}React`, !react)} style={{ fontStyle: 'normal', fontWeight: 400, minWidth: 0 }} variant={react ? 'filled' : 'default'}>
                         {t('page.fullscreenPlayer.config.reactToSound')}
                     </Button>
-                    <Slider disabled={!enabled || !react} defaultValue={sensitivity} label={(value) => `${t('page.fullscreenPlayer.config.sensitivity')}: ${value}%`} max={500} min={0} step={10} onChangeEnd={(value) => update(`${prefix}Sensitivity`, value)} />
-                    <Slider disabled={!enabled || !react} defaultValue={threshold} label={(value) => `${t('page.fullscreenPlayer.config.threshold')}: ${value}%`} max={100} min={0} step={5} onChangeEnd={(value) => update(`${prefix}Threshold`, value)} />
-                    <Slider disabled={!enabled || !react} defaultValue={speed} label={(value) => `${t('page.fullscreenPlayer.config.responseSpeed')}: ${value} ms`} max={300} min={0} step={10} onChangeEnd={(value) => update(`${prefix}Speed`, value)} />
-                </Group>
-                <Group grow>
+                    <div style={{ minWidth: 0 }}>
+                        <Text size="xs" style={{ fontStyle: 'italic' }}>{t('page.fullscreenPlayer.config.sensitivity')}: {sensitivity}%</Text>
+                        <Slider disabled={!enabled || !react} defaultValue={sensitivity} label={null} max={prefix === 'coverScale' ? 100 : 200} min={0} step={5} onChangeEnd={(value) => update(`${prefix}Sensitivity`, value)} style={{ width: '100%' }} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                        <Text size="xs" style={{ fontStyle: 'italic' }}>{t('page.fullscreenPlayer.config.threshold')}: {threshold}%</Text>
+                        <Slider disabled={!enabled || !react} defaultValue={threshold} label={null} max={100} min={0} step={5} onChangeEnd={(value) => update(`${prefix}Threshold`, value)} style={{ width: '100%' }} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                        <Text size="xs" style={{ fontStyle: 'italic' }}>{t('page.fullscreenPlayer.config.responseSpeed')}: {speed} ms</Text>
+                        <Slider disabled={!enabled || !react} defaultValue={speed} label={null} max={500} min={0} step={10} onChangeEnd={(value) => update(`${prefix}Speed`, value)} style={{ width: '100%' }} />
+                    </div>
+                </div>
+                <div style={{ display: 'grid', gap: '0.75rem', gridTemplateColumns: '1.25fr 1fr 1fr', minWidth: 0 }}>
                     <Select data={FULLSCREEN_FREQUENCIES} disabled={!enabled || !react} label={t('page.fullscreenPlayer.config.frequencyRange')} onChange={updateFrequency} value={frequency} />
-                    <NumberInput disabled={!enabled || !react || frequency !== 'custom'} label={t('page.fullscreenPlayer.config.minFrequency')} min={20} max={Math.max(20, maxFreq)} step={10} value={minFreq} onChange={(value) => { if (value !== '' && Number.isFinite(Number(value))) update(`${prefix}MinFreq`, Math.min(Number(value), maxFreq)); }} />
-                    <NumberInput disabled={!enabled || !react || frequency !== 'custom'} label={t('page.fullscreenPlayer.config.maxFrequency')} min={minFreq} max={22000} step={10} value={maxFreq} onChange={(value) => { if (value !== '' && Number.isFinite(Number(value))) update(`${prefix}MaxFreq`, Math.max(Number(value), minFreq)); }} />
-                </Group>
-            </>
+                    <NumberInput disabled={!enabled || !react || frequency !== 'custom'} label={t('page.fullscreenPlayer.config.minFrequency')} min={20} max={Math.max(20, maxFreq)} step={10} value={minFreq} onChange={(value) => { if (value !== '' && Number.isFinite(Number(value))) update(`${prefix}MinFreq`, Math.min(Number(value), maxFreq)); }} width="100%" />
+                    <NumberInput disabled={!enabled || !react || frequency !== 'custom'} label={t('page.fullscreenPlayer.config.maxFrequency')} min={minFreq} max={22000} step={10} value={maxFreq} onChange={(value) => { if (value !== '' && Number.isFinite(Number(value))) update(`${prefix}MaxFreq`, Math.max(Number(value), minFreq)); }} width="100%" />
+                </div>
+            </Stack>
         );
     };
 
     return (
         <Fieldset legend={t('page.fullscreenPlayer.config.coverAudioEffects')} p="md" styles={{ legend: { fontWeight: 700 } }}>
-            <Stack>
+            <Stack gap="md">
                 <Text style={{ fontStyle: 'italic', fontWeight: 400 }}>{t('page.fullscreenPlayer.config.coverGlow')}</Text>
-                <Group grow>
-                    <Button onClick={() => update('coverGlowEnabled', !settings.coverGlowEnabled)} style={{ fontStyle: 'normal', fontWeight: 400 }} variant={settings.coverGlowEnabled ? 'filled' : 'default'}>
+                <div style={{ display: 'grid', gap: '0.75rem', gridTemplateColumns: 'minmax(130px, 0.9fr) repeat(3, minmax(0, 1fr))', minWidth: 0 }}>
+                    <Button onClick={() => update('coverGlowEnabled', !settings.coverGlowEnabled)} style={{ fontStyle: 'normal', fontWeight: 400, minWidth: 0 }} variant={settings.coverGlowEnabled ? 'filled' : 'default'}>
                         {t('page.fullscreenPlayer.config.coverGlow')}
                     </Button>
-                    <ColorInput disabled={!settings.coverGlowEnabled} format="hex" label={t('page.fullscreenPlayer.config.color')} value={settings.coverGlowColor} onChangeEnd={(value) => update('coverGlowColor', value)} />
-                    <Slider disabled={!settings.coverGlowEnabled} defaultValue={settings.coverGlowRadius} label={(value) => `${t('page.fullscreenPlayer.config.radius')}: ${value} px`} max={60} min={0} step={1} onChangeEnd={(value) => update('coverGlowRadius', value)} />
-                    <Slider disabled={!settings.coverGlowEnabled} defaultValue={settings.coverGlowIntensity} label={(value) => `${t('page.fullscreenPlayer.config.intensity')}: ${value.toFixed(1)}`} max={5} min={0} step={0.1} onChangeEnd={(value) => update('coverGlowIntensity', value)} />
-                </Group>
+                    <div style={{ minWidth: 0 }}>
+                        <ColorInput aria-label="Цвет свечения обложки" disabled={!settings.coverGlowEnabled} format="hex" label={null} styles={{ label: { display: 'none' } }} value={settings.coverGlowColor} onChangeEnd={(value) => update('coverGlowColor', value)} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                        <Slider disabled={!settings.coverGlowEnabled} defaultValue={settings.coverGlowRadius} label={(value) => `${t('page.fullscreenPlayer.config.radius')}: ${value} px`} max={60} min={0} step={1} onChangeEnd={(value) => update('coverGlowRadius', value)} style={{ width: '100%' }} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                        <Slider disabled={!settings.coverGlowEnabled} defaultValue={settings.coverGlowIntensity} label={(value) => `${t('page.fullscreenPlayer.config.intensity')}: ${value.toFixed(1)}`} max={5} min={0} step={0.1} onChangeEnd={(value) => update('coverGlowIntensity', value)} style={{ width: '100%' }} />
+                    </div>
+                </div>
                 {renderReaction('coverGlow')}
                 <Divider />
                 <Text style={{ fontStyle: 'italic', fontWeight: 400 }}>{t('page.fullscreenPlayer.config.coverScale')}</Text>
-                <Group grow>
-                    <Button onClick={() => update('coverScaleEnabled', !settings.coverScaleEnabled)} style={{ fontStyle: 'normal', fontWeight: 400 }} variant={settings.coverScaleEnabled ? 'filled' : 'default'}>
+                <div style={{ display: 'grid', gap: '0.75rem', gridTemplateColumns: 'minmax(150px, 0.65fr) minmax(0, 1.35fr)', minWidth: 0 }}>
+                    <Button onClick={() => update('coverScaleEnabled', !settings.coverScaleEnabled)} style={{ fontStyle: 'normal', fontWeight: 400, minWidth: 0 }} variant={settings.coverScaleEnabled ? 'filled' : 'default'}>
                         {t('page.fullscreenPlayer.config.coverScale')}
                     </Button>
-                    <Slider disabled={!settings.coverScaleEnabled} defaultValue={settings.coverScaleMultiplier} label={(value) => `${t('page.fullscreenPlayer.config.scaleMultiplier')}: ×${value.toFixed(2)}`} max={1.3} min={1} step={0.01} onChangeEnd={(value) => update('coverScaleMultiplier', value)} />
-                </Group>
+                    <div style={{ minWidth: 0, paddingRight: '0.5rem' }}>
+                        <Stack gap={4}>
+                            <Group justify="space-between" wrap="nowrap">
+                                <Text size="xs" style={{ fontStyle: 'italic' }}>{t('page.fullscreenPlayer.config.scaleMultiplier')}</Text>
+                                <Text size="xs">×{settings.coverScaleMultiplier.toFixed(2)}</Text>
+                            </Group>
+                            <Slider disabled={!settings.coverScaleEnabled} defaultValue={Math.min(1.06, Math.max(1, settings.coverScaleMultiplier))} label={null} max={1.06} min={1} step={0.005} onChangeEnd={(value) => update('coverScaleMultiplier', value)} style={{ width: '100%' }} />
+                        </Stack>
+                    </div>
+                </div>
                 {renderReaction('coverScale')}
             </Stack>
         </Fieldset>

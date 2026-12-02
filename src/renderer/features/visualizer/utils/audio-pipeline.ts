@@ -23,8 +23,9 @@ export function createVisualizerAudioPipeline(
     initialOptions: VisualizerAudioPipelineOptions,
 ): VisualizerAudioPipeline {
     const analyzer = context.createAnalyser();
-    analyzer.fftSize = 2048;
-    analyzer.smoothingTimeConstant = 0.72;
+    analyzer.fftSize = 4096;
+    // The adaptive reaction tracker handles its own envelope smoothing; keep FFT input responsive.
+    analyzer.smoothingTimeConstant = 0.35;
 
     const branches = sourceNodes.map((source) => {
         const gain = context.createGain();

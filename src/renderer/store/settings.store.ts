@@ -3130,10 +3130,27 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     }
                 }
 
+                if (version < 45) {
+                    const ama = state.visualizer?.audiomotionanalyzer as any;
+                    if (ama) {
+                        // Old thresholds were tuned against an absolute byte/dB scale.
+                        // The adaptive model compares a band with its own moving average,
+                        // so translate very high legacy thresholds to a sensible starting point.
+                        for (const key of [
+                            'particleMotionThreshold',
+                            'spectrumGlowThreshold',
+                            'waveGlowThreshold',
+                            'particleGlowThreshold',
+                        ]) {
+                            if (typeof ama[key] === 'number' && ama[key] > 35) ama[key] = 15;
+                        }
+                    }
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 44,
+            version: 45,
         },
     ),
 );

@@ -114,7 +114,8 @@ export const FullScreenPlayerImage = () => {
     const normalizedGlowColor = /^#[0-9a-f]{6}$/i.test(coverGlowColor) ? coverGlowColor : '#66ccff';
     const coverGlowAlpha = Math.min(1, Math.max(0, coverReaction.glow * coverGlowIntensity));
     const coverGlowRgba = `${normalizedGlowColor}${Math.round(coverGlowAlpha * 255).toString(16).padStart(2, '0')}`;
-    const coverScale = 1 + (coverScaleMultiplier - 1) * coverReaction.scale;
+    const safeCoverScaleMultiplier = Math.min(1.06, Math.max(1, coverScaleMultiplier));
+    const coverScale = 1 + (safeCoverScaleMultiplier - 1) * coverReaction.scale;
 
     const currentImageUrl = useItemImageUrl({
         id: currentSong?.imageId || undefined,
