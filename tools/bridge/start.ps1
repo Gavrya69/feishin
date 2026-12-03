@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $BridgeRoot = $PSScriptRoot
 Set-Location $BridgeRoot
 

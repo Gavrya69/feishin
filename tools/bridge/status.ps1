@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $BridgeRoot = $PSScriptRoot
 $PidFile = Join-Path $BridgeRoot 'data\bridge.pid'
 $Python = Join-Path $BridgeRoot '.venv\Scripts\python.exe'

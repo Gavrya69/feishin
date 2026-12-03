@@ -1,4 +1,4 @@
-function Initialize-BridgeEnvironment {
+﻿function Initialize-BridgeEnvironment {
     param(
         [Parameter(Mandatory = $true)]
         [string]$BridgeRoot

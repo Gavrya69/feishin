@@ -1,4 +1,4 @@
-$Startup = [Environment]::GetFolderPath('Startup')
+﻿$Startup = [Environment]::GetFolderPath('Startup')
 $VbsPath = Join-Path $Startup 'Feishin Bridge.vbs'
 if (Test-Path $VbsPath) {
     Remove-Item $VbsPath

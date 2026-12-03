@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $BridgeRoot = Split-Path -Parent $PSScriptRoot
 $StartScript = Join-Path $BridgeRoot 'start.ps1'
 if (-not (Test-Path $StartScript)) {
