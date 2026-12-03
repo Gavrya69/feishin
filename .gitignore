@@ -12,3 +12,4 @@ tools/caddy/caddy.exe
 Caddyfile
 services.json
 logs/
+TODO.md
