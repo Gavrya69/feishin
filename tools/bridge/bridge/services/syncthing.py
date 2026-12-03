@@ -9,7 +9,8 @@ from bridge.config import Settings
 
 
 _STATUS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-_STATUS_CACHE_TTL = 20.0
+_STATUS_CACHE_TTL = 10.0
+_SPEED_SAMPLES: dict[str, tuple[float, int, int]] = {}
 
 
 class SyncthingClient:
@@ -36,6 +37,7 @@ class SyncthingClient:
             async with httpx.AsyncClient(headers=headers, timeout=self.timeout) as client:
                 system, configured_folders, connections, configured_devices, version_info = await self._fetch_base(client)
                 folder_states = await self._fetch_folders(client, configured_folders)
+                recent_changes = await self._fetch_recent_changes(client)
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             return self._remember({
                 "state": "offline",
@@ -49,8 +51,12 @@ class SyncthingClient:
             if device.get("deviceID")
         }
         devices = []
+        total_in = 0
+        total_out = 0
         # Актуальный Syncthing возвращает устройства внутри поля "connections".
         for device_id, info in (connections.get("connections") or connections.get("devices") or {}).items():
+            total_in += int(info.get("inBytesTotal", 0) or 0)
+            total_out += int(info.get("outBytesTotal", 0) or 0)
             devices.append({
                 "id": device_id,
                 "name": device_names.get(device_id) or None,
@@ -81,6 +87,16 @@ class SyncthingClient:
         else:
             state = "synced"
 
+        now = time.monotonic()
+        previous = _SPEED_SAMPLES.get(self.base_url)
+        download_speed = upload_speed = 0.0
+        if previous:
+            elapsed = now - previous[0]
+            if elapsed > 0:
+                download_speed = max(0.0, (total_in - previous[1]) / elapsed)
+                upload_speed = max(0.0, (total_out - previous[2]) / elapsed)
+        _SPEED_SAMPLES[self.base_url] = (now, total_in, total_out)
+
         return self._remember({
             "state": state,
             "my_id": system.get("myID"),
@@ -88,6 +104,8 @@ class SyncthingClient:
             "start_time": system.get("startTime"),
             "devices": devices,
             "folders": folder_states,
+            "speed": {"download": download_speed, "upload": upload_speed},
+            "recent_changes": recent_changes,
             "summary": {
                 "folder_count": len(folder_states),
                 "connected_devices": sum(device["connected"] for device in devices),
@@ -99,6 +117,33 @@ class SyncthingClient:
     def _remember(self, result: dict[str, Any]) -> dict[str, Any]:
         _STATUS_CACHE[self.base_url] = (time.monotonic(), result)
         return {**result, "cached": False}
+
+    async def _fetch_recent_changes(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
+        try:
+            events = await self._get(client, "events", since="0", limit="100")
+        except (httpx.HTTPError, ValueError, KeyError):
+            return []
+        if not isinstance(events, list):
+            return []
+
+        allowed = {
+            "LocalChangeDetected", "RemoteChangeDetected", "ItemStarted", "ItemFinished",
+            "StateChanged", "DeviceConnected", "DeviceDisconnected",
+        }
+        result: list[dict[str, Any]] = []
+        for event in reversed(events):
+            if not isinstance(event, dict) or event.get("type") not in allowed:
+                continue
+            data = event.get("data") if isinstance(event.get("data"), dict) else {}
+            path = data.get("item") or data.get("path") or data.get("folder")
+            result.append({
+                "type": str(event.get("type")),
+                "path": str(path) if path else None,
+                "time": str(event.get("time")) if event.get("time") else None,
+            })
+            if len(result) >= 20:
+                break
+        return result
 
     async def _fetch_base(self, client: httpx.AsyncClient) -> tuple[dict, list, dict, list, dict]:
         # Базовые сведения запрашиваются параллельно; статистика папок — после получения ID.

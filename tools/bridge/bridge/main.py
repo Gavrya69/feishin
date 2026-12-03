@@ -10,7 +10,7 @@ from fastapi.responses import RedirectResponse
 
 from bridge import __version__
 from bridge.auth import get_or_create_api_token
-from bridge.api.routes import api
+from bridge.api.routes import api, syncthing_public
 from bridge.config import get_settings
 from bridge.database import create_database
 
@@ -53,6 +53,7 @@ def create_app() -> FastAPI:
         allow_headers=["Content-Type", "X-Bridge-Token"],
     )
     application.include_router(api)
+    application.include_router(syncthing_public)
 
     @application.get("/health", include_in_schema=False)
     async def health() -> dict:

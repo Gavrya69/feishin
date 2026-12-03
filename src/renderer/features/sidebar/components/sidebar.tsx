@@ -15,6 +15,7 @@ import { ActionBar } from '/@/renderer/features/sidebar/components/action-bar';
 import { SidebarCollectionList } from '/@/renderer/features/sidebar/components/sidebar-collection-list';
 import { SidebarIcon } from '/@/renderer/features/sidebar/components/sidebar-icon';
 import { SidebarItem } from '/@/renderer/features/sidebar/components/sidebar-item';
+import { SidebarSyncthing } from '/@/renderer/features/sidebar/components/sidebar-syncthing';
 import {
     SidebarPlaylistAddDragContext,
     SidebarPlaylistList,
@@ -67,6 +68,7 @@ export const Sidebar = () => {
     const { t } = useTranslation();
 
     const sidebarPlaylistList = useSidebarPlaylistList();
+    const syncthingEnabled = useGeneralSettings().sidebarSyncthingEnabled;
 
     const translatedSidebarItemMap = useMemo(
         () => ({
@@ -159,6 +161,18 @@ export const Sidebar = () => {
                         </Accordion.Panel>
                     </Accordion.Item>
                     <SidebarCollectionList />
+                    {syncthingEnabled && (
+                        <Accordion.Item value="syncthing">
+                            <Accordion.Control>
+                                <Text fw={500} variant="secondary">
+                                    {t('page.sidebar.syncthing')}
+                                </Text>
+                            </Accordion.Control>
+                            <Accordion.Panel>
+                                <SidebarSyncthing />
+                            </Accordion.Panel>
+                        </Accordion.Item>
+                    )}
                     {sidebarPlaylistList && <SidebarPlaylistSection />}
                 </Accordion>
             </ScrollArea>

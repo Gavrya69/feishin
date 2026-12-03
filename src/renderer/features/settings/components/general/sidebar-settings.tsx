@@ -128,6 +128,97 @@ export const SidebarSettings = memo(() => {
         {
             control: (
                 <Switch
+                    checked={settings.sidebarSyncthingEnabled}
+                    onChange={(e) => setSettings({ general: { sidebarSyncthingEnabled: e.currentTarget.checked } })}
+                />
+            ),
+            description: t('setting.sidebarSyncthing_description'),
+            title: t('setting.sidebarSyncthing'),
+        },
+        {
+            control: (
+                <Switch
+                    checked={settings.sidebarSyncthingDevices}
+                    onChange={(e) => setSettings({ general: { sidebarSyncthingDevices: e.currentTarget.checked } })}
+                />
+            ),
+            description: t('setting.sidebarSyncthingDevices_description'),
+            indent: true,
+            isHidden: !settings.sidebarSyncthingEnabled,
+            title: t('setting.sidebarSyncthingDevices'),
+        },
+        {
+            control: (
+                <Switch
+                    checked={settings.sidebarSyncthingFolders}
+                    onChange={(e) => setSettings({ general: { sidebarSyncthingFolders: e.currentTarget.checked } })}
+                />
+            ),
+            description: t('setting.sidebarSyncthingFolders_description'),
+            indent: true,
+            isHidden: !settings.sidebarSyncthingEnabled,
+            title: t('setting.sidebarSyncthingFolders'),
+        },
+        {
+            control: (
+                <Switch
+                    checked={settings.sidebarSyncthingSpeed}
+                    onChange={(e) => setSettings({ general: { sidebarSyncthingSpeed: e.currentTarget.checked } })}
+                />
+            ),
+            description: t('setting.sidebarSyncthingSpeed_description'),
+            indent: true,
+            isHidden: !settings.sidebarSyncthingEnabled,
+            title: t('setting.sidebarSyncthingSpeed'),
+        },
+        {
+            control: (
+                <Switch
+                    checked={settings.sidebarSyncthingChanges}
+                    onChange={(e) => setSettings({ general: { sidebarSyncthingChanges: e.currentTarget.checked } })}
+                />
+            ),
+            description: t('setting.sidebarSyncthingChanges_description'),
+            indent: true,
+            isHidden: !settings.sidebarSyncthingEnabled,
+            title: t('setting.sidebarSyncthingChanges'),
+        },
+        {
+            control: (
+                <NumberInput
+                    max={20}
+                    min={1}
+                    onChange={(value) => {
+                        if (typeof value === 'number' && Number.isFinite(value)) {
+                            setSettings({ general: { sidebarSyncthingChangeCount: Math.max(1, Math.min(20, Math.round(value))) } });
+                        }
+                    }}
+                    value={settings.sidebarSyncthingChangeCount}
+                    width={100}
+                />
+            ),
+            description: t('setting.sidebarSyncthingChangeCount_description'),
+            indent: true,
+            isHidden: !settings.sidebarSyncthingEnabled || !settings.sidebarSyncthingChanges,
+            title: t('setting.sidebarSyncthingChangeCount'),
+        },
+        {
+            control: (
+                <TextInput
+                    onChange={(e) => setSettings({ general: { sidebarSyncthingUrl: e.currentTarget.value } })}
+                    placeholder="http://127.0.0.1:8384"
+                    value={settings.sidebarSyncthingUrl}
+                    width={240}
+                />
+            ),
+            description: t('setting.sidebarSyncthingUrl_description'),
+            indent: true,
+            isHidden: !settings.sidebarSyncthingEnabled,
+            title: t('setting.sidebarSyncthingUrl'),
+        },
+        {
+            control: (
+                <Switch
                     checked={settings.sidebarPlaylistList}
                     onChange={handleSetSidebarPlaylistList}
                 />

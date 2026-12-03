@@ -520,7 +520,19 @@
       "radio": "Радиостанции",
       "playlists": "Плейлисты",
       "settings": "Настройки",
-      "tracks": "Треки"
+      "tracks": "Треки",
+      "syncthing": "Syncthing",
+      "syncthingOpen": "Открыть веб-интерфейс Syncthing",
+      "syncthingDevices": "Устройства",
+      "syncthingThisDevice": "Это устройство",
+      "syncthingLocal": "Локально",
+      "syncthingConnected": "Подключено",
+      "syncthingDisconnected": "Не в сети",
+      "syncthingFolders": "Папки",
+      "syncthingFiles": "файлов",
+      "syncthingChanges": "Последние изменения",
+      "syncthingPending": "Ожидает",
+      "syncthingUpToDate": "Синхронизация завершена"
     },
     "fullscreenPlayer": {
       "config": {
@@ -584,7 +596,8 @@
         "color": "Цвет",
         "radius": "Радиус",
         "intensity": "Интенсивность",
-        "scaleMultiplier": "Множитель увеличения"},
+        "scaleMultiplier": "Множитель увеличения"
+      },
       "upNext": "Далее",
       "lyrics": "Текст песни",
       "related": "Похожие",
@@ -1424,7 +1437,21 @@
     "fullscreenCoverClickToggle": "Открывать полноэкранный режим нажатием на обложку",
     "fullscreenCoverClickToggleDescription": "Разрешить открытие и закрытие полноэкранного плеера нажатием на обложку в панели проигрывателя.",
     "fullscreenEscapeCloses": "Переключать полноэкранный режим клавишей Esc",
-    "fullscreenEscapeClosesDescription": "Нажатие Esc открывает полноэкранный плеер или закрывает его, если он уже открыт."
+    "fullscreenEscapeClosesDescription": "Нажатие Esc открывает полноэкранный плеер или закрывает его, если он уже открыт.",
+    "sidebarSyncthing": "Статус Syncthing в боковой панели",
+    "sidebarSyncthing_description": "Показывать состояние Syncthing. Для работы должен быть запущен Feishin Bridge.",
+    "sidebarSyncthingDevices": "Состояние устройств",
+    "sidebarSyncthingDevices_description": "Показывать подключение и состояние синхронизации устройств.",
+    "sidebarSyncthingFolders": "Состояние папок",
+    "sidebarSyncthingFolders_description": "Показывать синхронизируемые папки и количество ожидающих файлов.",
+    "sidebarSyncthingSpeed": "Скорость передачи",
+    "sidebarSyncthingSpeed_description": "Показывать текущую скорость загрузки и отдачи.",
+    "sidebarSyncthingChanges": "Последние изменения",
+    "sidebarSyncthingChanges_description": "Показывать последние файловые события Syncthing.",
+    "sidebarSyncthingChangeCount": "Количество последних изменений",
+    "sidebarSyncthingChangeCount_description": "Максимальное количество отображаемых событий.",
+    "sidebarSyncthingUrl": "Адрес веб-интерфейса Syncthing",
+    "sidebarSyncthingUrl_description": "Адрес, который открывается по ссылке в панели состояния."
   },
   "releaseType": {
     "secondary": {

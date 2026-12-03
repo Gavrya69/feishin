@@ -13,6 +13,7 @@ from bridge.services.tags import TagFileError, SUPPORTED_FIELDS, read_audio_tags
 
 
 api = APIRouter(prefix="/api/v1", dependencies=[Depends(require_api_token)])
+syncthing_public = APIRouter(prefix="/public/syncthing", tags=["Syncthing status"])
 
 
 class FileRequest(BaseModel):
@@ -99,4 +100,10 @@ def tags_write(request: TagWriteRequest, settings: Settings = Depends(get_settin
 
 @api.get("/syncthing/status")
 async def syncthing_status(settings: Settings = Depends(get_settings)) -> dict:
+    return await SyncthingClient(settings).overview()
+
+
+@syncthing_public.get("/status")
+async def syncthing_public_status(settings: Settings = Depends(get_settings)) -> dict:
+    """Read-only status endpoint for the local Feishin renderer sidebar."""
     return await SyncthingClient(settings).overview()

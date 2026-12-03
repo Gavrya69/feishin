@@ -646,7 +646,8 @@
         "color": "Color",
         "radius": "Radius",
         "intensity": "Intensity",
-        "scaleMultiplier": "Scale multiplier"},
+        "scaleMultiplier": "Scale multiplier"
+      },
       "lyrics": "Lyrics",
       "lyricLayers": "Lyric layers",
       "lyricLanguage": "Language",
@@ -761,7 +762,19 @@
       "search": "Search",
       "settings": "Settings",
       "shared": "Shared Playlists",
-      "tracks": "Tracks"
+      "tracks": "Tracks",
+      "syncthing": "Syncthing",
+      "syncthingOpen": "Open Syncthing web interface",
+      "syncthingDevices": "Devices",
+      "syncthingThisDevice": "This device",
+      "syncthingLocal": "Local",
+      "syncthingConnected": "Connected",
+      "syncthingDisconnected": "Offline",
+      "syncthingFolders": "Folders",
+      "syncthingFiles": "files",
+      "syncthingChanges": "Recent changes",
+      "syncthingPending": "Pending",
+      "syncthingUpToDate": "Everything is up to date"
     },
     "trackList": {
       "artistTracks": "Tracks by {{artist}}",
@@ -1356,7 +1369,21 @@
     "fullscreenCoverClickToggle": "Toggle fullscreen player by clicking album art",
     "fullscreenCoverClickToggleDescription": "Allow clicking the player-bar album art to open or close the fullscreen player.",
     "fullscreenEscapeCloses": "Toggle fullscreen player with Escape",
-    "fullscreenEscapeClosesDescription": "Press Escape to open the fullscreen player, or close the fullscreen player or visualizer."
+    "fullscreenEscapeClosesDescription": "Press Escape to open the fullscreen player, or close the fullscreen player or visualizer.",
+    "sidebarSyncthing": "Syncthing status",
+    "sidebarSyncthing_description": "Show Syncthing status in the sidebar. Feishin Bridge must be running.",
+    "sidebarSyncthingDevices": "Device status",
+    "sidebarSyncthingDevices_description": "Show connection and synchronization status for devices.",
+    "sidebarSyncthingFolders": "Folder status",
+    "sidebarSyncthingFolders_description": "Show synchronized folders and pending files.",
+    "sidebarSyncthingSpeed": "Transfer speed",
+    "sidebarSyncthingSpeed_description": "Show current upload and download speed.",
+    "sidebarSyncthingChanges": "Recent changes",
+    "sidebarSyncthingChanges_description": "Show recent file events from Syncthing.",
+    "sidebarSyncthingChangeCount": "Number of recent changes",
+    "sidebarSyncthingChangeCount_description": "Maximum number of recent events to display.",
+    "sidebarSyncthingUrl": "Syncthing web address",
+    "sidebarSyncthingUrl_description": "Address opened by the link in the status panel."
   },
   "table": {
     "column": {
