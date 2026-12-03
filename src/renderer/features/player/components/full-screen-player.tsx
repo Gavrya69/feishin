@@ -25,6 +25,7 @@ import {
     useRadioPlayer,
 } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { useFastAverageColor } from '/@/renderer/hooks';
+import { FullscreenCoverColorContext } from '/@/renderer/features/player/context/fullscreen-cover-color-context';
 import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
@@ -310,29 +311,31 @@ const PlayerContainer = memo(
         });
 
         return (
-            <motion.div
-                animate="open"
-                className={styles.container}
-                custom={{ background, dynamicBackground, duration: duration / 1000, ease }}
-                exit="closed"
-                initial="closed"
-                style={{
-                    '--fullscreen-transition-duration': `${duration}ms`,
-                    '--fullscreen-transition-easing': getCssEasing(fullscreenTransitionEasing),
-                    '--fullscreen-cover-dominant-color': background || '#66ccff',
-                } as CSSProperties}
-                variants={containerVariants}
-            >
-                <BackgroundImage
-                    dynamicBackground={dynamicBackground}
-                    dynamicIsImage={dynamicIsImage}
-                    transitionDuration={duration / 1000}
-                    transitionEasing={fullscreenTransitionEasing}
-                />
-                <BackgroundOverlay dynamicBackground={dynamicBackground} opacity={opacity} />
-                <div className={styles.fullscreenVisualizerEffectsRoot} id="fullscreen-visualizer-effects-root" />
-                {children}
-            </motion.div>
+            <FullscreenCoverColorContext.Provider value={background || '#66ccff'}>
+                <motion.div
+                    animate="open"
+                    className={styles.container}
+                    custom={{ background, dynamicBackground, duration: duration / 1000, ease }}
+                    exit="closed"
+                    initial="closed"
+                    style={{
+                        '--fullscreen-transition-duration': `${duration}ms`,
+                        '--fullscreen-transition-easing': getCssEasing(fullscreenTransitionEasing),
+                        '--fullscreen-cover-dominant-color': background || '#66ccff',
+                    } as CSSProperties}
+                    variants={containerVariants}
+                >
+                    <BackgroundImage
+                        dynamicBackground={dynamicBackground}
+                        dynamicIsImage={dynamicIsImage}
+                        transitionDuration={duration / 1000}
+                        transitionEasing={fullscreenTransitionEasing}
+                    />
+                    <BackgroundOverlay dynamicBackground={dynamicBackground} opacity={opacity} />
+                    <div className={styles.fullscreenVisualizerEffectsRoot} id="fullscreen-visualizer-effects-root" />
+                    {children}
+                </motion.div>
+            </FullscreenCoverColorContext.Provider>
         );
     },
 );
@@ -340,9 +343,8 @@ const PlayerContainer = memo(
 PlayerContainer.displayName = 'PlayerContainer';
 
 export const FullScreenPlayer = () => {
-    const { activeTab, dynamicBackground, dynamicImageBlur, dynamicIsImage, opacity, expanded, visualizerExpanded } =
+    const { activeTab, dynamicBackground, dynamicImageBlur, dynamicIsImage, opacity } =
         useFullScreenPlayerStore();
-    const generalSettings = useGeneralSettings();
     const { setStore } = useFullScreenPlayerStoreActions();
     const hasActiveModule =
         activeTab === 'queue' ||
@@ -357,8 +359,6 @@ export const FullScreenPlayer = () => {
 
     const location = useLocation();
     const isOpenedRef = useRef<boolean | null>(null);
-
-
 
     useLayoutEffect(() => {
         if (isOpenedRef.current !== null) {

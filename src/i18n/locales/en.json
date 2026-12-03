@@ -646,9 +646,7 @@
         "color": "Color",
         "radius": "Radius",
         "intensity": "Intensity",
-        "scaleMultiplier": "Scale multiplier",
-        "mergeVisualizerCoverGradient": "Cover-adaptive spectrum gradient"
-      },
+        "scaleMultiplier": "Scale multiplier"},
       "lyrics": "Lyrics",
       "lyricLayers": "Lyric layers",
       "lyricLanguage": "Language",

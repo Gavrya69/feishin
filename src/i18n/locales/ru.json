@@ -584,9 +584,7 @@
         "color": "Цвет",
         "radius": "Радиус",
         "intensity": "Интенсивность",
-        "scaleMultiplier": "Множитель увеличения",
-        "mergeVisualizerCoverGradient": "Градиент спектра по цветам обложки"
-      },
+        "scaleMultiplier": "Множитель увеличения"},
       "upNext": "Далее",
       "lyrics": "Текст песни",
       "related": "Похожие",

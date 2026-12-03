@@ -33,16 +33,12 @@ interface VisualizerProps {
     isPersistentMergedLayer?: boolean;
     mergeFullscreen?: boolean;
     spectrumRadial?: boolean;
-    spectrumCoverGradient?: boolean;
-    spectrumCoverGradientKey?: string;
 }
 
 const VisualizerInner = ({
     isPersistentMergedLayer = false,
     mergeFullscreen = false,
     spectrumRadial = false,
-    spectrumCoverGradient = false,
-    spectrumCoverGradientKey,
 }: VisualizerProps) => {
     const { webAudio } = useWebAudio();
     const canvasRef = useRef<HTMLDivElement>(null);
@@ -118,11 +114,6 @@ const VisualizerInner = ({
     );
 
     const [gradientsRegistered, setGradientsRegistered] = useState(false);
-    const coverGradientColor = spectrumCoverGradient && typeof document !== 'undefined'
-        ? (getComputedStyle(document.getElementById('fullscreen-visualizer-effects-root') || document.documentElement)
-            .getPropertyValue('--fullscreen-cover-dominant-color').trim() || '#66ccff')
-        : '#66ccff';
-    const coverGradientName = '__fullscreen_cover_adaptive__';
 
     const options = useMemo(() => {
         if (visualizer.type !== 'audiomotionanalyzer') {
@@ -148,10 +139,7 @@ const VisualizerInner = ({
             return gradientName;
         };
 
-        if (spectrumCoverGradient) {
-            if (ama.channelLayout === 'single') gradients.gradient = coverGradientName;
-            else { gradients.gradientLeft = coverGradientName; gradients.gradientRight = coverGradientName; }
-        } else if (ama.channelLayout === 'single') {
+        if (ama.channelLayout === 'single') {
             gradients.gradient = getSafeGradient(ama.gradient);
         } else {
             gradients.gradientLeft = getSafeGradient(ama.gradientLeft);
@@ -165,6 +153,7 @@ const VisualizerInner = ({
             ansiBands: ama.ansiBands,
             barSpace: ama.barSpace,
             channelLayout: ama.channelLayout,
+            // При включённой адаптации используется именно зарегистрированный градиент.
             colorMode: ama.colorMode,
             connectSpeakers: false,
             fadePeaks: ama.showPeaks ? true : ama.fadePeaks,
@@ -212,7 +201,7 @@ const VisualizerInner = ({
             volume: ama.volume,
             weightingFilter: (ama.weightingFilter || '') as any,
         };
-    }, [visualizer, gradientsRegistered, isCustomGradient, mergeFullscreen, spectrumRadial, spectrumCoverGradient, spectrumCoverGradientKey, coverGradientColor, coverGradientName]);
+    }, [visualizer, gradientsRegistered, isCustomGradient, mergeFullscreen, spectrumRadial]);
 
     const transformGradientForVisualizer = useCallback(
         (gradient: {
@@ -265,43 +254,18 @@ const VisualizerInner = ({
             }
 
             const customGradients = visualizer.audiomotionanalyzer.customGradients || [];
-            if (spectrumCoverGradient) {
-                const validColor = /^(rgb|#)/.test(coverGradientColor) ? coverGradientColor : '#66ccff';
-                const darkenColor = (color: string) => {
-                    const rgb = color.startsWith('#')
-                        ? color.replace('#', '').match(/.{2}/g)?.map((part) => parseInt(part, 16))
-                        : color.match(/[\d.]+/g)?.slice(0, 3).map(Number);
-                    if (!rgb || rgb.length < 3 || rgb.some((part) => !Number.isFinite(part))) return '#24465f';
-                    return `rgb(${rgb.slice(0, 3).map((part) => Math.round(part * 0.48)).join(', ')})`;
-                };
-                try {
-                    audioMotionInstance.registerGradient(coverGradientName, {
-                        dir: 'v', colorStops: [validColor, darkenColor(validColor)],
-                    });
-                    // AudioMotion may retain the previous gradient object after registration;
-                    // explicitly re-apply the selected gradient once the new stops are registered.
-                    if (visualizer.audiomotionanalyzer.channelLayout === 'single') {
-                        audioMotionInstance.setOptions({ gradient: coverGradientName });
-                    } else {
-                        audioMotionInstance.setOptions({ gradientLeft: coverGradientName, gradientRight: coverGradientName });
-                    }
-                } catch (error) { console.error('Failed to register cover-adaptive spectrum gradient:', error); }
-            }
-
             customGradients.forEach((gradient) => {
                 try {
                     const gradientConfig = transformGradientForVisualizer(gradient);
-
                     audioMotionInstance.registerGradient(gradient.name, gradientConfig as any);
                 } catch (error) {
                     console.error(`Failed to register gradient "${gradient.name}":`, error);
                 }
             });
 
-            // Mark gradients as registered
             setGradientsRegistered(true);
         },
-        [visualizer, transformGradientForVisualizer, spectrumCoverGradient, spectrumCoverGradientKey, coverGradientColor, coverGradientName],
+        [visualizer, transformGradientForVisualizer],
     );
 
     useEffect(() => {
@@ -439,8 +403,6 @@ const VisualizerInner = ({
         registerCustomGradients,
         visualizer.audiomotionanalyzer.customGradients,
         visualizer.type,
-        spectrumCoverGradient,
-        spectrumCoverGradientKey,
     ]);
 
     // Update visualizer settings when they change
