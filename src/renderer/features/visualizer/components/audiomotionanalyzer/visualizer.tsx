@@ -122,7 +122,7 @@ const VisualizerInner = ({
         ? (getComputedStyle(document.getElementById('fullscreen-visualizer-effects-root') || document.documentElement)
             .getPropertyValue('--fullscreen-cover-dominant-color').trim() || '#66ccff')
         : '#66ccff';
-    const coverGradientName = `__fullscreen_cover_adaptive_${coverGradientColor.replace(/[^a-zA-Z0-9_-]/g, '_')}__`;
+    const coverGradientName = '__fullscreen_cover_adaptive__';
 
     const options = useMemo(() => {
         if (visualizer.type !== 'audiomotionanalyzer') {
@@ -278,6 +278,13 @@ const VisualizerInner = ({
                     audioMotionInstance.registerGradient(coverGradientName, {
                         dir: 'v', colorStops: [validColor, darkenColor(validColor)],
                     });
+                    // AudioMotion may retain the previous gradient object after registration;
+                    // explicitly re-apply the selected gradient once the new stops are registered.
+                    if (visualizer.audiomotionanalyzer.channelLayout === 'single') {
+                        audioMotionInstance.setOptions({ gradient: coverGradientName });
+                    } else {
+                        audioMotionInstance.setOptions({ gradientLeft: coverGradientName, gradientRight: coverGradientName });
+                    }
                 } catch (error) { console.error('Failed to register cover-adaptive spectrum gradient:', error); }
             }
 

@@ -358,22 +358,7 @@ export const FullScreenPlayer = () => {
     const location = useLocation();
     const isOpenedRef = useRef<boolean | null>(null);
 
-    useEffect(() => {
-        if (!generalSettings.fullscreenEscapeCloses) return;
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape' || event.defaultPrevented) return;
-            if (event.target instanceof HTMLElement && (event.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName))) return;
-            event.preventDefault();
-            event.stopPropagation();
-            if (expanded || visualizerExpanded) {
-                setStore({ expanded: false, visualizerExpanded: false, visualizerReturnToPlayer: false });
-            } else {
-                setStore({ expanded: true, visualizerExpanded: false, visualizerReturnToPlayer: false });
-            }
-        };
-        window.addEventListener('keydown', onKeyDown, true);
-        return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, [generalSettings.fullscreenEscapeCloses, expanded, visualizerExpanded, setStore]);
+
 
     useLayoutEffect(() => {
         if (isOpenedRef.current !== null) {

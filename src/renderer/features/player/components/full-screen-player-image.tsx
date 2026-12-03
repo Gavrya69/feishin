@@ -159,6 +159,17 @@ export const FullScreenPlayerImage = () => {
     const previousSongRef = useRef<string | undefined>(currentSong?._uniqueId);
     const imageStateRef = useRef(imageState);
 
+    // Image URLs may resolve after the song metadata. Keep both transition layers
+    // synchronized with the latest URL instead of leaving the placeholder cached.
+    useEffect(() => {
+        setImageState((previous) => ({
+            ...previous,
+            ...(previous.current === 0
+                ? { topImage: currentImageUrl || '', bottomImage: nextImageUrl || '' }
+                : { bottomImage: currentImageUrl || '', topImage: nextImageUrl || '' }),
+        }));
+    }, [currentImageUrl, nextImageUrl, setImageState]);
+
     const builtDataItems = {
         bit_depth: currentSong?.bitDepth && <Badge>{currentSong?.bitDepth} bit</Badge>,
         bit_rate: currentSong?.bitRate && <Badge>{currentSong?.bitRate} kbps</Badge>,
