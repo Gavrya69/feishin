@@ -1425,8 +1425,8 @@
     "visualizerReactionFlux": "Музыкальные атаки (рост энергии диапазона)",
     "fullscreenCoverClickToggle": "Открывать полноэкранный режим нажатием на обложку",
     "fullscreenCoverClickToggleDescription": "Разрешить открытие и закрытие полноэкранного плеера нажатием на обложку в панели проигрывателя.",
-    "fullscreenEscapeCloses": "Сворачивать полноэкранный режим клавишей Esc",
-    "fullscreenEscapeClosesDescription": "Нажатие Esc сворачивает полноэкранный плеер или полноэкранный визуализатор."
+    "fullscreenEscapeCloses": "Переключать полноэкранный режим клавишей Esc",
+    "fullscreenEscapeClosesDescription": "Нажатие Esc открывает полноэкранный плеер или закрывает его, если он уже открыт."
   },
   "releaseType": {
     "secondary": {

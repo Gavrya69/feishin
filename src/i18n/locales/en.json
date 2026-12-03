@@ -1357,8 +1357,8 @@
     "visualizerReactionFlux": "Musical attacks (band-energy rise)",
     "fullscreenCoverClickToggle": "Toggle fullscreen player by clicking album art",
     "fullscreenCoverClickToggleDescription": "Allow clicking the player-bar album art to open or close the fullscreen player.",
-    "fullscreenEscapeCloses": "Close fullscreen player with Escape",
-    "fullscreenEscapeClosesDescription": "Press Escape to collapse the fullscreen player or fullscreen visualizer."
+    "fullscreenEscapeCloses": "Toggle fullscreen player with Escape",
+    "fullscreenEscapeClosesDescription": "Press Escape to open the fullscreen player, or close the fullscreen player or visualizer."
   },
   "table": {
     "column": {

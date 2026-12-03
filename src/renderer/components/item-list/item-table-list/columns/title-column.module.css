@@ -22,4 +22,7 @@ a.name-container {
 
 .active {
     color: var(--theme-colors-primary);
-}
+    background-color: color-mix(in srgb, var(--theme-colors-primary) 16%, transparent);
+    border-radius: 3px;
+    box-shadow: -4px 0 0 color-mix(in srgb, var(--theme-colors-primary) 65%, transparent);
+  }

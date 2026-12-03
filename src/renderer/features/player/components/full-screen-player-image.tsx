@@ -117,7 +117,7 @@ export const FullScreenPlayerImage = () => {
     const normalizedGlowColor = /^#[0-9a-f]{6}$/i.test(coverGlowColor) ? coverGlowColor : '#66ccff';
     const coverGlowAlpha = Math.min(1, Math.max(0, coverReaction.glow * coverGlowIntensity));
     const coverGlowRgba = `${normalizedGlowColor}${Math.round(coverGlowAlpha * 255).toString(16).padStart(2, '0')}`;
-    const safeCoverScaleMultiplier = Math.min(1.10, Math.max(1, coverScaleMultiplier));
+    const safeCoverScaleMultiplier = Math.min(1.20, Math.max(1, coverScaleMultiplier));
     const coverScale = 1 + (safeCoverScaleMultiplier - 1) * coverReaction.scale;
 
     const currentImageUrl = useItemImageUrl({
@@ -309,7 +309,7 @@ export const FullScreenPlayerImage = () => {
                     {!isRadioActive && imageState.current === 0 && (
                         <ImageWithPlaceholder
                             animate="open"
-                            className="full-screen-player-image"
+                            className={clsx("full-screen-player-image", { [styles.clickableCover]: fullscreenCoverClickToggle })}
                             onClick={handleFullscreenCoverClick}
                             custom={{ isOpen: imageState.current === 0 }}
                             draggable={false}
@@ -326,7 +326,7 @@ export const FullScreenPlayerImage = () => {
                     {!isRadioActive && imageState.current === 1 && (
                         <ImageWithPlaceholder
                             animate="open"
-                            className="full-screen-player-image"
+                            className={clsx("full-screen-player-image", { [styles.clickableCover]: fullscreenCoverClickToggle })}
                             onClick={handleFullscreenCoverClick}
                             custom={{ isOpen: imageState.current === 1 }}
                             draggable={false}
@@ -343,7 +343,7 @@ export const FullScreenPlayerImage = () => {
                     {isRadioActive && (
                         <ImageWithPlaceholder
                             animate="open"
-                            className="full-screen-player-image"
+                            className={clsx("full-screen-player-image", { [styles.clickableCover]: fullscreenCoverClickToggle })}
                             onClick={handleFullscreenCoverClick}
                             custom={{ isOpen: true }}
                             draggable={false}

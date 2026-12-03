@@ -389,7 +389,7 @@ const FullScreenCoverEffectsSettings = () => {
                             <Text size="sm" style={{ fontStyle: 'italic', fontWeight: 400 }} ta="center">
                                 {t('page.fullscreenPlayer.config.scaleMultiplier')}
                             </Text>
-                            <Slider disabled={!settings.coverScaleEnabled} value={Math.min(1.10, Math.max(1, settings.coverScaleMultiplier))} label={null} max={1.10} min={1} step={0.005} onChange={(value) => update('coverScaleMultiplier', value)} style={{ width: '100%' }} />
+                            <Slider disabled={!settings.coverScaleEnabled} value={Math.min(1.20, Math.max(1, settings.coverScaleMultiplier))} label={null} max={1.20} min={1} step={0.005} onChange={(value) => update('coverScaleMultiplier', value)} style={{ width: '100%' }} />
                             <Text size="sm" ta="center" style={{ fontStyle: 'normal', fontWeight: 400 }}>×{settings.coverScaleMultiplier.toFixed(3)}</Text>
                         </Stack>
                     </div>
