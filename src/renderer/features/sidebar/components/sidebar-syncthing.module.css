@@ -6,6 +6,23 @@
     overflow: hidden;
 }
 
+.status-bar {
+    min-width: 0;
+}
+
+.status-text {
+    min-width: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    font-weight: 600;
+}
+
+.section-title {
+    font-size: 13px;
+    line-height: 1.4;
+    font-weight: 600;
+}
+
 .dot {
     display: inline-block;
     width: 8px;
@@ -86,4 +103,20 @@
     line-height: 1.4;
     max-height: 4.2em;
     overflow: hidden;
+}
+
+.summary-link {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    color: var(--theme-colors-text-secondary);
+    text-decoration: none;
+    padding: 3px;
+    border-radius: var(--theme-radius-sm);
+}
+
+.summary-link:hover {
+    color: var(--theme-colors-text);
+    background: var(--theme-colors-background-alternate);
 }

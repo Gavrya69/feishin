@@ -132,6 +132,9 @@ const formatChangeTime = (value?: string) => {
 export const SidebarSyncthing = () => {
     const { t } = useTranslation();
     const settings = useGeneralSettings();
+    const syncthingUrl = /^https?:\/\//i.test(settings.sidebarSyncthingUrl.trim())
+        ? settings.sidebarSyncthingUrl.trim()
+        : '';
     const [status, setStatus] = useState<SyncthingStatus | null>(null);
     const [failed, setFailed] = useState(false);
 
@@ -167,13 +170,34 @@ export const SidebarSyncthing = () => {
 
     return (
         <Stack className={styles.panel} gap="sm">
-            {offline ? (
-                <Text c="dimmed" size="xs">{failed ? 'Feishin Bridge недоступен' : stateLabel(status?.state ?? 'offline')}</Text>
-            ) : (
+            <Group className={styles.statusBar} align="center" justify="space-between" gap="xs" wrap="nowrap">
+                <Text className={styles.statusText} c="dimmed" size="sm">
+                    {offline
+                        ? (failed ? 'Feishin Bridge недоступен' : stateLabel(status?.state ?? 'offline'))
+                        : ['syncing', 'scanning', 'preparing'].includes(status?.state ?? '')
+                            ? stateLabel(status?.state ?? '')
+                            : status?.summary?.pending_items && status.summary.pending_items > 0
+                                ? `${t('page.sidebar.syncthingPending')}: ${status.summary.pending_items} ${t('page.sidebar.syncthingFiles')}`
+                                : t('page.sidebar.syncthingUpToDate')}
+                </Text>
+                {syncthingUrl && (
+                    <a
+                        aria-label={t('page.sidebar.syncthingOpen')}
+                        className={styles.summaryLink}
+                        href={syncthingUrl}
+                        rel="noopener noreferrer"
+                        target="_blank"
+                        title={t('page.sidebar.syncthingOpen')}
+                    >
+                        <Icon icon="externalLink" size="sm" />
+                    </a>
+                )}
+            </Group>
+            {offline ? null : (
                 <>
                     {settings.sidebarSyncthingDevices && (
                         <Stack gap={6}>
-                            <Text c="dimmed" size="xs">{t('page.sidebar.syncthingDevices')}</Text>
+                            <Text className={styles.sectionTitle} c="dimmed" size="sm">{t('page.sidebar.syncthingDevices')}</Text>
                             <Group gap="xs" wrap="nowrap">
                                 <span className={`${styles.dot} ${status?.my_id ? styles.stateSynced : styles.stateOffline}`} />
                                 <Text className={styles.truncate} size="xs">{t('page.sidebar.syncthingThisDevice')}</Text>
@@ -249,13 +273,6 @@ export const SidebarSyncthing = () => {
                                 </Stack>
                             ))}
                         </Stack>
-                    )}
-                    {status?.summary && (
-                        <Text c="dimmed" size="xs">
-                            {status.summary.pending_items > 0
-                                ? `${t('page.sidebar.syncthingPending')}: ${status.summary.pending_items} ${t('page.sidebar.syncthingFiles')}`
-                                : t('page.sidebar.syncthingUpToDate')}
-                        </Text>
                     )}
                 </>
             )}

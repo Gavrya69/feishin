@@ -83,30 +83,3 @@
     padding-bottom: var(--theme-spacing-md);
 }
 
-.syncthing-item {
-    position: relative;
-}
-
-.syncthing-control {
-    padding-right: 4.5rem;
-}
-
-.syncthing-link {
-    position: absolute;
-    z-index: 2;
-    top: 1.25rem;
-    right: 2.45rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--theme-colors-text-secondary);
-    text-decoration: none;
-    padding: 3px;
-    border-radius: var(--theme-radius-sm);
-    transform: translateY(-50%);
-}
-
-.syncthing-link:hover {
-    color: var(--theme-colors-text);
-    background: var(--theme-colors-background-alternate);
-}
