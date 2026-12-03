@@ -25,10 +25,12 @@ import { useMediaQuery } from '/@/shared/hooks/use-media-query';
 
 type SharedFullscreenPlayerMetadataProps = {
     imageContainerWidth?: null | number;
+    topOffset?: number;
 };
 
 export const SharedFullscreenPlayerMetadata = ({
     imageContainerWidth,
+    topOffset = 0,
 }: SharedFullscreenPlayerMetadataProps) => {
     const currentSong = usePlayerSong();
     const isRadioActive = useIsRadioActive();
@@ -118,6 +120,7 @@ export const SharedFullscreenPlayerMetadata = ({
                     maw={metadataMaxWidth}
                     style={{
                         alignItems: metadataAlignment,
+                        marginTop: topOffset ? `${topOffset}rem` : undefined,
                         textAlign: metadataTextAlign,
                     }}
                 >

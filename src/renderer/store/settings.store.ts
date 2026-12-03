@@ -562,6 +562,8 @@ export const GeneralSettingsSchema = z.object({
     followCurrentSong: z.boolean(),
     followSystemTheme: z.boolean(),
     fullscreenAutoOpenTimeout: z.number().min(0).max(120),
+    fullscreenCoverClickToggle: z.boolean(),
+    fullscreenEscapeCloses: z.boolean(),
     fullscreenTransitionDuration: z.number().int().min(0).max(1000),
     fullscreenTransitionEasing: z.enum(['linear', 'easeInQuad', 'easeOutQuad', 'easeInCubic', 'easeOutCubic']),
     genreTarget: GenreTargetSchema,
@@ -589,8 +591,6 @@ export const GeneralSettingsSchema = z.object({
     pathReplaceWith: z.string(),
     playButtonBehavior: z.nativeEnum(Play),
     playerbarOpenDrawer: z.boolean(),
-    fullscreenPlayerCoverClickToggle: z.boolean(),
-    fullscreenPlayerEscapeToggle: z.boolean(),
     playerbarSlider: PlayerbarSliderSchema,
     playerItems: z.array(SortableItemSchema(PlayerItemSchema)),
     playlistTarget: PlaylistTargetSchema,
@@ -1391,6 +1391,8 @@ const initialState: SettingsState = {
         followCurrentSong: true,
         followSystemTheme: false,
         fullscreenAutoOpenTimeout: 0,
+        fullscreenCoverClickToggle: true,
+        fullscreenEscapeCloses: true,
         genreTarget: GenreTarget.TRACK,
         homeFeature: true,
         homeFeatureStyle: HomeFeatureStyle.SINGLE,
@@ -1418,8 +1420,6 @@ const initialState: SettingsState = {
         fullscreenTransitionDuration: 500,
         fullscreenTransitionEasing: 'easeOutCubic',
         playerbarOpenDrawer: true,
-        fullscreenPlayerCoverClickToggle: true,
-        fullscreenPlayerEscapeToggle: true,
         playerbarSlider: {
             barAlign: BarAlign.CENTER,
             barGap: 1,
@@ -3157,15 +3157,10 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     state.visualizer.reactionMode ??= 'adaptive';
                 }
 
-                if (version < 47) {
-                    state.general.fullscreenPlayerCoverClickToggle ??= true;
-                    state.general.fullscreenPlayerEscapeToggle ??= true;
-                }
-
                 return persistedState;
             },
             name: 'store_settings',
-            version: 47,
+            version: 46,
         },
     ),
 );

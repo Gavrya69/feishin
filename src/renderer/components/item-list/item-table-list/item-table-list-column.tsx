@@ -64,7 +64,7 @@ import {
     TableItemProps,
     TableItemSize,
 } from '/@/renderer/components/item-list/item-table-list/item-table-list';
-import { useIsActiveRow, useItemTableListColumnResizeLive } from '/@/renderer/components/item-list/item-table-list/item-table-list-context';
+import { useItemTableListColumnResizeLive } from '/@/renderer/components/item-list/item-table-list/item-table-list-context';
 import { ItemControls, ItemListItem } from '/@/renderer/components/item-list/types';
 import { Flex } from '/@/shared/components/flex/flex';
 import { Icon } from '/@/shared/components/icon/icon';
@@ -706,11 +706,6 @@ export const TableColumnTextContainer = (
             ? props.internalState.extractRowId(item)
             : undefined;
     const isSelected = useItemSelectionState(props.internalState, itemRowId || undefined);
-    const rowUniqueId = item && typeof item === 'object' && '_uniqueId' in item ? String(item._uniqueId ?? '') : undefined;
-    const isCurrentTrack = useIsActiveRow(
-        props.itemType === LibraryItem.SONG ? itemRowId : undefined,
-        props.itemType === LibraryItem.SONG ? rowUniqueId : undefined,
-    );
     const clampHeight = getAlbumGroupClampHeight(props);
 
     const isDragging = props.isDragging ?? false;
@@ -808,9 +803,6 @@ export const TableColumnTextContainer = (
                 [styles.center]: props.columns[props.columnIndex].align === 'center',
                 [styles.compact]: props.size === 'compact',
                 [styles.dataRow]: isDataRow,
-                [styles.currentTrack]: isDataRow && isCurrentTrack,
-                [styles.currentTrackFirst]: isDataRow && isCurrentTrack && props.columnIndex === 0,
-                [styles.currentTrackLast]: isDataRow && isCurrentTrack && isLastColumn,
                 [styles.dragging]: isDataRow && isDragging,
                 [styles.large]: props.size === 'large',
                 [styles.left]: props.columns[props.columnIndex].align === 'start',

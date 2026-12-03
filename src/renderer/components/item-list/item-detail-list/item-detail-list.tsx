@@ -35,7 +35,6 @@ import { ItemImage } from '/@/renderer/components/item-image/item-image';
 import { getDraggedItems } from '/@/renderer/components/item-list/helpers/get-dragged-items';
 import { isRowPlayControlColumn } from '/@/renderer/components/item-list/helpers/get-row-play-control-column';
 import { useDefaultItemListControls } from '/@/renderer/components/item-list/helpers/item-list-controls';
-import { useIsCurrentSong } from '/@/renderer/features/player/hooks/use-is-current-song';
 import {
     ItemListStateActions,
     ItemListStateItemWithRequiredProperties,
@@ -190,7 +189,6 @@ const TrackRow = memo(
         });
         const [isRowHovered, setIsRowHovered] = useState(false);
         const isSelected = useItemSelectionState(internalState, song.id);
-        const { isActive: isCurrentTrack } = useIsCurrentSong(song);
 
         const handleDoubleClick = useCallback(
             (e: React.MouseEvent) => {
@@ -340,7 +338,6 @@ const TrackRow = memo(
                     [styles.trackRowAlternateEven]: enableAlternateRowColors && rowIndex % 2 === 0,
                     [styles.trackRowAlternateOdd]: enableAlternateRowColors && rowIndex % 2 === 1,
                     [styles.trackRowDragging]: isDragging,
-                    [styles.trackRowCurrent]: isCurrentTrack,
                     [styles.trackRowHorizontalBorderVisible]:
                         enableHorizontalBorders && rowIndex > 0,
                     [styles.trackRowHoverHighlightEnabled]: enableRowHoverHighlight,

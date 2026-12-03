@@ -29,7 +29,7 @@ export const FullScreenPlayerSettingsForm = () => {
     const { t } = useTranslation();
     const {
         coverArtSize,
-        mergeVisualizer, mergeVisualizerRadial, mergeVisualizerCoverColor,
+        mergeVisualizer, mergeVisualizerRadial, mergeVisualizerCoverGradient,
         dynamicBackground,
         dynamicImageBlur,
         dynamicIsImage,
@@ -213,8 +213,8 @@ export const FullScreenPlayerSettingsForm = () => {
                         { id: 'mergeVisualizerRadial', label: t('page.fullscreenPlayer.config.mergeVisualizerRadial'), isHidden: visualizerType !== 'audiomotionanalyzer', component: (
                             <ListConfigBooleanControl onChange={(value) => setStore({ mergeVisualizerRadial: value })} value={mergeVisualizerRadial} />
                         ) },
-                        { id: 'mergeVisualizerCoverColor', label: t('page.fullscreenPlayer.config.mergeVisualizerCoverColor'), isHidden: visualizerType !== 'audiomotionanalyzer', component: (
-                            <ListConfigBooleanControl onChange={(value) => setStore({ mergeVisualizerCoverColor: value })} value={mergeVisualizerCoverColor} />
+                        { id: 'mergeVisualizerCoverGradient', label: t('page.fullscreenPlayer.config.mergeVisualizerCoverGradient'), isHidden: visualizerType !== 'audiomotionanalyzer', component: (
+                            <ListConfigBooleanControl onChange={(value) => setStore({ mergeVisualizerCoverGradient: value })} value={mergeVisualizerCoverGradient} />
                         ) },
                     ]} />
                 </Stack>

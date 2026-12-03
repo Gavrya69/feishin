@@ -7,7 +7,7 @@ import styles from './full-screen-player-queue.module.css';
 
 import { Lyrics } from '/@/renderer/features/lyrics/lyrics';
 import { PlayQueue } from '/@/renderer/features/now-playing/components/play-queue';
-import { useGeneralSettings, useListSettings, usePlaybackSettings, useSettingsStore } from '/@/renderer/store';
+import { useGeneralSettings, useListSettings, usePlaybackSettings, usePlayerSong, useSettingsStore } from '/@/renderer/store';
 import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
@@ -132,9 +132,10 @@ const Controls = () => {
 export const FullScreenPlayerControls = Controls;
 
 export const FullScreenPlayerQueue = () => {
-    const { activeTab, mergeVisualizer, mergeVisualizerRadial, mergeVisualizerCoverColor } = useFullScreenPlayerStore();
+    const { activeTab, mergeVisualizer, mergeVisualizerRadial, mergeVisualizerCoverGradient } = useFullScreenPlayerStore();
     const { fullscreenTransitionDuration, fullscreenTransitionEasing } = useGeneralSettings();
     const { webAudio } = usePlaybackSettings();
+    const currentSong = usePlayerSong();
     const visualizerType = useSettingsStore((store) => store.visualizer.type);
     const { table } = useListSettings(ItemListKey.FULL_SCREEN) || {};
     const queueContainerClassName = clsx(styles.queueContainer, {
@@ -199,7 +200,8 @@ export const FullScreenPlayerQueue = () => {
                             mergeFullscreen
                             isPersistentMergedLayer
                             spectrumRadial={mergeVisualizerRadial}
-                            spectrumCoverColor={mergeVisualizerCoverColor}
+                            spectrumCoverGradient={mergeVisualizerCoverGradient}
+                            spectrumCoverGradientKey={currentSong?._uniqueId}
                         />
                     </Suspense>
                 </div>
@@ -216,10 +218,7 @@ export const FullScreenPlayerQueue = () => {
                         {visualizerType === 'butterchurn' ? (
                             <ButterchurnVisualizer />
                         ) : (
-                            <AudioMotionAnalyzerVisualizer
-                                spectrumRadial={mergeVisualizerRadial}
-                                spectrumCoverColor={mergeVisualizerCoverColor}
-                            />
+                            <AudioMotionAnalyzerVisualizer spectrumRadial={mergeVisualizerRadial} spectrumCoverGradient={mergeVisualizerCoverGradient} spectrumCoverGradientKey={currentSong?._uniqueId} />
                         )}
                     </Suspense>
                 </motion.div>

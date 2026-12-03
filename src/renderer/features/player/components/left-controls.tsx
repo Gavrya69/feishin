@@ -47,7 +47,6 @@ export const LeftControls = () => {
         visualizerExpanded: isFullScreenVisualizerExpanded,
     } = useFullScreenPlayerStore();
     const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
-    const { fullscreenPlayerCoverClickToggle, fullscreenPlayerEscapeToggle } = useGeneralSettings();
 
     const { collapsed: sidebarCollapsed, image: sidebarImageShown } = useAppStore(
         (state) => ({
@@ -62,6 +61,7 @@ export const LeftControls = () => {
     const { currentStationArt } = useRadioPlayer();
     const { bindings } = useHotkeySettings();
     const sidebarImageEnabled = useSidebarImageEnabled();
+    const { fullscreenCoverClickToggle } = useGeneralSettings();
 
     const isRadioMode = isRadioActive;
     const hasRadioStationImage = Boolean(currentStationArt?.imageId || currentStationArt?.imageUrl);
@@ -119,12 +119,6 @@ export const LeftControls = () => {
                 : bindings.toggleFullscreenPlayer.hotkey,
             handleToggleFullScreenPlayer,
         ],
-        [
-            fullscreenPlayerEscapeToggle && !isFullScreenPlayerExpanded && !isFullScreenVisualizerExpanded
-                ? 'Escape'
-                : '',
-            () => setFullScreenPlayerStore({ expanded: true }),
-        ],
     ]);
 
     return (
@@ -139,22 +133,13 @@ export const LeftControls = () => {
                                 exit={{ opacity: 0, x: -50 }}
                                 initial={{ opacity: 0, x: -50 }}
                                 key="playerbar-image"
-                                onClick={(event) => {
-                                    if (fullscreenPlayerCoverClickToggle) {
-                                        handleToggleFullScreenPlayer(event);
-                                    } else {
-                                        // Не позволяем настройке клика по панели плеера
-                                        // повторно открывать fullscreen при отключённом клике по обложке.
-                                        event.stopPropagation();
-                                    }
-                                }}
+                                onClick={fullscreenCoverClickToggle ? handleToggleFullScreenPlayer : undefined}
                                 onContextMenu={handleToggleContextMenu}
-                                role={fullscreenPlayerCoverClickToggle ? 'button' : undefined}
-                                style={{ cursor: fullscreenPlayerCoverClickToggle ? 'pointer' : 'default' }}
+                                role={fullscreenCoverClickToggle ? "button" : undefined}
                                 transition={{ duration: 0.2, ease: 'easeOut' }}
-                                whileHover={fullscreenPlayerCoverClickToggle ? { scale: 1.1 } : undefined}
+                                whileHover={{ scale: 1.1 }}
                             >
-                                <Tooltip label={fullscreenPlayerCoverClickToggle ? t('player.toggleFullscreenPlayer') : undefined}>
+                                <Tooltip label={t('player.toggleFullscreenPlayer')}>
                                     {isRadioMode && hasRadioStationImage ? (
                                         <ItemImage
                                             className={clsx(

@@ -319,6 +319,7 @@ const PlayerContainer = memo(
                 style={{
                     '--fullscreen-transition-duration': `${duration}ms`,
                     '--fullscreen-transition-easing': getCssEasing(fullscreenTransitionEasing),
+                    '--fullscreen-cover-dominant-color': background || '#66ccff',
                 } as CSSProperties}
                 variants={containerVariants}
             >
@@ -339,8 +340,9 @@ const PlayerContainer = memo(
 PlayerContainer.displayName = 'PlayerContainer';
 
 export const FullScreenPlayer = () => {
-    const { activeTab, dynamicBackground, dynamicImageBlur, dynamicIsImage, opacity } =
+    const { activeTab, dynamicBackground, dynamicImageBlur, dynamicIsImage, opacity, expanded, visualizerExpanded } =
         useFullScreenPlayerStore();
+    const generalSettings = useGeneralSettings();
     const { setStore } = useFullScreenPlayerStoreActions();
     const hasActiveModule =
         activeTab === 'queue' ||
@@ -355,6 +357,18 @@ export const FullScreenPlayer = () => {
 
     const location = useLocation();
     const isOpenedRef = useRef<boolean | null>(null);
+
+    useEffect(() => {
+        if (!generalSettings.fullscreenEscapeCloses) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || (!expanded && !visualizerExpanded)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setStore({ expanded: false, visualizerExpanded: false, visualizerReturnToPlayer: false });
+        };
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => window.removeEventListener('keydown', onKeyDown, true);
+    }, [generalSettings.fullscreenEscapeCloses, expanded, visualizerExpanded, setStore]);
 
     useLayoutEffect(() => {
         if (isOpenedRef.current !== null) {

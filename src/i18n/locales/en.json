@@ -633,7 +633,6 @@
         "visualizerMerge": "Visualizer blending",
         "mergeVisualizer": "Merge mode",
         "mergeVisualizerRadial": "Radial spectrum",
-        "mergeVisualizerCoverColor": "Match spectrum colors to cover art",
         "coverAudioEffects": "Album art audio response",
         "coverGlow": "Album art glow",
         "coverScale": "Album art scaling",
@@ -647,7 +646,8 @@
         "color": "Color",
         "radius": "Radius",
         "intensity": "Intensity",
-        "scaleMultiplier": "Scale multiplier"
+        "scaleMultiplier": "Scale multiplier",
+        "mergeVisualizerCoverGradient": "Cover-adaptive spectrum gradient"
       },
       "lyrics": "Lyrics",
       "lyricLayers": "Lyric layers",
@@ -1156,10 +1156,6 @@
     "imageResolution_optionFullScreenPlayer": "Fullscreen player",
     "playerbarOpenDrawer_description": "Allows clicking of the playerbar to open the full screen player",
     "playerbarOpenDrawer": "Playerbar fullscreen toggle",
-    "fullscreenPlayerCoverClickToggle": "Toggle fullscreen player by clicking the cover",
-    "fullscreenPlayerCoverClickToggle_description": "Toggle the fullscreen player by clicking the cover in normal and fullscreen modes",
-    "fullscreenPlayerEscapeToggle": "Toggle fullscreen player with Escape",
-    "fullscreenPlayerEscapeToggle_description": "Open or minimize the fullscreen player when Escape is pressed",
     "playerbarSlider": "Playerbar slider",
     "playerbarSlider_description": "The waveform is not recommended if on a slow or metered internet connection",
     "playerbarSliderType_optionSlider": "Slider",
@@ -1358,7 +1354,11 @@
     "visualizerReactionType": "Audio reaction model",
     "visualizerReactionType_description": "Global audio-reaction algorithm for visualizer effects and album art. Threshold, sensitivity and response speed remain configured separately for each effect.",
     "visualizerReactionAdaptive": "Adaptive level",
-    "visualizerReactionFlux": "Musical attacks (band-energy rise)"
+    "visualizerReactionFlux": "Musical attacks (band-energy rise)",
+    "fullscreenCoverClickToggle": "Toggle fullscreen player by clicking album art",
+    "fullscreenCoverClickToggleDescription": "Allow clicking the player-bar album art to open or close the fullscreen player.",
+    "fullscreenEscapeCloses": "Close fullscreen player with Escape",
+    "fullscreenEscapeClosesDescription": "Press Escape to collapse the fullscreen player or fullscreen visualizer."
   },
   "table": {
     "column": {

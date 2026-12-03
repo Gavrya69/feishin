@@ -26,10 +26,6 @@
     transform: translate(-50%, -50%);
 }
 
-.image-container.clickable {
-    cursor: pointer;
-}
-
 .metadata-container {
     display: flex;
     justify-content: center;

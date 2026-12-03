@@ -110,7 +110,6 @@ export const FullScreenVisualizer = ({ isExpanded = true }: { isExpanded?: boole
     const { webAudio } = usePlaybackSettings();
     const visualizerType = useSettingsStore((store) => store.visualizer.type);
     const isMobile = useIsMobile();
-    const { fullscreenPlayerEscapeToggle } = useGeneralSettings();
 
     const location = useLocation();
     const isOpenedRef = useRef<boolean | null>(null);
@@ -127,7 +126,7 @@ export const FullScreenVisualizer = ({ isExpanded = true }: { isExpanded?: boole
         });
     };
 
-    useHotkeys([[fullscreenPlayerEscapeToggle && isExpanded ? 'Escape' : '', handleCloseVisualizer]]);
+    useHotkeys([['Escape', handleCloseVisualizer]]);
 
     // Never leave the window stuck in fullscreen if the visualizer goes away while
     // fullscreened (route change, close button, etc.).

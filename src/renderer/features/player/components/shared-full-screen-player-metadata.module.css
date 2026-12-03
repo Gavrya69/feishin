@@ -1,6 +1,6 @@
 .metadata-container {
     position: absolute;
-    top: calc(50% + var(--cover-art-size-half, 37.5%) + 2rem);
+    top: calc(50% + var(--cover-art-size-half, 37.5%) + 0.75rem);
     left: 50%;
     z-index: 1;
     display: flex;

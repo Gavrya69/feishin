@@ -7,14 +7,13 @@ import {
     SONG_DISPLAY_TYPES,
 } from '/@/renderer/features/shared/components/list-config-menu';
 import { useHotkeys } from '/@/renderer/hooks/use-hotkeys';
-import { useFullScreenPlayerStore, useFullScreenPlayerStoreActions, useGeneralSettings } from '/@/renderer/store';
+import { useFullScreenPlayerStore, useFullScreenPlayerStoreActions } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { ItemListKey, ListDisplayType } from '/@/shared/types/types';
 
 export const SharedFullscreenPlayerSettings = () => {
     const { t } = useTranslation();
-    const { expanded, visualizerExpanded } = useFullScreenPlayerStore();
-    const { fullscreenPlayerEscapeToggle } = useGeneralSettings();
+    const { expanded } = useFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
 
     const handleToggleFullScreenPlayer = () => {
@@ -25,7 +24,7 @@ export const SharedFullscreenPlayerSettings = () => {
         });
     };
 
-    useHotkeys([[fullscreenPlayerEscapeToggle && expanded && !visualizerExpanded ? 'Escape' : '', handleToggleFullScreenPlayer]]);
+    useHotkeys([['Escape', handleToggleFullScreenPlayer]]);
 
     return (
         <>

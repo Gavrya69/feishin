@@ -571,7 +571,6 @@
         "visualizerMerge": "Слияние визуализатора",
         "mergeVisualizer": "Режим слияния",
         "mergeVisualizerRadial": "Радиальный спектр",
-        "mergeVisualizerCoverColor": "Подбирать цвет спектра по обложке",
         "coverAudioEffects": "Реакция обложки на звук",
         "coverGlow": "Свечение обложки",
         "coverScale": "Увеличение обложки",
@@ -585,7 +584,8 @@
         "color": "Цвет",
         "radius": "Радиус",
         "intensity": "Интенсивность",
-        "scaleMultiplier": "Множитель увеличения"
+        "scaleMultiplier": "Множитель увеличения",
+        "mergeVisualizerCoverGradient": "Градиент спектра по цветам обложки"
       },
       "upNext": "Далее",
       "lyrics": "Текст песни",
@@ -1022,10 +1022,6 @@
     "playButtonBehavior_optionPlay": "$t(player.play)",
     "playerbarOpenDrawer": "Переключение полноэкранного плеера по панели плеера",
     "playerbarOpenDrawer_description": "Позволяет нажать на панель плеера, чтобы открыть полноэкранный плеер",
-    "fullscreenPlayerCoverClickToggle": "Открывать и закрывать полноэкранный плеер нажатием на обложку",
-    "fullscreenPlayerCoverClickToggle_description": "Переключать полноэкранный плеер при нажатии на обложку в обычном и полноэкранном режимах",
-    "fullscreenPlayerEscapeToggle": "Переключать полноэкранный плеер клавишей Esc",
-    "fullscreenPlayerEscapeToggle_description": "Открывать или сворачивать полноэкранный плеер при нажатии Esc",
     "remotePort": "Порт удаленного управления сервером",
     "remotePort_description": "Устанавливает порт для удаленного управления сервером",
     "replayGainClipping": "Обрезка сигнала при {{ReplayGain}}",
@@ -1426,7 +1422,11 @@
     "visualizerReactionType": "Модель реакции на звук",
     "visualizerReactionType_description": "Глобальный алгоритм реакции на звук для эффектов визуализатора и обложки. Порог, чувствительность и скорость реакции настраиваются отдельно для каждого эффекта.",
     "visualizerReactionAdaptive": "Адаптивный уровень",
-    "visualizerReactionFlux": "Музыкальные атаки (рост энергии диапазона)"
+    "visualizerReactionFlux": "Музыкальные атаки (рост энергии диапазона)",
+    "fullscreenCoverClickToggle": "Открывать полноэкранный режим нажатием на обложку",
+    "fullscreenCoverClickToggleDescription": "Разрешить открытие и закрытие полноэкранного плеера нажатием на обложку в панели проигрывателя.",
+    "fullscreenEscapeCloses": "Сворачивать полноэкранный режим клавишей Esc",
+    "fullscreenEscapeClosesDescription": "Нажатие Esc сворачивает полноэкранный плеер или полноэкранный визуализатор."
   },
   "releaseType": {
     "secondary": {

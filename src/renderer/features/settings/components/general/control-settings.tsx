@@ -31,6 +31,28 @@ export const ControlSettings = memo(() => {
     const controlOptions: SettingOption[] = [
         {
             control: (
+                <Switch
+                    checked={settings.fullscreenCoverClickToggle}
+                    onChange={(e) => setSettings({ general: { ...settings, fullscreenCoverClickToggle: e.currentTarget.checked } })}
+                />
+            ),
+            description: t('setting.fullscreenCoverClickToggleDescription'),
+            isHidden: false,
+            title: t('setting.fullscreenCoverClickToggle'),
+        },
+        {
+            control: (
+                <Switch
+                    checked={settings.fullscreenEscapeCloses}
+                    onChange={(e) => setSettings({ general: { ...settings, fullscreenEscapeCloses: e.currentTarget.checked } })}
+                />
+            ),
+            description: t('setting.fullscreenEscapeClosesDescription'),
+            isHidden: false,
+            title: t('setting.fullscreenEscapeCloses'),
+        },
+        {
+            control: (
                 <NumberInput
                     defaultValue={settings.buttonSize}
                     hideControls={false}
