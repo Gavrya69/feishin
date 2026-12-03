@@ -119,3 +119,28 @@ Invoke-RestMethod http://127.0.0.1:8765/api/v1/status -Headers $headers
 ### Редактирование тегов из Feishin
 
 Табличный редактор Feishin отправляет только изменённые поля в `POST /public/tags/write-path`. Маршрут принимает абсолютный путь либо относительный путь: Bridge ищет такой файл во всех настроенных музыкальных корнях. Если путь найден сразу в нескольких корнях, требуется передать абсолютный путь. Абсолютные пути разрешаются только внутри `BRIDGE_MUSIC_ROOTS`. Для этого renderer-маршрута требуется заголовок `Origin`, совпадающий с одним из `BRIDGE_ALLOWED_ORIGINS`; сам API-токен не передаётся в браузер. Перед записью Bridge создаёт резервную копию файла в `data/backups`.
+
+## YouTube cache foundation (v0.2 development)
+
+The first implementation stage adds cache settings and management endpoints. It does not yet add YouTube channel discovery or automatic queue prefetch from Feishin; those require the next integration stage.
+
+Default cache directory (relative to the project root): `tools/bridge/data/cache/youtube`.
+
+Defaults:
+- Retention: 7 days since last use (or download if never played).
+- Queue prefetch target: 3 items (setting is persisted; Feishin queue integration is not wired yet).
+- Maximum cache size: 10 GiB; least-recently-used files are removed when the limit is exceeded.
+- Audio is downloaded with yt-dlp using the best available audio-only format; no transcoding is performed.
+
+Authenticated API endpoints:
+- `GET /api/v1/youtube/cache/settings`
+- `PUT /api/v1/youtube/cache/settings`
+- `GET /api/v1/youtube/cache`
+- `POST /api/v1/youtube/cache` with `{"video":"https://www.youtube.com/watch?v=VIDEO_ID"}`
+- `DELETE /api/v1/youtube/cache/{video_id}`
+- `POST /api/v1/youtube/cache/cleanup`
+
+Feishin-origin audio endpoint:
+- `GET /public/tags/youtube/cache/{video_id}/audio`
+
+`yt-dlp` is installed as a Python dependency in the Bridge virtual environment. Downloads run in background threads. This is the cache/API foundation only: YouTube channel subscriptions, actual Feishin queue prefetch, UI controls and end-to-end playback are not yet implemented.

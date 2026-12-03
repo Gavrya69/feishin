@@ -53,7 +53,7 @@ async def bridge_status(settings: Settings = Depends(get_settings)) -> dict:
         "components": {
             "tag_editor": {"available": any(root.available for root in roots), "configured_roots": len(roots)},
             "syncthing": {"configured": bool(settings.syncthing_api_key)},
-            "youtube": {"available": False, "state": "planned"},
+            "youtube": {"available": True, "state": "cache-management-ready"},
             "providers": {"available": False, "state": "planned"},
         },
     }
@@ -139,3 +139,88 @@ def tags_write_path(request: TagPathWriteRequest, settings: Settings = Depends(g
         "relative_path": relative_path.replace("\\", "/"),
         **result,
     }
+
+# YouTube cache foundation: metadata/cache management is independent from Navidrome.
+from bridge.services.youtube_cache import YouTubeCache, CacheError
+from fastapi.responses import FileResponse
+
+
+class YouTubeCacheSettingsRequest(BaseModel):
+    cache_dir: str | None = None
+    retention_days: int | None = Field(default=None, ge=1, le=365)
+    prefetch_count: int | None = Field(default=None, ge=0, le=10)
+    max_cache_gb: int | None = Field(default=None, ge=1, le=1000)
+
+
+class YouTubeCacheRequest(BaseModel):
+    video: str = Field(min_length=1, max_length=2048)
+
+
+def _youtube_cache(settings: Settings) -> YouTubeCache:
+    data_dir = settings.data_dir.resolve()
+    return YouTubeCache(data_dir, data_dir / "bridge.sqlite3", settings)
+
+
+@api.get("/youtube/cache/settings")
+def youtube_cache_settings(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_cache(settings).get_settings()
+
+
+@api.put("/youtube/cache/settings")
+def youtube_cache_settings_update(request: YouTubeCacheSettingsRequest, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        values = request.model_dump(exclude_none=True)
+        return _youtube_cache(settings).update_settings(values)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@api.get("/youtube/cache")
+def youtube_cache_list(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_cache(settings).list_items()
+
+
+@api.post("/youtube/cache")
+def youtube_cache_enqueue(request: YouTubeCacheRequest, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return _youtube_cache(settings).enqueue(request.video)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except CacheError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api.delete("/youtube/cache/{video_id}")
+def youtube_cache_delete(video_id: str, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        deleted = _youtube_cache(settings).delete(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except CacheError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Видео не найдено в кэше")
+    return {"deleted": True, "video_id": video_id}
+
+
+@api.post("/youtube/cache/cleanup")
+def youtube_cache_cleanup(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_cache(settings).cleanup()
+
+
+@tags_public.get("/youtube/cache/{video_id}/audio")
+def youtube_cache_audio(video_id: str, settings: Settings = Depends(get_settings)):
+    try:
+        video_id = __import__("bridge.services.youtube_cache", fromlist=["validate_video_id"]).validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    cache = _youtube_cache(settings)
+    with cache._connect() as db:
+        row = db.execute("SELECT file_path,title FROM youtube_cache WHERE video_id=? AND status='ready'", (video_id,)).fetchone()
+    if not row or not row["file_path"]:
+        raise HTTPException(status_code=404, detail="Аудио ещё не загружено в кэш")
+    path = Path(row["file_path"]).resolve()
+    if cache._ensure_cache_dir() not in path.parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="Файл кэша не найден")
+    cache.mark_used(video_id)
+    return FileResponse(path, filename=path.name, media_type="audio/webm" if path.suffix.lower() == ".webm" else "application/octet-stream")
