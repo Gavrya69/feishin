@@ -37,7 +37,22 @@ class SyncthingClient:
             async with httpx.AsyncClient(headers=headers, timeout=self.timeout) as client:
                 system, configured_folders, connections, configured_devices, version_info = await self._fetch_base(client)
                 folder_states = await self._fetch_folders(client, configured_folders)
-                recent_changes = await self._fetch_recent_changes(client)
+                device_names = {
+                    str(device.get("deviceID")): str(device.get("name") or "")
+                    for device in configured_devices
+                    if device.get("deviceID")
+                }
+                folder_names = {
+                    str(folder.get("id")): str(folder.get("label") or folder.get("id"))
+                    for folder in configured_folders
+                    if folder.get("id")
+                }
+                recent_changes = await self._fetch_recent_changes(
+                    client,
+                    my_id=str(system.get("myID") or ""),
+                    device_names=device_names,
+                    folder_names=folder_names,
+                )
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             return self._remember({
                 "state": "offline",
@@ -45,11 +60,6 @@ class SyncthingClient:
                 "error_type": type(exc).__name__,
             })
 
-        device_names = {
-            str(device.get("deviceID")): str(device.get("name") or "")
-            for device in configured_devices
-            if device.get("deviceID")
-        }
         devices = []
         total_in = 0
         total_out = 0
@@ -118,27 +128,54 @@ class SyncthingClient:
         _STATUS_CACHE[self.base_url] = (time.monotonic(), result)
         return {**result, "cached": False}
 
-    async def _fetch_recent_changes(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
+    async def _fetch_recent_changes(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        my_id: str,
+        device_names: dict[str, str],
+        folder_names: dict[str, str],
+    ) -> list[dict[str, Any]]:
+        # /events без маски исключает LocalChangeDetected и RemoteChangeDetected.
         try:
-            events = await self._get(client, "events", since="0", limit="100")
+            events = await self._get(client, "events/disk", since="0", limit="100")
         except (httpx.HTTPError, ValueError, KeyError):
             return []
         if not isinstance(events, list):
             return []
 
-        allowed = {
-            "LocalChangeDetected", "RemoteChangeDetected", "ItemStarted", "ItemFinished",
-            "StateChanged", "DeviceConnected", "DeviceDisconnected",
-        }
+        def resolve_device(event_type: str, data: dict[str, Any]) -> str:
+            if event_type == "LocalChangeDetected":
+                return device_names.get(my_id) or "Это устройство"
+
+            modified_by = data.get("modifiedBy") or data.get("device") or data.get("deviceID")
+            if not modified_by:
+                return "Удалённое устройство"
+
+            short_id = str(modified_by).replace("-", "").upper()
+            for device_id, name in device_names.items():
+                full_id = device_id.replace("-", "").upper()
+                if full_id.startswith(short_id) or short_id.startswith(full_id):
+                    return name or str(modified_by)
+            return str(modified_by)
+
         result: list[dict[str, Any]] = []
         for event in reversed(events):
-            if not isinstance(event, dict) or event.get("type") not in allowed:
+            if not isinstance(event, dict):
+                continue
+            event_type = event.get("type")
+            if event_type not in {"LocalChangeDetected", "RemoteChangeDetected"}:
                 continue
             data = event.get("data") if isinstance(event.get("data"), dict) else {}
-            path = data.get("item") or data.get("path") or data.get("folder")
+            folder_id = str(data.get("folder") or data.get("folderID") or "")
+            folder = data.get("label") or folder_names.get(folder_id) or folder_id or None
             result.append({
-                "type": str(event.get("type")),
-                "path": str(path) if path else None,
+                "id": event.get("id"),
+                "device": resolve_device(str(event_type), data),
+                "action": str(data.get("action") or "updated"),
+                "item_type": str(data.get("type") or "file"),
+                "folder": str(folder) if folder else None,
+                "path": str(data.get("path")) if data.get("path") else None,
                 "time": str(event.get("time")) if event.get("time") else None,
             })
             if len(result) >= 20:

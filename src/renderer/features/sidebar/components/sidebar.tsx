@@ -68,7 +68,11 @@ export const Sidebar = () => {
     const { t } = useTranslation();
 
     const sidebarPlaylistList = useSidebarPlaylistList();
-    const syncthingEnabled = useGeneralSettings().sidebarSyncthingEnabled;
+    const generalSettings = useGeneralSettings();
+    const syncthingEnabled = generalSettings.sidebarSyncthingEnabled;
+    const syncthingUrl = /^https?:\/\//i.test(generalSettings.sidebarSyncthingUrl.trim())
+        ? generalSettings.sidebarSyncthingUrl.trim()
+        : '';
 
     const translatedSidebarItemMap = useMemo(
         () => ({
@@ -162,12 +166,24 @@ export const Sidebar = () => {
                     </Accordion.Item>
                     <SidebarCollectionList />
                     {syncthingEnabled && (
-                        <Accordion.Item value="syncthing">
-                            <Accordion.Control>
+                        <Accordion.Item className={styles.syncthingItem} value="syncthing">
+                            <Accordion.Control className={styles.syncthingControl}>
                                 <Text fw={500} variant="secondary">
                                     {t('page.sidebar.syncthing')}
                                 </Text>
                             </Accordion.Control>
+                            {syncthingUrl && (
+                                <a
+                                    aria-label={t('page.sidebar.syncthingOpen')}
+                                    className={styles.syncthingLink}
+                                    href={syncthingUrl}
+                                    rel="noopener noreferrer"
+                                    target="_blank"
+                                    title={t('page.sidebar.syncthingOpen')}
+                                >
+                                    <Icon icon="externalLink" size="sm" />
+                                </a>
+                            )}
                             <Accordion.Panel>
                                 <SidebarSyncthing />
                             </Accordion.Panel>

@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import styles from './sidebar-syncthing.module.css';
@@ -25,13 +25,18 @@ type FolderStatus = {
 };
 
 type ChangeStatus = {
-    type: string;
+    id?: number;
+    device?: string;
+    action?: string;
+    item_type?: string;
+    folder?: string;
     path?: string;
     time?: string;
 };
 
 type SyncthingStatus = {
     state: string;
+    my_id?: string;
     message?: string;
     devices?: DeviceStatus[];
     folders?: FolderStatus[];
@@ -92,17 +97,36 @@ const stateClass = (state: string) => {
     return styles.stateError;
 };
 
-const changeLabel = (type: string) => {
+const changeActionLabel = (action?: string) => {
     const labels: Record<string, string> = {
-        LocalChangeDetected: 'Локальное изменение',
-        RemoteChangeDetected: 'Изменение с устройства',
-        ItemStarted: 'Начата передача',
-        ItemFinished: 'Передача завершена',
-        StateChanged: 'Изменение состояния',
-        DeviceConnected: 'Устройство подключено',
-        DeviceDisconnected: 'Устройство отключено',
+        added: 'создано',
+        created: 'создано',
+        deleted: 'удалено',
+        removed: 'удалено',
+        modified: 'изменено',
+        updated: 'изменено',
+        changed: 'изменено',
+        renamed: 'переименовано',
     };
-    return labels[type] ?? type.replace(/([a-z])([A-Z])/g, '$1 $2');
+    return labels[action?.toLowerCase() ?? ''] ?? action ?? 'изменено';
+};
+
+const changeTypeLabel = (type?: string) => {
+    const labels: Record<string, string> = {
+        file: 'файл',
+        directory: 'папка',
+        dir: 'папка',
+        symlink: 'ссылка',
+    };
+    return labels[type?.toLowerCase() ?? ''] ?? type ?? 'объект';
+};
+
+const formatChangeTime = (value?: string) => {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    const pad = (part: number) => String(part).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 };
 
 export const SidebarSyncthing = () => {
@@ -137,40 +161,12 @@ export const SidebarSyncthing = () => {
         };
     }, [settings.sidebarSyncthingEnabled]);
 
-    const syncthingUrl = useMemo(() => {
-        const value = settings.sidebarSyncthingUrl.trim();
-        return /^https?:\/\//i.test(value) ? value : '';
-    }, [settings.sidebarSyncthingUrl]);
-
     if (!settings.sidebarSyncthingEnabled) return null;
 
     const offline = failed || !status || status.state === 'offline' || status.state === 'not_configured';
 
     return (
         <Stack className={styles.panel} gap="sm">
-            <Group justify="space-between" gap="xs" wrap="nowrap">
-                <Group gap="xs" wrap="nowrap">
-                    <span className={`${styles.dot} ${offline ? styles.stateOffline : stateClass(status?.state ?? '')}`} />
-                    <Text fw={600} size="sm">Syncthing</Text>
-                </Group>
-                {syncthingUrl && (
-                    <a
-                        aria-label={t('page.sidebar.syncthingOpen')}
-                        className={styles.externalLink}
-                        href={syncthingUrl}
-                        onClick={(event) => {
-                            event.preventDefault();
-                            window.open(syncthingUrl, '_blank', 'noopener,noreferrer');
-                        }}
-                        rel="noreferrer"
-                        target="_blank"
-                        title={t('page.sidebar.syncthingOpen')}
-                    >
-                        <Icon icon="externalLink" size="sm" />
-                    </a>
-                )}
-            </Group>
-
             {offline ? (
                 <Text c="dimmed" size="xs">{failed ? 'Feishin Bridge недоступен' : stateLabel(status?.state ?? 'offline')}</Text>
             ) : (
@@ -226,12 +222,30 @@ export const SidebarSyncthing = () => {
                     )}
 
                     {settings.sidebarSyncthingChanges && (status?.recent_changes?.length ?? 0) > 0 && (
-                        <Stack gap={6}>
-                            <Text c="dimmed" size="xs">{t('page.sidebar.syncthingChanges')}</Text>
+                        <Stack className={styles.changes} gap={6}>
+                            <Text c="dimmed" size="sm">{t('page.sidebar.syncthingChanges')}</Text>
                             {status?.recent_changes?.slice(0, settings.sidebarSyncthingChangeCount).map((change, index) => (
-                                <Stack gap={2} key={`${change.type}-${change.time ?? ''}-${change.path ?? ''}-${index}`}>
-                                    <Text size="xs">{changeLabel(change.type)}</Text>
-                                    {change.path && <Text c="dimmed" className={styles.path} size="xs" title={change.path}>{change.path}</Text>}
+                                <Stack
+                                    className={styles.changeItem}
+                                    gap={4}
+                                    key={change.id ?? `${change.time ?? ''}-${change.path ?? ''}-${index}`}
+                                >
+                                    <Group className={styles.changeHeader} justify="space-between" gap="xs" wrap="nowrap">
+                                        <Group className={styles.changeActor} gap={6} wrap="nowrap">
+                                            <Text className={styles.changeDevice} size="sm">{change.device || 'Устройство'}</Text>
+                                            <Text className={styles.changeAction} size="sm">{changeActionLabel(change.action)}</Text>
+                                        </Group>
+                                        <Text className={styles.changeTime} size="xs">{formatChangeTime(change.time)}</Text>
+                                    </Group>
+                                    <Group className={styles.changeDetails} gap={6} wrap="wrap">
+                                        <Text size="sm">{changeTypeLabel(change.item_type)}</Text>
+                                        {change.folder && <Text size="sm">· {change.folder}</Text>}
+                                    </Group>
+                                    {change.path && (
+                                        <Text className={styles.changePath} size="sm" title={change.path}>
+                                            {change.path}
+                                        </Text>
+                                    )}
                                 </Stack>
                             ))}
                         </Stack>
