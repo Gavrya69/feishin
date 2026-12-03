@@ -779,7 +779,16 @@
     "trackList": {
       "artistTracks": "Tracks by {{artist}}",
       "genreTracks": "\"{{genre}}\" $t(entity.track, {\"count\": 2})",
-      "title": "$t(entity.track, {\"count\": 2})"
+      "title": "$t(entity.track, {\"count\": 2})",
+      "tagEditor": {
+        "edit": "Edit tags",
+        "save": "Save changes",
+        "cancel": "Discard changes",
+        "saved": "saved",
+        "failed": "failed to save",
+        "savedMessage": "Tag changes saved",
+        "noPath": "no local file path"
+      }
     }
   },
   "player": {

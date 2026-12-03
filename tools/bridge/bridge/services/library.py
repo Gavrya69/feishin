@@ -55,3 +55,46 @@ def resolve_music_file(settings: Settings, root_id: str, relative_path: str) -> 
     }:
         raise ValueError(f"Unsupported audio extension: {candidate.suffix or '(none)'}")
     return candidate
+
+
+def resolve_music_file_path(settings: Settings, path: str) -> tuple[str, str, Path]:
+    """Resolve an absolute or root-relative client path through configured music roots."""
+    raw = path.strip()
+    if not raw:
+        raise ValueError("path must not be empty")
+
+    candidate = Path(raw).expanduser()
+    if candidate.is_absolute():
+        try:
+            resolved = candidate.resolve(strict=True)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError("The requested audio file does not exist") from exc
+
+        for root_id, root in settings.music_roots.items():
+            if not root.is_dir():
+                continue
+            root_resolved = root.resolve(strict=True)
+            try:
+                relative = resolved.relative_to(root_resolved)
+            except ValueError:
+                continue
+            return root_id, relative.as_posix(), resolve_music_file(settings, root_id, relative.as_posix())
+
+        raise PermissionError("The requested path is outside all configured music roots")
+
+    relative_path = raw.replace("\\", "/")
+    matches: list[tuple[str, str, Path]] = []
+    for root_id, root in settings.music_roots.items():
+        if not root.is_dir():
+            continue
+        try:
+            resolved = resolve_music_file(settings, root_id, relative_path)
+        except FileNotFoundError:
+            continue
+        matches.append((root_id, relative_path, resolved))
+
+    if not matches:
+        raise FileNotFoundError("The requested audio file was not found in configured music roots")
+    if len(matches) > 1:
+        raise ValueError("The relative path exists in multiple music roots; use an absolute path")
+    return matches[0]

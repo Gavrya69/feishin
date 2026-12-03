@@ -715,7 +715,16 @@
     "trackList": {
       "artistTracks": "Треки {{artist}}",
       "genreTracks": "\"{{genre}}\" $t(entity.track, {\"count\": 2})",
-      "title": "$t(entity.track, {\"count\": 2})"
+      "title": "$t(entity.track, {\"count\": 2})",
+      "tagEditor": {
+        "edit": "Редактировать теги",
+        "save": "Сохранить изменения",
+        "cancel": "Отменить изменения",
+        "saved": "сохранено",
+        "failed": "не удалось сохранить",
+        "savedMessage": "Изменения тегов сохранены",
+        "noPath": "нет локального пути"
+      }
     },
     "globalSearch": {
       "commands": {

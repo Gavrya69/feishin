@@ -9,6 +9,7 @@ import {
     SONG_DISPLAY_TYPES,
 } from '/@/renderer/features/shared/components/list-config-menu';
 import { ListDisplayTypeToggleButton } from '/@/renderer/features/shared/components/list-display-type-toggle-button';
+import { useSongTagEditorOptional } from '/@/renderer/features/songs/components/song-tag-editor-context';
 import {
     isFilterValueSet,
     ListFiltersModal,
@@ -18,14 +19,15 @@ import { ListSortByDropdown } from '/@/renderer/features/shared/components/list-
 import { ListSortOrderToggleButton } from '/@/renderer/features/shared/components/list-sort-order-toggle-button';
 import { FILTER_KEYS } from '/@/renderer/features/shared/utils';
 import { useSongListFilters } from '/@/renderer/features/songs/hooks/use-song-list-filters';
-import { GenreTarget, useGenreTarget, useSettingsStoreActions } from '/@/renderer/store';
+import { GenreTarget, useGenreTarget, useSettingsStore, useSettingsStoreActions } from '/@/renderer/store';
+import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Button } from '/@/shared/components/button/button';
 import { Divider } from '/@/shared/components/divider/divider';
 import { Flex } from '/@/shared/components/flex/flex';
 import { Group } from '/@/shared/components/group/group';
 import { Icon } from '/@/shared/components/icon/icon';
 import { LibraryItem, SongListSort, SortOrder } from '/@/shared/types/domain-types';
-import { ItemListKey } from '/@/shared/types/types';
+import { ItemListKey, ListDisplayType } from '/@/shared/types/types';
 
 export const SongListHeaderFilters = ({ toggleGenreTarget }: { toggleGenreTarget?: boolean }) => {
     const { t } = useTranslation();
@@ -35,6 +37,8 @@ export const SongListHeaderFilters = ({ toggleGenreTarget }: { toggleGenreTarget
     const songFilters = useSongListFilters();
 
     const { pageKey } = useListContext();
+    const tagEditor = useSongTagEditorOptional();
+    const displayType = useSettingsStore((state) => state.lists[ItemListKey.SONG]?.display);
 
     const handleToggleGenreTarget = useCallback(() => {
         // Clear all filter query states
@@ -93,7 +97,44 @@ export const SongListHeaderFilters = ({ toggleGenreTarget }: { toggleGenreTarget
                 <ListRefreshButton listKey={pageKey as ItemListKey} />
             </Group>
             <Group gap="sm" wrap="nowrap">
-                <ListDisplayTypeToggleButton listKey={ItemListKey.SONG} />
+                {pageKey === ItemListKey.SONG && tagEditor && (
+                    <>
+                        {tagEditor.isEditing ? (
+                            <>
+                                <ActionIcon
+                                    color="success"
+                                    disabled={tagEditor.isSaving}
+                                    icon="check"
+                                    onClick={() => void tagEditor.save()}
+                                    size="md"
+                                    tooltip={{ label: t('page.trackList.tagEditor.save', 'Сохранить изменения') }}
+                                    variant="subtle"
+                                />
+                                <ActionIcon
+                                    disabled={tagEditor.isSaving}
+                                    icon="x"
+                                    onClick={tagEditor.cancel}
+                                    size="md"
+                                    tooltip={{ label: t('page.trackList.tagEditor.cancel', 'Отменить изменения') }}
+                                    variant="subtle"
+                                />
+                            </>
+                        ) : (
+                            <ActionIcon
+                                disabled={displayType !== ListDisplayType.TABLE}
+                                icon="edit"
+                                onClick={tagEditor.start}
+                                size="md"
+                                tooltip={{ label: t('page.trackList.tagEditor.edit', 'Редактировать теги') }}
+                                variant="subtle"
+                            />
+                        )}
+                    </>
+                )}
+                <ListDisplayTypeToggleButton
+                    disabled={tagEditor?.isEditing ?? false}
+                    listKey={ItemListKey.SONG}
+                />
                 <ListConfigMenu
                     displayTypes={SONG_DISPLAY_TYPES}
                     listKey={ItemListKey.SONG}

@@ -114,3 +114,8 @@ Invoke-RestMethod http://127.0.0.1:8765/api/v1/status -Headers $headers
 ```powershell
 .\tools\bridge\.venv\Scripts\python.exe -m pytest .\tools\bridge\tests
 ```
+
+
+### Редактирование тегов из Feishin
+
+Табличный редактор Feishin отправляет только изменённые поля в `POST /public/tags/write-path`. Маршрут принимает абсолютный путь либо относительный путь: Bridge ищет такой файл во всех настроенных музыкальных корнях. Если путь найден сразу в нескольких корнях, требуется передать абсолютный путь. Абсолютные пути разрешаются только внутри `BRIDGE_MUSIC_ROOTS`. Для этого renderer-маршрута требуется заголовок `Origin`, совпадающий с одним из `BRIDGE_ALLOWED_ORIGINS`; сам API-токен не передаётся в браузер. Перед записью Bridge создаёт резервную копию файла в `data/backups`.

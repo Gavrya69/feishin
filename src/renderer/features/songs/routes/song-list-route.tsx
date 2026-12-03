@@ -7,6 +7,7 @@ import { ListWithSidebarContainer } from '/@/renderer/features/shared/components
 import { PageErrorBoundary } from '/@/renderer/features/shared/components/page-error-boundary';
 import { SongListContent } from '/@/renderer/features/songs/components/song-list-content';
 import { SongListHeader } from '/@/renderer/features/songs/components/song-list-header';
+import { SongTagEditorProvider } from '/@/renderer/features/songs/components/song-tag-editor-context';
 import { usePageSidebar } from '/@/renderer/store/app.store';
 import { SongListQuery } from '/@/shared/types/domain-types';
 import { ItemListKey } from '/@/shared/types/types';
@@ -68,12 +69,14 @@ const SongListRoute = () => {
 
     return (
         <AnimatedPage>
-            <ListContext.Provider value={providerValue}>
-                <SongListHeader />
-                <ListWithSidebarContainer>
-                    <SongListContent />
-                </ListWithSidebarContainer>
-            </ListContext.Provider>
+            <SongTagEditorProvider>
+                <ListContext.Provider value={providerValue}>
+                    <SongListHeader />
+                    <ListWithSidebarContainer>
+                        <SongListContent />
+                    </ListWithSidebarContainer>
+                </ListContext.Provider>
+            </SongTagEditorProvider>
         </AnimatedPage>
     );
 };

@@ -37,3 +37,13 @@ async def require_api_token(x_bridge_token: str | None = Header(default=None)) -
             detail="Missing or invalid X-Bridge-Token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+
+async def require_feishin_origin(origin: str | None = Header(default=None)) -> None:
+    """Restrict unauthenticated renderer routes to the configured Feishin origins."""
+    allowed = {item.rstrip("/") for item in get_settings().allowed_origins}
+    if not origin or origin.rstrip("/") not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This endpoint is available only to configured Feishin origins",
+        )

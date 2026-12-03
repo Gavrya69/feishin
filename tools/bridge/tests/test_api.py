@@ -51,6 +51,22 @@ def test_api_auth_and_tag_roundtrip(tmp_path: Path, monkeypatch):
         read_after = client.post("/api/v1/tags/read", headers=headers, json=payload)
         assert read_after.json()["tags"]["title"] == "Bridge test"
         assert read_after.json()["tags"]["artist"] == "Tester"
+
+        public_write = client.post(
+            "/public/tags/write-path",
+            headers={"Origin": "http://127.0.0.1:9181"},
+            json={"path": str(track), "tags": {"title": "Renderer edit"}},
+        )
+        assert public_write.status_code == 200
+        assert public_write.json()["relative_path"] == "Artist/Album/track.wav"
+        assert client.post(
+            "/public/tags/write-path",
+            headers={"Origin": "http://malicious.example"},
+            json={"path": str(track), "tags": {"title": "Blocked"}},
+        ).status_code == 403
+
+        read_final = client.post("/api/v1/tags/read", headers=headers, json=payload)
+        assert read_final.json()["tags"]["title"] == "Renderer edit"
         assert list((tmp_path / "data" / "backups").rglob("*.bak"))
     finally:
         client.close()

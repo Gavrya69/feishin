@@ -66,13 +66,15 @@ import {
 } from '/@/renderer/components/item-list/item-table-list/item-table-list';
 import { useItemTableListColumnResizeLive } from '/@/renderer/components/item-list/item-table-list/item-table-list-context';
 import { ItemControls, ItemListItem } from '/@/renderer/components/item-list/types';
+import { getSongTagFieldForColumn, useSongTagEditorOptional } from '/@/renderer/features/songs/components/song-tag-editor-context';
 import { Flex } from '/@/shared/components/flex/flex';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Skeleton } from '/@/shared/components/skeleton/skeleton';
 import { Text } from '/@/shared/components/text/text';
+import { TextInput } from '/@/shared/components/text-input/text-input';
 import { useDoubleClick } from '/@/shared/hooks/use-double-click';
 import { useMergedRef } from '/@/shared/hooks/use-merged-ref';
-import { LibraryItem } from '/@/shared/types/domain-types';
+import { LibraryItem, Song } from '/@/shared/types/domain-types';
 import { dndUtils, DragData, DragOperation, DragTarget } from '/@/shared/types/drag-and-drop';
 import { TableColumn } from '/@/shared/types/types';
 
@@ -96,7 +98,9 @@ const ItemTableListColumnBase = (props: ItemTableListColumn) => {
     const item = isDataRow
         ? (props.getRowItem?.(props.rowIndex) ?? props.data[props.rowIndex])
         : null;
-    const shouldEnableDrag = !!props.enableDrag && isDataRow && !!item;
+    const songTagEditor = useSongTagEditorOptional();
+    const shouldEnableDrag =
+        !songTagEditor?.isEditing && !!props.enableDrag && isDataRow && !!item;
     const itemType = (item as unknown as { _itemType?: LibraryItem })?._itemType || props.itemType;
 
     // Check if this row should render a group header (must be before conditional returns)
@@ -208,6 +212,64 @@ const ItemTableListColumnBase = (props: ItemTableListColumn) => {
                 {null}
             </TableColumnContainer>
         );
+    }
+
+    if (songTagEditor?.isEditing && itemType === LibraryItem.SONG && item) {
+        const song = item as Song;
+        const inputDisabled = songTagEditor.isSaving || !song.path;
+        const renderTagInput = (field: 'title' | 'artist') => (
+            <TextInput
+                aria-label={`${field} tag`}
+                disabled={inputDisabled}
+                onChange={(event) =>
+                    songTagEditor.update(song, field, event.currentTarget.value)
+                }
+                size={props.size === 'compact' ? 'xs' : 'sm'}
+                style={
+                    props.size === 'compact'
+                        ? { flex: 1, minWidth: 0, width: '50%' }
+                        : { width: '100%' }
+                }
+                value={songTagEditor.getValue(song, field)}
+            />
+        );
+
+        if (type === TableColumn.TITLE_COMBINED || type === TableColumn.TITLE_ARTIST) {
+            return (
+                <TableColumnContainer {...props} {...dragProps} controls={controls} type={type}>
+                    <div
+                        style={{
+                            alignItems: 'center',
+                            display: 'flex',
+                            flexDirection: props.size === 'compact' ? 'row' : 'column',
+                            gap: 3,
+                            width: '100%',
+                        }}
+                    >
+                        {renderTagInput('title')}
+                        {renderTagInput('artist')}
+                    </div>
+                </TableColumnContainer>
+            );
+        }
+
+        const editableTagField = getSongTagFieldForColumn(type);
+        if (editableTagField) {
+            return (
+                <TableColumnContainer {...props} {...dragProps} controls={controls} type={type}>
+                    <TextInput
+                        aria-label={`${editableTagField} tag`}
+                        disabled={inputDisabled}
+                        onChange={(event) =>
+                            songTagEditor.update(song, editableTagField, event.currentTarget.value)
+                        }
+                        size="sm"
+                        style={{ width: '100%' }}
+                        value={songTagEditor.getValue(song, editableTagField)}
+                    />
+                </TableColumnContainer>
+            );
+        }
     }
 
     if (itemType !== LibraryItem.FOLDER) {
@@ -737,6 +799,9 @@ export const TableColumnTextContainer = (
 
     const handleClick = useDoubleClick({
         onDoubleClick: (event: React.MouseEvent<HTMLDivElement>) => {
+            const target = event.target as HTMLElement;
+            if (target.closest('button, a, input, select, textarea, [role=button]')) return;
+
             if (isDataRow && item) {
                 const rowId = props.internalState.extractRowId(item);
                 const index = rowId ? props.internalState.findItemIndex(rowId) : -1;
@@ -775,6 +840,9 @@ export const TableColumnTextContainer = (
     });
 
     const handleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+        const target = event.target as HTMLElement;
+        if (target.closest('button, a, input, select, textarea, [role=button]')) return;
+
         if (isDataRow && item) {
             event.preventDefault();
             const rowId = props.internalState.extractRowId(item);
@@ -904,6 +972,9 @@ export const TableColumnContainer = (
 
     const handleClick = useDoubleClick({
         onDoubleClick: (event: React.MouseEvent<HTMLDivElement>) => {
+            const target = event.target as HTMLElement;
+            if (target.closest('button, a, input, select, textarea, [role=button]')) return;
+
             if (isDataRow && item) {
                 const rowId = props.internalState.extractRowId(item);
                 const index = rowId ? props.internalState.findItemIndex(rowId) : -1;
@@ -942,6 +1013,9 @@ export const TableColumnContainer = (
     });
 
     const handleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+        const target = event.target as HTMLElement;
+        if (target.closest('button, a, input, select, textarea, [role=button]')) return;
+
         if (isDataRow && item) {
             event.preventDefault();
             const rowId = props.internalState.extractRowId(item);

@@ -5,11 +5,13 @@ import { ItemListKey, ListDisplayType } from '/@/shared/types/types';
 interface ListDisplayTypeToggleButtonProps {
     enableDetail?: boolean;
     listKey: ItemListKey;
+    disabled?: boolean;
 }
 
 export const ListDisplayTypeToggleButton = ({
     enableDetail = false,
     listKey,
+    disabled = false,
 }: ListDisplayTypeToggleButtonProps) => {
     const displayType = useSettingsStore(
         (state) => state.lists[listKey]?.display,
@@ -46,5 +48,11 @@ export const ListDisplayTypeToggleButton = ({
         return;
     };
 
-    return <DisplayTypeToggleButton displayType={displayType} onToggle={handleToggleDisplayType} />;
+    return (
+        <DisplayTypeToggleButton
+            buttonProps={{ disabled }}
+            displayType={displayType}
+            onToggle={handleToggleDisplayType}
+        />
+    );
 };
