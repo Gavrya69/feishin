@@ -29,6 +29,7 @@ import { sanitizeCss } from '/@/renderer/utils/sanitize';
 import { WebAudio } from '/@/shared/types/types';
 import '/@/shared/styles/global.css';
 import { PlayerProvider } from '/@/renderer/features/player/context/player-context';
+import { YouTubeQueuePrefetch } from '/@/renderer/features/youtube/hooks/youtube-queue-prefetch';
 import { AudioPlayers } from '/@/renderer/features/player/components/audio-players';
 import { ReleaseNotesModal } from '/@/renderer/release-notes-modal';
 
@@ -99,6 +100,7 @@ const AppShell = memo(function AppShell() {
             />
             <WebAudioContext.Provider value={webAudioProvider}>
                 <PlayerProvider>
+                    <YouTubeQueuePrefetch />
                     <AudioPlayers />
                     <AppRouter />
                 </PlayerProvider>

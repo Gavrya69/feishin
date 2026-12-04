@@ -78,7 +78,7 @@ BRIDGE_SYNCTHING_API_KEY=твой_api_ключ_syncthing
 
 Поддерживаемые поля тегов: `title`, `artist`, `album`, `album_artist`, `track_number`, `disc_number`, `date`, `genre`, `composer`, `comment`. Доступные поля зависят от формата файла. Базовые операции проверялись на MP3, FLAC, M4A, Ogg Vorbis, Opus, WAV и WavPack.
 
-YouTube, сервисы потоковой музыки и интеграция в интерфейс Feishin пока не реализованы. После редактирования тега Bridge пока не запускает сканирование Navidrome — это отдельный следующий этап.
+Интеграция YouTube добавлена в отдельный раздел Feishin: можно подписываться на каналы, обновлять публикации, скачивать миксы в локальный кэш и запускать их в общей очереди плеера. После редактирования тега Bridge пока не запускает сканирование Navidrome — это отдельный следующий этап.
 
 ## API
 
@@ -120,27 +120,23 @@ Invoke-RestMethod http://127.0.0.1:8765/api/v1/status -Headers $headers
 
 Табличный редактор Feishin отправляет только изменённые поля в `POST /public/tags/write-path`. Маршрут принимает абсолютный путь либо относительный путь: Bridge ищет такой файл во всех настроенных музыкальных корнях. Если путь найден сразу в нескольких корнях, требуется передать абсолютный путь. Абсолютные пути разрешаются только внутри `BRIDGE_MUSIC_ROOTS`. Для этого renderer-маршрута требуется заголовок `Origin`, совпадающий с одним из `BRIDGE_ALLOWED_ORIGINS`; сам API-токен не передаётся в браузер. Перед записью Bridge создаёт резервную копию файла в `data/backups`.
 
-## YouTube cache foundation (v0.2 development)
+## YouTube integration and cache
 
-The first implementation stage adds cache settings and management endpoints. It does not yet add YouTube channel discovery or automatic queue prefetch from Feishin; those require the next integration stage.
+The YouTube page is available from the Feishin sidebar. It uses `yt-dlp` to resolve channel uploads and download selected audio into a local cache; no YouTube Data API key is required. Add a channel URL such as `https://www.youtube.com/@channel`, refresh it, then use **Играть**, **В очередь**, or **Кэш** on a video.
 
-Default cache directory (relative to the project root): `tools/bridge/data/cache/youtube`.
+Default cache directory: `tools/bridge/data/cache/youtube` (kept separate from the Navidrome library). Defaults: 7 days since last use, prefetch 3 upcoming YouTube queue entries, and a 10 GiB size limit. Expired and least-recently-used entries are removed automatically. Downloads preserve the selected source audio format and do not transcode by default.
 
-Defaults:
-- Retention: 7 days since last use (or download if never played).
-- Queue prefetch target: 3 items (setting is persisted; Feishin queue integration is not wired yet).
-- Maximum cache size: 10 GiB; least-recently-used files are removed when the limit is exceeded.
-- Audio is downloaded with yt-dlp using the best available audio-only format; no transcoding is performed.
+The cached audio is exposed to the renderer through an origin-restricted local endpoint. Feishin uses its normal web audio player for cached YouTube entries, so queue controls, seeking and audio visualizers use the same playback pipeline as regular tracks. YouTube entries are excluded from Navidrome metadata refresh and server scrobbling.
 
-Authenticated API endpoints:
-- `GET /api/v1/youtube/cache/settings`
-- `PUT /api/v1/youtube/cache/settings`
-- `GET /api/v1/youtube/cache`
-- `POST /api/v1/youtube/cache` with `{"video":"https://www.youtube.com/watch?v=VIDEO_ID"}`
-- `DELETE /api/v1/youtube/cache/{video_id}`
-- `POST /api/v1/youtube/cache/cleanup`
+Public renderer endpoints are limited to origins in `BRIDGE_ALLOWED_ORIGINS`. The audio endpoint also validates a supplied Origin, but allows requests without that header because some native browser media requests omit it:
 
-Feishin-origin audio endpoint:
-- `GET /public/tags/youtube/cache/{video_id}/audio`
+- `GET/POST/DELETE /public/youtube/subscriptions`
+- `POST /public/youtube/subscriptions/{id}/refresh`
+- `GET /public/youtube/videos`
+- `GET/PUT /public/youtube/cache/settings`
+- `GET/POST/DELETE /public/youtube/cache`
+- `GET /public/youtube/cache/status/{video_id}`
+- `POST /public/youtube/cache/cleanup`
+- `GET /public/youtube/cache/{video_id}/audio`
 
-`yt-dlp` is installed as a Python dependency in the Bridge virtual environment. Downloads run in background threads. This is the cache/API foundation only: YouTube channel subscriptions, actual Feishin queue prefetch, UI controls and end-to-end playback are not yet implemented.
+Channel metadata discovery and audio extraction use the third-party `yt-dlp` extractor rather than the official YouTube Data API. YouTube can change its delivery mechanisms, so extraction may occasionally need an updated yt-dlp release. Only cache content you are permitted to download and retain. The cache is not indexed by Navidrome.

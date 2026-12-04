@@ -47,3 +47,15 @@ async def require_feishin_origin(origin: str | None = Header(default=None)) -> N
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This endpoint is available only to configured Feishin origins",
         )
+
+
+async def require_feishin_origin_if_present(origin: str | None = Header(default=None)) -> None:
+    """Validate browser origins while allowing native media requests without Origin."""
+    if not origin:
+        return
+    allowed = {item.rstrip("/") for item in get_settings().allowed_origins}
+    if origin.rstrip("/") not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This endpoint is available only to configured Feishin origins",
+        )

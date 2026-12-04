@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from bridge.auth import require_api_token, require_feishin_origin
+from bridge.auth import require_api_token, require_feishin_origin, require_feishin_origin_if_present
 from bridge.config import Settings, get_settings
 from bridge.services.library import list_music_roots, resolve_music_file, resolve_music_file_path
 from bridge.services.syncthing import SyncthingClient
@@ -49,7 +49,7 @@ async def bridge_status(settings: Settings = Depends(get_settings)) -> dict:
     roots = list_music_roots(settings)
     return {
         "name": "Feishin Bridge",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "components": {
             "tag_editor": {"available": any(root.available for root in roots), "configured_roots": len(roots)},
             "syncthing": {"configured": bool(settings.syncthing_api_key)},
@@ -143,6 +143,7 @@ def tags_write_path(request: TagPathWriteRequest, settings: Settings = Depends(g
 # YouTube cache foundation: metadata/cache management is independent from Navidrome.
 from bridge.services.youtube_cache import YouTubeCache, CacheError
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
 
 class YouTubeCacheSettingsRequest(BaseModel):
@@ -156,9 +157,16 @@ class YouTubeCacheRequest(BaseModel):
     video: str = Field(min_length=1, max_length=2048)
 
 
+_YOUTUBE_CACHE_INSTANCES: dict[str, YouTubeCache] = {}
+_YOUTUBE_LIBRARY_INSTANCES: dict[str, YouTubeLibrary] = {}
+
+
 def _youtube_cache(settings: Settings) -> YouTubeCache:
     data_dir = settings.data_dir.resolve()
-    return YouTubeCache(data_dir, data_dir / "bridge.sqlite3", settings)
+    key = str(data_dir)
+    if key not in _YOUTUBE_CACHE_INSTANCES:
+        _YOUTUBE_CACHE_INSTANCES[key] = YouTubeCache(data_dir, data_dir / "bridge.sqlite3", settings)
+    return _YOUTUBE_CACHE_INSTANCES[key]
 
 
 @api.get("/youtube/cache/settings")
@@ -223,4 +231,162 @@ def youtube_cache_audio(video_id: str, settings: Settings = Depends(get_settings
     if cache._ensure_cache_dir() not in path.parents or not path.is_file():
         raise HTTPException(status_code=404, detail="Файл кэша не найден")
     cache.mark_used(video_id)
-    return FileResponse(path, filename=path.name, media_type="audio/webm" if path.suffix.lower() == ".webm" else "application/octet-stream")
+    cache.acquire(video_id)
+    media_type = {".webm": "audio/webm", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".mp3": "audio/mpeg", ".opus": "audio/ogg", ".ogg": "audio/ogg"}.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-store"}, background=BackgroundTask(cache.release, video_id))
+
+# YouTube channel discovery and cache management exposed only to configured Feishin origins.
+from bridge.services.youtube_library import YouTubeLibrary, YouTubeLibraryError
+
+youtube_public = APIRouter(prefix="/public/youtube", tags=["YouTube integration"], dependencies=[Depends(require_feishin_origin)])
+youtube_audio_public = APIRouter(prefix="/public/youtube", tags=["YouTube audio"], dependencies=[Depends(require_feishin_origin_if_present)])
+
+
+class YouTubeSubscriptionRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)
+
+
+class YouTubeCachePublicRequest(BaseModel):
+    video_id: str = Field(min_length=11, max_length=11)
+
+
+def _youtube_library(settings: Settings) -> YouTubeLibrary:
+    data_dir = settings.data_dir.resolve()
+    key = str(data_dir)
+    if key not in _YOUTUBE_LIBRARY_INSTANCES:
+        _YOUTUBE_LIBRARY_INSTANCES[key] = YouTubeLibrary(data_dir / "bridge.sqlite3", _youtube_cache(settings))
+    return _YOUTUBE_LIBRARY_INSTANCES[key]
+
+
+@youtube_public.get("/subscriptions")
+def youtube_subscriptions(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_library(settings).list_subscriptions()
+
+
+@youtube_public.post("/subscriptions")
+def youtube_subscription_add(request: YouTubeSubscriptionRequest, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        result = _youtube_library(settings).add_subscription(request.url)
+        return {"subscription": result}
+    except YouTubeLibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@youtube_public.delete("/subscriptions/{subscription_id}")
+def youtube_subscription_delete(subscription_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    if not _youtube_library(settings).delete_subscription(subscription_id):
+        raise HTTPException(status_code=404, detail="Канал не найден")
+    return {"deleted": True, "subscription_id": subscription_id}
+
+
+@youtube_public.post("/subscriptions/{subscription_id}/refresh")
+def youtube_subscription_refresh(subscription_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return _youtube_library(settings).refresh_subscription(subscription_id)
+    except YouTubeLibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@youtube_public.post("/subscriptions/refresh-all")
+def youtube_subscriptions_refresh_all(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_library(settings).refresh_all()
+
+
+@youtube_public.get("/videos")
+def youtube_videos(subscription_id: int | None = None, limit: int = 500, offset: int = 0, settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_library(settings).list_items(subscription_id, max(1, min(limit, 2000)), max(0, min(offset, 1000000)))
+
+
+class YouTubeItemStateRequest(BaseModel):
+    watched: bool | None = None
+    resume_seconds: float | None = Field(default=None, ge=0, le=86400)
+
+
+@youtube_public.patch("/videos/{video_id}/state")
+def youtube_video_state(video_id: str, request: YouTubeItemStateRequest, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return _youtube_library(settings).update_item_state(video_id, request.watched, request.resume_seconds)
+    except YouTubeLibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@youtube_public.post("/cache")
+def youtube_cache_public_enqueue(request: YouTubeCachePublicRequest, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return _youtube_library(settings).cache_video(request.video_id)
+    except YouTubeLibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@youtube_public.get("/cache")
+def youtube_cache_public_list(settings: Settings = Depends(get_settings)) -> dict:
+    cache = _youtube_cache(settings)
+    cache.cleanup()
+    return cache.list_items()
+
+
+@youtube_public.get("/cache/status/{video_id}")
+def youtube_cache_public_status(video_id: str, settings: Settings = Depends(get_settings)) -> dict:
+    from bridge.services.youtube_cache import validate_video_id
+    try:
+        video_id = validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    cache = _youtube_cache(settings)
+    with cache._connect() as db:
+        row = db.execute("SELECT video_id,title,channel_title,duration_seconds,status,file_size,created_at,last_used_at,error FROM youtube_cache WHERE video_id=?", (video_id,)).fetchone()
+    if not row:
+        return {"video_id": video_id, "status": "missing", "cached": False}
+    result = dict(row)
+    result["cached"] = result["status"] == "ready"
+    return result
+
+
+@youtube_public.delete("/cache/{video_id}")
+def youtube_cache_public_delete(video_id: str, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        deleted = _youtube_cache(settings).delete(video_id)
+    except (ValueError, CacheError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Видео не найдено в кэше")
+    return {"deleted": True, "video_id": video_id}
+
+
+@youtube_public.get("/cache/settings")
+def youtube_cache_public_settings(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_cache(settings).get_settings()
+
+
+@youtube_public.put("/cache/settings")
+def youtube_cache_public_settings_update(request: YouTubeCacheSettingsRequest, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return _youtube_cache(settings).update_settings(request.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@youtube_public.post("/cache/cleanup")
+def youtube_cache_public_cleanup(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_cache(settings).cleanup()
+
+
+@youtube_audio_public.get("/cache/{video_id}/audio")
+def youtube_cache_audio(video_id: str, settings: Settings = Depends(get_settings)):
+    try:
+        video_id = __import__("bridge.services.youtube_cache", fromlist=["validate_video_id"]).validate_video_id(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    cache = _youtube_cache(settings)
+    with cache._connect() as db:
+        row = db.execute("SELECT file_path,title FROM youtube_cache WHERE video_id=? AND status='ready'", (video_id,)).fetchone()
+    if not row or not row["file_path"]:
+        raise HTTPException(status_code=404, detail="Аудио ещё не загружено в кэш")
+    path = Path(row["file_path"]).resolve()
+    if cache._ensure_cache_dir() not in path.parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="Файл кэша не найден")
+    cache.mark_used(video_id)
+    cache.acquire(video_id)
+    suffix = path.suffix.lower()
+    media_type = {".webm": "audio/webm", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".mp3": "audio/mpeg", ".opus": "audio/ogg", ".ogg": "audio/ogg"}.get(suffix, "application/octet-stream")
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-store"}, background=BackgroundTask(cache.release, video_id))

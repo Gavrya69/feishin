@@ -80,6 +80,8 @@ const FolderListRoute = lazy(() => import('/@/renderer/features/folders/routes/f
 
 const RadioListRoute = lazy(() => import('/@/renderer/features/radio/routes/radio-list-route'));
 
+const YouTubeRoute = lazy(() => import('/@/renderer/features/youtube/routes/youtube-route'));
+
 const SearchRoute = lazy(() => import('/@/renderer/features/search/routes/search-route'));
 
 const FavoritesRoute = lazy(() => import('/@/renderer/features/favorites/routes/favorites-route'));
@@ -301,6 +303,8 @@ export const AppRouter = () => {
                                             path={AppRoute.PLAYLISTS}
                                         />
                                         <Route element={<RadioListRoute />} path={AppRoute.RADIO} />
+                                        <Route element={<YouTubeRoute />} path={AppRoute.YOUTUBE} />
+                                        <Route element={<YouTubeRoute />} path={AppRoute.YOUTUBE_DETAIL} />
                                         <Route
                                             element={<PlaylistDetailSongListRoute />}
                                             path={AppRoute.PLAYLISTS_DETAIL_SONGS}

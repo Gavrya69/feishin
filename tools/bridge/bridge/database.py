@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS external_subscriptions (
     provider TEXT NOT NULL,
     external_id TEXT NOT NULL,
     title TEXT NOT NULL DEFAULT '',
+    avatar_url TEXT,
+    subscriber_count INTEGER,
     enabled INTEGER NOT NULL DEFAULT 1,
     added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_checked_at TEXT,

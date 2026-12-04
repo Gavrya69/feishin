@@ -14,6 +14,9 @@ export const getTitlePath = (itemType: LibraryItem, id: string) => {
         case LibraryItem.GENRE:
             return generatePath(AppRoute.LIBRARY_GENRES_DETAIL, { genreId: id });
         case LibraryItem.PLAYLIST:
+            if (id.startsWith('youtube:')) {
+                return generatePath(AppRoute.YOUTUBE_DETAIL, { subscriptionId: id.slice('youtube:'.length) });
+            }
             return generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, { playlistId: id });
         default:
             return null;

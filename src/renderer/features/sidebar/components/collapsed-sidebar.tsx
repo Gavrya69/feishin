@@ -12,6 +12,7 @@ import { CollapsedSidebarItem } from '/@/renderer/features/sidebar/components/co
 import { getCollectionTo } from '/@/renderer/features/sidebar/components/sidebar-collection-list';
 import { SidebarIcon } from '/@/renderer/features/sidebar/components/sidebar-icon';
 import { CollapsedSidebarPlaylistList } from '/@/renderer/features/sidebar/components/sidebar-playlist-list';
+import { CollapsedSidebarYoutubeList } from '/@/renderer/features/sidebar/components/sidebar-youtube-list';
 import { AppMenu } from '/@/renderer/features/titlebar/components/app-menu';
 import { AppRoute } from '/@/renderer/router/routes';
 import {
@@ -177,6 +178,7 @@ export const CollapsedSidebar = () => {
                         />
                     ),
                 )}
+                <CollapsedSidebarYoutubeList />
                 {sidebarPlaylistList && <CollapsedSidebarPlaylistList />}
             </ScrollArea>
         </motion.div>

@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { api } from '/@/renderer/api';
 import { TranscodingConfig } from '/@/renderer/store';
 import { QueueSong } from '/@/shared/types/domain-types';
+import { ensureYouTubeAudio } from '/@/renderer/features/youtube/api/youtube-audio';
 
 export function useSongUrl(
     song: QueueSong | undefined,
@@ -11,14 +12,16 @@ export function useSongUrl(
     transcode: Partial<TranscodingConfig>,
 ): string | undefined {
     const prior = useRef(['', '']);
+    const isYouTubeBridgeSong = song?._serverId === 'youtube-bridge';
     const shouldReusePrior = Boolean(
         song?._serverId && current && prior.current[0] === song._uniqueId && prior.current[1],
     );
 
     const { data: queryStreamUrl } = useQuery({
         enabled: Boolean(song?._serverId) && !shouldReusePrior,
-        queryFn: () =>
-            api.controller.getStreamUrl({
+        queryFn: () => isYouTubeBridgeSong
+            ? ensureYouTubeAudio(song!.id)
+            : api.controller.getStreamUrl({
                 apiClientProps: { serverId: song!._serverId },
                 query: {
                     bitrate: transcode.bitrate,
@@ -70,6 +73,10 @@ export const getSongUrl = async (
     forRenderer?: boolean,
     startTime?: number,
 ) => {
+    if (song._serverId === 'youtube-bridge') {
+        return ensureYouTubeAudio(song.id);
+    }
+
     const url = await api.controller.getStreamUrl({
         apiClientProps: { serverId: song._serverId },
         query: {

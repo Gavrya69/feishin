@@ -1,0 +1,133 @@
+from pathlib import Path
+
+import pytest
+
+from bridge.config import Settings
+from bridge.database import create_database
+from bridge.services.youtube_cache import YouTubeCache
+from bridge.services.youtube_library import YouTubeLibrary, YouTubeLibraryError, normalize_channel_url
+
+
+def make_library(tmp_path: Path) -> YouTubeLibrary:
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    create_database(data).initialize()
+    settings = Settings(data_dir=data)
+    cache = YouTubeCache(data, data / "bridge.sqlite3", settings)
+    return YouTubeLibrary(data / "bridge.sqlite3", cache)
+
+
+def test_normalize_youtube_channel_urls():
+    assert normalize_channel_url("https://www.youtube.com/@Example") == "https://www.youtube.com/@Example/videos"
+    assert normalize_channel_url("@Example") == "https://www.youtube.com/@Example/videos"
+    assert normalize_channel_url("youtube.com/channel/UCabcdefgh") == "https://www.youtube.com/channel/UCabcdefgh/videos"
+    assert normalize_channel_url("https://www.youtube.com/@Example/videos") == "https://www.youtube.com/@Example/videos"
+
+
+def test_reject_non_youtube_and_non_channel_urls():
+    with pytest.raises(YouTubeLibraryError):
+        normalize_channel_url("https://example.com/@channel")
+    with pytest.raises(YouTubeLibraryError):
+        normalize_channel_url("https://youtube.com/watch?v=abcdefghijk")
+
+
+def test_empty_subscriptions_and_videos(tmp_path):
+    library = make_library(tmp_path)
+    assert library.list_subscriptions() == {"subscriptions": []}
+    assert library.list_items() == {"items": []}
+    assert library.delete_subscription(1) is False
+
+
+def test_migrates_existing_subscription_table(tmp_path):
+    import sqlite3
+
+    data = tmp_path / "data"
+    data.mkdir()
+    database_path = data / "bridge.sqlite3"
+    with sqlite3.connect(database_path) as db:
+        db.execute("""CREATE TABLE external_subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, external_id TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
+            added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_checked_at TEXT,
+            UNIQUE(provider, external_id)
+        )""")
+
+    settings = Settings(data_dir=data)
+    cache = YouTubeCache(data, database_path, settings)
+    YouTubeLibrary(database_path, cache)
+    with sqlite3.connect(database_path) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(external_subscriptions)")}
+
+    assert {"avatar_url", "subscriber_count"} <= columns
+
+
+def test_add_and_refresh_subscription_without_network(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from types import SimpleNamespace
+
+    library = make_library(tmp_path)
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if "--playlist-end" in command and command[command.index("--playlist-end") + 1] == "1":
+            payload = {
+                "channel_id": "UCabcdefghijk", "channel": "Example Mixes",
+                "thumbnail": "https://yt3.googleusercontent.com/channel-avatar.jpg",
+                "channel_follower_count": 12345,
+                "entries": [{"id": "abcdefghijk", "title": "First mix"}],
+            }
+        else:
+            payload = {
+                "channel_id": "UCabcdefghijk", "channel": "Example Mixes",
+                "thumbnail": "https://yt3.googleusercontent.com/channel-avatar.jpg",
+                "channel_follower_count": 12345,
+                "entries": [{"id": "abcdefghijk", "title": "First mix", "duration": 3600,
+                             "thumbnail": "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg",
+                             "upload_date": "20261203"}],
+            }
+        return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    assert subscription["title"] == "Example Mixes"
+    assert subscription["avatar_url"] == "https://yt3.googleusercontent.com/channel-avatar.jpg"
+    assert subscription["subscriber_count"] == 12345
+    refreshed = library.refresh_subscription(subscription["id"])
+    assert refreshed["added"] == 1
+    assert refreshed["found"] == 1
+    item = library.list_items(subscription["id"])["items"][0]
+    assert item["id"] == "abcdefghijk"
+    assert item["title"] == "First mix"
+    assert item["duration_seconds"] == 3600
+    listed_subscription = library.list_subscriptions()["subscriptions"][0]
+    assert listed_subscription["avatar_url"] == "https://yt3.googleusercontent.com/channel-avatar.jpg"
+    assert listed_subscription["subscriber_count"] == 12345
+    assert len(calls) == 2
+
+
+def test_video_state_is_persisted_and_returned(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from types import SimpleNamespace
+
+    library = make_library(tmp_path)
+
+    def fake_run(command, **kwargs):
+        if "--playlist-end" in command and command[command.index("--playlist-end") + 1] == "1":
+            payload = {"channel_id": "UCabcdefghijk", "channel": "Example Mixes"}
+        else:
+            payload = {"channel": "Example Mixes", "entries": [{"id": "abcdefghijk", "title": "Long mix", "upload_date": "20261203", "view_count": 123456}]}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    library.refresh_subscription(subscription["id"])
+    state = library.update_item_state("abcdefghijk", watched=True, resume_seconds=734.5)
+    assert state["watched"] is True
+    item = library.list_items()["items"][0]
+    assert item["watched"] is True
+    assert item["resume_seconds"] == 734.5
+    assert item["view_count"] == 123456
+    assert item["published_at"].startswith("2026-12-03T")

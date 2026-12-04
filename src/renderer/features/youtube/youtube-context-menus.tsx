@@ -1,0 +1,127 @@
+import { createCallable } from 'react-call';
+import { useEffect, useRef } from 'react';
+
+import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
+import { Play } from '/@/shared/types/types';
+import {
+    YoutubeChannelListItem,
+    YoutubeSong,
+    YoutubeVideoData,
+} from '/@/renderer/features/youtube/youtube-types';
+
+export type YoutubeVideoAction = 'play' | 'next' | 'last' | 'shuffle' | 'cache' | 'watched' | 'open';
+export type YoutubeChannelAction =
+    | 'play'
+    | 'next'
+    | 'last'
+    | 'shuffle'
+    | 'refresh'
+    | 'refresh-all'
+    | 'remove'
+    | 'open'
+    | 'open-videos';
+
+type VideoMenuProps = {
+    event: React.MouseEvent<unknown>;
+    song: YoutubeSong;
+    video: YoutubeVideoData;
+    onAction: (action: YoutubeVideoAction, video: YoutubeVideoData, playType?: Play) => void;
+};
+
+type ChannelMenuProps = {
+    event: React.MouseEvent<unknown>;
+    item: YoutubeChannelListItem;
+    onAction: (action: YoutubeChannelAction, item: YoutubeChannelListItem) => void;
+};
+
+function useOpenAtPointer(event: React.MouseEvent<unknown>, call: unknown) {
+    const triggerRef = useRef<HTMLDivElement>(null);
+    const executedRef = useRef(false);
+
+    useEffect(() => {
+        if (executedRef.current || !triggerRef.current) return;
+        event.preventDefault();
+        triggerRef.current.dispatchEvent(new MouseEvent('contextmenu', {
+            bubbles: true,
+            clientX: event.clientX,
+            clientY: event.clientY,
+        }));
+        executedRef.current = true;
+    }, [call, event, event.clientX, event.clientY]);
+
+    return triggerRef;
+}
+
+export const YoutubeVideoContextMenu = createCallable<VideoMenuProps, void>(
+    ({ call, event, song, video, onAction }) => {
+        const triggerRef = useOpenAtPointer(event, call);
+        const run = (action: YoutubeVideoAction, playType?: Play) =>
+            onAction(action, video, playType);
+
+        return (
+            <ContextMenu>
+                <ContextMenu.Target>
+                    <div ref={triggerRef} style={{ height: 0, left: 0, pointerEvents: 'none', position: 'absolute', top: 0, width: 0 }} />
+                </ContextMenu.Target>
+                <ContextMenu.Content bottomStickyContent={<div style={{ padding: '8px 12px', maxWidth: 280 }}><strong>{song.name}</strong><div style={{ opacity: 0.7, fontSize: 12 }}>{song.album || 'YouTube'}</div></div>}>
+                    <ContextMenu.Submenu>
+                        <ContextMenu.SubmenuTarget>
+                            <ContextMenu.Item leftIcon="mediaPlay" rightIcon="arrowRightS">Воспроизвести</ContextMenu.Item>
+                        </ContextMenu.SubmenuTarget>
+                        <ContextMenu.SubmenuContent>
+                            <ContextMenu.Item leftIcon="mediaPlay" onSelect={() => run('play', Play.NOW)}>Сейчас</ContextMenu.Item>
+                            <ContextMenu.Item leftIcon="mediaPlayNext" onSelect={() => run('next', Play.NEXT)}>Следующим</ContextMenu.Item>
+                            <ContextMenu.Item leftIcon="mediaPlayLast" onSelect={() => run('last', Play.LAST)}>В конец очереди</ContextMenu.Item>
+                            <ContextMenu.Item leftIcon="mediaShuffle" onSelect={() => run('shuffle', Play.SHUFFLE)}>Перемешать</ContextMenu.Item>
+                        </ContextMenu.SubmenuContent>
+                    </ContextMenu.Submenu>
+                    <ContextMenu.Divider />
+                    <ContextMenu.Item leftIcon={video.cache.cached ? 'delete' : 'download'} onSelect={() => run('cache')}>
+                        {video.cache.cached ? 'Удалить из кэша' : video.cache.status === 'queued' || video.cache.status === 'downloading' ? 'Загрузка в кэш…' : 'Загрузить в кэш'}
+                    </ContextMenu.Item>
+                    <ContextMenu.Item leftIcon={video.watched ? 'check' : 'checkCircle'} onSelect={() => run('watched')}>
+                        {video.watched ? 'Снять отметку «Прослушано»' : 'Отметить как прослушанное'}
+                    </ContextMenu.Item>
+                    <ContextMenu.Divider />
+                    <ContextMenu.Item leftIcon="externalLink" onSelect={() => run('open')}>Открыть на YouTube</ContextMenu.Item>
+                </ContextMenu.Content>
+            </ContextMenu>
+        );
+    },
+);
+
+export const YoutubeChannelContextMenu = createCallable<ChannelMenuProps, void>(
+    ({ call, event, item, onAction }) => {
+        const triggerRef = useOpenAtPointer(event, call);
+        const allVideos = Boolean(item.youtubeAllVideos);
+        const run = (action: YoutubeChannelAction) => onAction(action, item);
+
+        return (
+            <ContextMenu>
+                <ContextMenu.Target>
+                    <div ref={triggerRef} style={{ height: 0, left: 0, pointerEvents: 'none', position: 'absolute', top: 0, width: 0 }} />
+                </ContextMenu.Target>
+                <ContextMenu.Content bottomStickyContent={<div style={{ padding: '8px 12px', maxWidth: 280 }}><strong>{item.name}</strong><div style={{ opacity: 0.7, fontSize: 12 }}>{item.songCount ?? 0} видео</div></div>}>
+                    <ContextMenu.Item leftIcon="folderOpen" onSelect={() => run('open-videos')}>Открыть список видео</ContextMenu.Item>
+                    <ContextMenu.Submenu>
+                        <ContextMenu.SubmenuTarget>
+                            <ContextMenu.Item leftIcon="mediaPlay" rightIcon="arrowRightS">Добавить в очередь</ContextMenu.Item>
+                        </ContextMenu.SubmenuTarget>
+                        <ContextMenu.SubmenuContent>
+                            <ContextMenu.Item leftIcon="mediaPlay" onSelect={() => run('play')}>Воспроизвести сейчас</ContextMenu.Item>
+                            <ContextMenu.Item leftIcon="mediaPlayNext" onSelect={() => run('next')}>Следующим</ContextMenu.Item>
+                            <ContextMenu.Item leftIcon="mediaPlayLast" onSelect={() => run('last')}>В конец очереди</ContextMenu.Item>
+                            <ContextMenu.Item leftIcon="mediaShuffle" onSelect={() => run('shuffle')}>Перемешать</ContextMenu.Item>
+                        </ContextMenu.SubmenuContent>
+                    </ContextMenu.Submenu>
+                    <ContextMenu.Item leftIcon="refresh" onSelect={() => run(allVideos ? 'refresh-all' : 'refresh')}>
+                        {allVideos ? 'Проверить все каналы' : 'Обновить публикации'}
+                    </ContextMenu.Item>
+                    {!allVideos && <ContextMenu.Item leftIcon="externalLink" onSelect={() => run('open')}>Открыть канал на YouTube</ContextMenu.Item>}
+                    {!allVideos && <ContextMenu.Divider />}
+                    {!allVideos && <ContextMenu.Item leftIcon="delete" onSelect={() => run('remove')}>Отключить канал</ContextMenu.Item>}
+                </ContextMenu.Content>
+            </ContextMenu>
+        );
+    },
+);

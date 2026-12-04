@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import asyncio
 import logging
 from logging.handlers import RotatingFileHandler
 
@@ -10,9 +11,10 @@ from fastapi.responses import RedirectResponse
 
 from bridge import __version__
 from bridge.auth import get_or_create_api_token
-from bridge.api.routes import api, syncthing_public, tags_public
+from bridge.api.routes import api, syncthing_public, tags_public, youtube_public, youtube_audio_public, _youtube_library
 from bridge.config import get_settings
 from bridge.database import create_database
+from bridge.services.youtube_cache import YouTubeCache
 
 
 @asynccontextmanager
@@ -31,10 +33,33 @@ async def lifespan(app: FastAPI):
         bridge_logger.setLevel(logging.INFO)
         bridge_logger.propagate = False
     create_database(settings.data_dir).initialize()
+    try:
+        YouTubeCache(settings.data_dir.resolve(), settings.data_dir.resolve() / "bridge.sqlite3", settings).cleanup()
+    except Exception:
+        logging.getLogger(__name__).exception("Initial YouTube cache cleanup failed")
     get_or_create_api_token(settings.data_dir, settings.api_token)
     logging.getLogger(__name__).info("Feishin Bridge %s started", __version__)
-    yield
-    logging.getLogger(__name__).info("Feishin Bridge stopped")
+
+    async def refresh_youtube_channels() -> None:
+        while True:
+            try:
+                result = await asyncio.to_thread(_youtube_library(settings).refresh_all)
+                if result["checked"]:
+                    logging.getLogger(__name__).info("YouTube channel refresh: %s channels", result["checked"])
+            except Exception:
+                logging.getLogger(__name__).exception("Automatic YouTube channel refresh failed")
+            await asyncio.sleep(6 * 60 * 60)
+
+    refresh_task = asyncio.create_task(refresh_youtube_channels())
+    try:
+        yield
+    finally:
+        refresh_task.cancel()
+        try:
+            await refresh_task
+        except asyncio.CancelledError:
+            pass
+        logging.getLogger(__name__).info("Feishin Bridge stopped")
 
 
 def create_app() -> FastAPI:
@@ -55,6 +80,8 @@ def create_app() -> FastAPI:
     application.include_router(api)
     application.include_router(syncthing_public)
     application.include_router(tags_public)
+    application.include_router(youtube_public)
+    application.include_router(youtube_audio_public)
 
     @application.get("/health", include_in_schema=False)
     async def health() -> dict:

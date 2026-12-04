@@ -626,6 +626,61 @@ export const ALBUM_ARTIST_TABLE_COLUMNS: DefaultTableColumn[] = [
     },
 ];
 
+
+export const YOUTUBE_SONG_TABLE_COLUMNS: DefaultTableColumn[] = [
+    ...SONG_TABLE_COLUMNS.map((column) =>
+        column.value === TableColumn.PLAY_COUNT ||
+        column.value === TableColumn.USER_FAVORITE
+            ? { ...column, isEnabled: false }
+            : column,
+    ),
+    {
+        align: 'end',
+        autoSize: false,
+        isEnabled: true,
+        label: 'Просмотры',
+        pinned: null,
+        value: TableColumn.YOUTUBE_VIEWS,
+        width: 110,
+    },
+    {
+        align: 'center',
+        autoSize: false,
+        isEnabled: true,
+        label: 'Прослушано',
+        pinned: null,
+        value: TableColumn.YOUTUBE_WATCHED,
+        width: 115,
+    },
+    {
+        align: 'center',
+        autoSize: false,
+        isEnabled: false,
+        label: 'Позиция',
+        pinned: null,
+        value: TableColumn.YOUTUBE_RESUME,
+        width: 100,
+    },
+    {
+        align: 'center',
+        autoSize: false,
+        isEnabled: true,
+        label: 'Кэш',
+        pinned: null,
+        value: TableColumn.YOUTUBE_CACHE,
+        width: 110,
+    },
+    {
+        align: 'start',
+        autoSize: false,
+        isEnabled: false,
+        label: 'Ссылка YouTube',
+        pinned: null,
+        value: TableColumn.YOUTUBE_URL,
+        width: 160,
+    },
+];
+
 export const PLAYLIST_TABLE_COLUMNS: DefaultTableColumn[] = [
     {
         align: 'center',
@@ -700,6 +755,18 @@ export const PLAYLIST_TABLE_COLUMNS: DefaultTableColumn[] = [
         width: 60,
     },
 ];
+
+export const YOUTUBE_CHANNEL_TABLE_COLUMNS: DefaultTableColumn[] = PLAYLIST_TABLE_COLUMNS.map((column) => {
+    if (column.value === TableColumn.ROW_INDEX || column.value === TableColumn.TITLE) {
+        return { ...column, isEnabled: true };
+    }
+
+    if (column.value === TableColumn.SONG_COUNT) {
+        return { ...column, isEnabled: true, label: 'Видео' };
+    }
+
+    return { ...column, isEnabled: false };
+});
 
 export const GENRE_TABLE_COLUMNS: DefaultTableColumn[] = [
     {

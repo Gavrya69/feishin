@@ -3,18 +3,12 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
 import { useSendScrobble } from '/@/renderer/features/player/mutations/scrobble-mutation';
-import {
-    getServerById,
-    publishScrobbleDebug,
-    ScrobbleMinimumMode,
-    useAppStore,
-    usePlaybackSettings,
-    usePlayerSong,
-    usePlayerSpeed,
-    usePlayerStore,
-    useSettingsStore,
-    useTimestampStoreBase,
-} from '/@/renderer/store';
+import { useAppStore } from '/@/renderer/store/app.store';
+import { getServerById } from '/@/renderer/store/auth.store';
+import { publishScrobbleDebug } from '/@/renderer/store/scrobble-debug.store';
+import { ScrobbleMinimumMode, useSettingsStore } from '/@/renderer/store/settings.store';
+import { usePlayerSong, usePlayerSpeed, usePlayerStore } from '/@/renderer/store/player.store';
+import { useTimestampStoreBase } from '/@/renderer/store/timestamp.store';
 import { logger } from '/@/renderer/utils/logger';
 import { hasFeature } from '/@/shared/api/utils';
 import { LibraryItem, QueueSong, ServerType } from '/@/shared/types/domain-types';
@@ -122,11 +116,11 @@ const checkScrobbleConditions = (args: {
 };
 
 export const useScrobble = () => {
-    const scrobbleSettings = usePlaybackSettings().scrobble;
-    const isScrobbleEnabled = scrobbleSettings?.enabled;
+    const currentSong = usePlayerSong();
+    const scrobbleSettings = useSettingsStore((state) => state.playback.scrobble);
+    const isScrobbleEnabled = scrobbleSettings?.enabled && currentSong?._serverId !== 'youtube-bridge';
     const isPrivateModeEnabled = useAppStore((state) => state.privateMode);
     const sendScrobble = useSendScrobble();
-    const currentSong = usePlayerSong();
     const playbackRate = usePlayerSpeed();
 
     const imageUrl = useItemImageUrl({

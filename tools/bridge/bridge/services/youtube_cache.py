@@ -5,6 +5,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -66,6 +67,7 @@ class YouTubeCache:
         self.settings = settings
         self._lock = threading.RLock()
         self._jobs: dict[str, str] = {}
+        self._active: dict[str, int] = {}
         self.data_dir.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS youtube_cache (
@@ -150,8 +152,8 @@ class YouTubeCache:
                 row = db.execute("SELECT * FROM youtube_cache WHERE video_id=?", (video_id,)).fetchone()
                 if row and row["status"] == "ready" and row["file_path"] and Path(row["file_path"]).is_file():
                     return self._public_row(row)
-                if self._jobs.get(video_id) == "queued":
-                    return {"video_id": video_id, "status": "queued"}
+                if self._jobs.get(video_id) in {"queued", "downloading"}:
+                    return {"video_id": video_id, "status": self._jobs[video_id]}
                 db.execute("""INSERT INTO youtube_cache(video_id,status,error) VALUES(?, 'queued', NULL)
                     ON CONFLICT(video_id) DO UPDATE SET status='queued', error=NULL""", (video_id,))
                 self._jobs[video_id] = "queued"
@@ -161,15 +163,18 @@ class YouTubeCache:
 
     def _download(self, video_id: str) -> None:
         cache_dir = self._ensure_cache_dir()
-        temp_template = str(cache_dir / f"{video_id}.%(ext)s.part")
+        output_template = str(cache_dir / f"{video_id}.%(ext)s")
         url = f"https://www.youtube.com/watch?v={video_id}"
         try:
             with self._lock:
                 self._jobs[video_id] = "downloading"
-            command = [
-                shutil.which("yt-dlp") or "yt-dlp", "--no-playlist", "--no-warnings",
+            with self._connect() as db:
+                db.execute("UPDATE youtube_cache SET status='downloading',error=NULL WHERE video_id=?", (video_id,))
+            executable = shutil.which("yt-dlp")
+            command = ([executable] if executable else [sys.executable, "-m", "yt_dlp"]) + [
+                "--no-playlist", "--no-warnings",
                 "--format", "bestaudio[ext=webm]/bestaudio/best",
-                "--output", temp_template, "--print-json", url,
+                "--output", output_template, "--print-json", url,
             ]
             result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60 * 60, check=False)
             if result.returncode != 0:
@@ -182,11 +187,8 @@ class YouTubeCache:
                         info = candidate
                 except json.JSONDecodeError:
                     continue
-            candidates = sorted(cache_dir.glob(f"{video_id}.*.part"), key=lambda p: p.stat().st_mtime, reverse=True)
-            if not candidates:
-                # yt-dlp may append the final extension after the .part suffix.
-                candidates = sorted(cache_dir.glob(f"{video_id}.*"), key=lambda p: p.stat().st_mtime, reverse=True)
-                candidates = [p for p in candidates if p.is_file() and p.suffix.lower() not in {".json", ".part"}]
+            candidates = sorted(cache_dir.glob(f"{video_id}.*"), key=lambda p: p.stat().st_mtime, reverse=True)
+            candidates = [p for p in candidates if p.is_file() and not p.name.endswith(".part") and p.suffix.lower() not in {".json", ".ytdl"}]
             if not candidates:
                 raise CacheError("yt-dlp сообщил об успехе, но аудиофайл не найден")
             source = candidates[0]
@@ -208,6 +210,11 @@ class YouTubeCache:
                 self._jobs.pop(video_id, None)
             self.cleanup()
         except Exception as exc:
+            for partial in cache_dir.glob(f"{video_id}.*.part"):
+                try:
+                    partial.unlink(missing_ok=True)
+                except OSError:
+                    pass
             with self._connect() as db:
                 db.execute("UPDATE youtube_cache SET status='error', error=? WHERE video_id=?", (str(exc)[:2000], video_id))
             with self._lock:
@@ -217,11 +224,25 @@ class YouTubeCache:
         with self._connect() as db:
             db.execute("UPDATE youtube_cache SET last_used_at=? WHERE video_id=? AND status='ready'", (utc_now().isoformat(), video_id))
 
+    def acquire(self, video_id: str) -> None:
+        with self._lock:
+            self._active[video_id] = self._active.get(video_id, 0) + 1
+
+    def release(self, video_id: str) -> None:
+        with self._lock:
+            active = self._active.get(video_id, 0)
+            if active <= 1:
+                self._active.pop(video_id, None)
+            else:
+                self._active[video_id] = active - 1
+
     def delete(self, video_id: str) -> bool:
         video_id = validate_video_id(video_id)
         with self._lock:
-            if self._jobs.get(video_id) == "downloading":
+            if self._jobs.get(video_id) in {"queued", "downloading"}:
                 raise CacheError("Нельзя удалить файл, пока идёт загрузка")
+            if self._active.get(video_id, 0) > 0:
+                raise CacheError("Нельзя удалить файл, пока он воспроизводится")
         with self._connect() as db:
             row = db.execute("SELECT file_path FROM youtube_cache WHERE video_id=?", (video_id,)).fetchone()
             if not row:
@@ -230,7 +251,10 @@ class YouTubeCache:
                 path = Path(row["file_path"]).resolve()
                 if self._ensure_cache_dir() not in path.parents:
                     raise CacheError("Файл находится вне каталога кэша")
-                path.unlink(missing_ok=True)
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    raise CacheError("Файл используется плеером или другим процессом; попробуй позже") from exc
             db.execute("DELETE FROM youtube_cache WHERE video_id=?", (video_id,))
         return True
 
@@ -244,6 +268,9 @@ class YouTubeCache:
         for row in rows:
             if row["status"] != "ready" or not row["file_path"]:
                 continue
+            with self._lock:
+                if self._active.get(row["video_id"], 0) > 0:
+                    continue
             timestamp = row["last_used_at"] or row["created_at"]
             try:
                 age = datetime.fromisoformat(timestamp) if timestamp else utc_now()
@@ -264,9 +291,23 @@ class YouTubeCache:
             rows = db.execute("SELECT video_id,file_path,file_size,last_used_at,created_at FROM youtube_cache WHERE status='ready' ORDER BY COALESCE(last_used_at,created_at) ASC").fetchall()
         total = sum(row["file_size"] for row in rows)
         limit = int(settings["max_cache_gb"] * 1024**3)
+        protected_after = utc_now() - timedelta(hours=2)
         for row in rows:
             if total <= limit:
                 break
+            with self._lock:
+                if self._active.get(row["video_id"], 0) > 0:
+                    continue
+            timestamp = row["last_used_at"] or row["created_at"]
+            try:
+                last_used = datetime.fromisoformat(timestamp) if timestamp else utc_now()
+                if last_used.tzinfo is None:
+                    last_used = last_used.replace(tzinfo=timezone.utc)
+            except ValueError:
+                last_used = utc_now()
+            # Не удаляем файл, который недавно мог быть открыт плеером; лимит может временно превышаться.
+            if last_used >= protected_after:
+                continue
             path = Path(row["file_path"]).resolve() if row["file_path"] else None
             if path and cache_dir in path.parents:
                 path.unlink(missing_ok=True)

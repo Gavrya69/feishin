@@ -45,3 +45,55 @@ def test_cache_listing_empty(tmp_path):
     assert result["items"] == []
     assert result["limit_bytes"] == 10 * 1024**3
     assert Path(result["path"]).is_dir()
+
+
+def test_active_cache_file_is_protected_from_cleanup_and_delete(tmp_path):
+    cache = make_cache(tmp_path)
+    cache_dir = cache._ensure_cache_dir()
+    audio = cache_dir / "abcdefghijk.webm"
+    audio.write_bytes(b"audio")
+    from datetime import timedelta
+    from bridge.services.youtube_cache import utc_now
+    old = (utc_now() - timedelta(days=30)).isoformat()
+    with cache._connect() as db:
+        db.execute("INSERT INTO youtube_cache(video_id,title,status,file_path,file_size,created_at,last_used_at) VALUES(?,?,?,?,?,?,?)",
+                   ("abcdefghijk", "old", "ready", str(audio), audio.stat().st_size, old, old))
+    cache.acquire("abcdefghijk")
+    result = cache.cleanup()
+    assert audio.exists()
+    assert result["removed"] == 0
+    with pytest.raises(Exception, match="воспроизводится"):
+        cache.delete("abcdefghijk")
+    cache.release("abcdefghijk")
+    cache.cleanup()
+    assert not audio.exists()
+
+
+def test_download_uses_module_fallback_and_records_completed_file(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from types import SimpleNamespace
+
+    cache = make_cache(tmp_path)
+    with cache._connect() as db:
+        db.execute("INSERT INTO youtube_cache(video_id,status) VALUES(?, 'queued')", ("abcdefghijk",))
+    monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda _: None)
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        template = command[command.index("--output") + 1]
+        target = Path(template.replace("%(ext)s", "webm"))
+        target.write_bytes(b"mock audio")
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"id": "abcdefghijk", "title": "Test mix", "channel": "Example", "duration": 90}), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    cache._download("abcdefghijk")
+    assert captured["command"][1:3] == ["-m", "yt_dlp"]
+    with cache._connect() as db:
+        row = db.execute("SELECT status,title,channel_title,duration_seconds,file_path FROM youtube_cache WHERE video_id=?", ("abcdefghijk",)).fetchone()
+    assert row["status"] == "ready"
+    assert row["title"] == "Test mix"
+    assert row["channel_title"] == "Example"
+    assert row["duration_seconds"] == 90
+    assert Path(row["file_path"]).read_bytes() == b"mock audio"

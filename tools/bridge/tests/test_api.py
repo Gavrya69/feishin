@@ -71,3 +71,74 @@ def test_api_auth_and_tag_roundtrip(tmp_path: Path, monkeypatch):
     finally:
         client.close()
         get_settings.cache_clear()
+
+
+def test_public_youtube_api_is_origin_restricted(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+    from bridge.database import create_database
+    create_database(tmp_path / "data").initialize()
+    client = TestClient(create_app())
+    try:
+        origin = {"Origin": "http://127.0.0.1:9181"}
+        subscriptions = client.get("/public/youtube/subscriptions", headers=origin)
+        assert subscriptions.status_code == 200
+        assert subscriptions.json() == {"subscriptions": []}
+
+        settings = client.get("/public/youtube/cache/settings", headers=origin)
+        assert settings.status_code == 200
+        assert settings.json()["retention_days"] == 7
+        assert settings.json()["prefetch_count"] == 3
+        assert settings.json()["max_cache_gb"] == 10
+
+        cache_status = client.get("/public/youtube/cache/status/abcdefghijk", headers=origin)
+        assert cache_status.status_code == 200
+        assert cache_status.json()["status"] == "missing"
+
+        assert client.get(
+            "/public/youtube/subscriptions", headers={"Origin": "http://malicious.example"}
+        ).status_code == 403
+    finally:
+        client.close()
+        get_settings.cache_clear()
+
+
+def test_public_youtube_audio_endpoint_serves_cached_file(tmp_path: Path, monkeypatch):
+    import sqlite3
+    from bridge.database import create_database
+
+    data = tmp_path / "data"
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(data))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+    create_database(data).initialize()
+    cache_dir = data / "cache" / "youtube"
+    cache_dir.mkdir(parents=True)
+    audio_file = cache_dir / "abcdefghijk.webm"
+    audio_file.write_bytes(b"test audio bytes")
+    db_path = data / "bridge.sqlite3"
+    with sqlite3.connect(db_path) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS youtube_cache (
+            video_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', channel_title TEXT NOT NULL DEFAULT '',
+            duration_seconds INTEGER, status TEXT NOT NULL DEFAULT 'missing', file_path TEXT,
+            file_size INTEGER NOT NULL DEFAULT 0, created_at TEXT, last_used_at TEXT, error TEXT
+        )""")
+        db.execute("INSERT OR REPLACE INTO youtube_cache(video_id,title,status,file_path,file_size) VALUES(?,?,?,?,?)",
+                   ("abcdefghijk", "Test audio", "ready", str(audio_file), audio_file.stat().st_size))
+    client = TestClient(create_app())
+    try:
+        response = client.get("/public/youtube/cache/abcdefghijk/audio", headers={"Origin": "http://127.0.0.1:9181"})
+        assert response.status_code == 200
+        assert response.content == b"test audio bytes"
+        assert response.headers["content-type"].startswith("audio/webm")
+        assert "attachment" not in response.headers.get("content-disposition", "")
+        native_response = client.get("/public/youtube/cache/abcdefghijk/audio")
+        assert native_response.status_code == 200
+        assert native_response.content == b"test audio bytes"
+        assert client.get(
+            "/public/youtube/cache/abcdefghijk/audio", headers={"Origin": "http://malicious.example"}
+        ).status_code == 403
+    finally:
+        client.close()
+        get_settings.cache_clear()

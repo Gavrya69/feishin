@@ -28,6 +28,8 @@ export enum ItemListKey {
     PLAYLIST = LibraryItem.PLAYLIST,
     PLAYLIST_ALBUM = 'playlistAlbum',
     PLAYLIST_SONG = LibraryItem.PLAYLIST_SONG,
+    YOUTUBE_CHANNEL = 'youtubeChannel',
+    YOUTUBE_SONG = 'youtubeSong',
     QUEUE_SONG = LibraryItem.QUEUE_SONG,
     RADIO = 'radio',
     SIDE_QUEUE = 'sideQueue',
@@ -207,6 +209,11 @@ export enum TableColumn {
     USER_FAVORITE = 'userFavorite',
     USER_RATING = 'userRating',
     YEAR = 'year',
+    YOUTUBE_WATCHED = 'youtubeWatched',
+    YOUTUBE_RESUME = 'youtubeResume',
+    YOUTUBE_CACHE = 'youtubeCache',
+    YOUTUBE_URL = 'youtubeUrl',
+    YOUTUBE_VIEWS = 'youtubeViews',
 }
 
 export type DiscoveredServerItem = {

@@ -1,4 +1,6 @@
 import {
+    RiYoutubeFill,
+    RiYoutubeLine,
     RiAlbumFill,
     RiAlbumLine,
     RiFlag2Fill,
@@ -42,6 +44,9 @@ export const SidebarIcon = ({ active, route, size }: SidebarIconProps) => {
     const isActive = active !== undefined ? active : location.pathname === route;
     const renderIcon = () => {
         switch (route) {
+            case AppRoute.YOUTUBE:
+                if (isActive) return <RiYoutubeFill size={size} />;
+                return <RiYoutubeLine size={size} />;
             case AppRoute.HOME:
                 if (isActive) return <RiHome6Fill size={size} />;
                 return <RiHome6Line size={size} />;

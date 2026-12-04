@@ -16,6 +16,7 @@ import { SidebarCollectionList } from '/@/renderer/features/sidebar/components/s
 import { SidebarIcon } from '/@/renderer/features/sidebar/components/sidebar-icon';
 import { SidebarItem } from '/@/renderer/features/sidebar/components/sidebar-item';
 import { SidebarSyncthing } from '/@/renderer/features/sidebar/components/sidebar-syncthing';
+import { SidebarYoutubeList } from '/@/renderer/features/sidebar/components/sidebar-youtube-list';
 import {
     SidebarPlaylistAddDragContext,
     SidebarPlaylistList,
@@ -139,7 +140,7 @@ export const Sidebar = () => {
                         item: styles.accordionItem,
                         root: styles.accordionRoot,
                     }}
-                    defaultValue={['library', 'collections', 'playlists']}
+                    defaultValue={['library', 'collections', 'youtube', 'playlists']}
                     multiple
                 >
                     <Accordion.Item value="library">
@@ -174,6 +175,7 @@ export const Sidebar = () => {
                             </Accordion.Panel>
                         </Accordion.Item>
                     )}
+                    <SidebarYoutubeList />
                     {sidebarPlaylistList && <SidebarPlaylistSection />}
                 </Accordion>
             </ScrollArea>

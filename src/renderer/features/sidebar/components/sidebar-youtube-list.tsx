@@ -1,0 +1,537 @@
+import { useState, useCallback, useEffect, useMemo, memo, MouseEvent } from 'react';
+import { generatePath, Link, useLocation, useNavigate } from 'react-router';
+import { motion } from 'motion/react';
+
+import collapsedSidebarItemStyles from './collapsed-sidebar-item.module.css';
+import styles from './sidebar-playlist-list.module.css';
+
+import { ItemImage } from '/@/renderer/components/item-image/item-image';
+import imageColumnStyles from '/@/renderer/components/item-list/item-table-list/columns/image-column.module.css';
+import { ItemRowPlayControls } from '/@/renderer/features/shared/components/item-row-play-controls';
+import { PlayButton } from '/@/renderer/features/shared/components/play-button';
+import { LONG_PRESS_PLAY_BEHAVIOR, PlayTooltip } from '/@/renderer/features/shared/components/play-button-group';
+import { usePlayer } from '/@/renderer/features/player/context/player-context';
+import {
+    YoutubeChannelAction,
+    YoutubeChannelContextMenu,
+} from '/@/renderer/features/youtube/youtube-context-menus';
+import { youtubeSongForVideo } from '/@/renderer/features/youtube/youtube-video-list';
+import {
+    YoutubeChannelListItem,
+    YoutubeSubscription,
+    YoutubeVideoData,
+    youtubeChannelToListItem,
+} from '/@/renderer/features/youtube/youtube-types';
+import { AppRoute } from '/@/renderer/router/routes';
+import { usePlayButtonBehavior, useSidebarPlaylistMode } from '/@/renderer/store';
+import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
+import { RefreshButton } from '/@/renderer/features/shared/components/refresh-button';
+import { Accordion } from '/@/shared/components/accordion/accordion';
+import { animationProps } from '/@/shared/components/animations/animation-props';
+import { Divider } from '/@/shared/components/divider/divider';
+import { Group } from '/@/shared/components/group/group';
+import { Icon } from '/@/shared/components/icon/icon';
+import { Stack } from '/@/shared/components/stack/stack';
+import { Text } from '/@/shared/components/text/text';
+import { TextInput } from '/@/shared/components/text-input/text-input';
+import { Tooltip } from '/@/shared/components/tooltip/tooltip';
+import { ModalButton } from '/@/shared/components/modal/model-shared';
+import { closeAllModals, openModal } from '/@/shared/components/modal/modal';
+import { toast } from '/@/shared/components/toast/toast';
+import { LibraryItem } from '/@/shared/types/domain-types';
+import { Play } from '/@/shared/types/types';
+
+const API = 'http://127.0.0.1:8765/public/youtube';
+const BRIDGE_SERVER_ID = 'youtube-bridge';
+const SUBSCRIPTIONS_CHANGED_EVENT = 'youtube:subscriptions-changed';
+const MotionLink = motion.create(Link);
+
+type SubscriptionResponse = { subscriptions: YoutubeSubscription[] };
+type VideoResponse = { items: YoutubeVideoData[] };
+type RefreshAllResponse = {
+    checked: number;
+    results: Array<{ added?: number; error?: string }>;
+};
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    const response = await fetch(`${API}${path}`, {
+        ...init,
+        headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        throw new Error(body.detail || `Bridge вернул HTTP ${response.status}`);
+    }
+    return body as T;
+}
+
+const notifySubscriptionsChanged = () => {
+    window.dispatchEvent(new CustomEvent(SUBSCRIPTIONS_CHANGED_EVENT, { detail: { source: 'sidebar' } }));
+};
+
+const loadVideoList = async (subscriptionId: number) => {
+    const params = new URLSearchParams({ limit: '2000', subscription_id: String(subscriptionId) });
+    const result = await request<VideoResponse>(`/videos?${params.toString()}`);
+    return result.items;
+};
+
+const YoutubeChannelForm = ({
+    onCancel,
+    onSubmit,
+}: {
+    onCancel: () => void;
+    onSubmit: (url: string) => Promise<boolean>;
+}) => {
+    const [url, setUrl] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const [formError, setFormError] = useState('');
+
+    return (
+        <form
+            onSubmit={async (event) => {
+                event.preventDefault();
+                if (!url.trim() || submitting) return;
+                setSubmitting(true);
+                setFormError('');
+                try {
+                    const succeeded = await onSubmit(url.trim());
+                    if (succeeded) onCancel();
+                    else setFormError('Не удалось подключить канал. Проверь ссылку и доступность YouTube.');
+                } finally {
+                    setSubmitting(false);
+                }
+            }}
+        >
+            <Stack>
+                <TextInput
+                    autoFocus
+                    label="Ссылка на канал YouTube или @handle"
+                    onChange={(event) => setUrl(event.currentTarget.value)}
+                    placeholder="https://www.youtube.com/@channel"
+                    required
+                    value={url}
+                />
+                {formError && <Text c="red" size="sm">{formError}</Text>}
+                <Group justify="flex-end">
+                    <ModalButton onClick={onCancel} type="button" variant="subtle">Отмена</ModalButton>
+                    <ModalButton disabled={!url.trim() || submitting} loading={submitting} type="submit">
+                        Подключить канал
+                    </ModalButton>
+                </Group>
+            </Stack>
+        </form>
+    );
+};
+
+const openConnectChannelModal = (onSubmit: (url: string) => Promise<boolean>) => {
+    openModal({
+        children: <YoutubeChannelForm onCancel={() => closeAllModals()} onSubmit={onSubmit} />,
+        size: 'sm',
+        title: 'Подключить YouTube-канал',
+    });
+};
+
+const useYoutubeSidebarData = () => {
+    const [subscriptions, setSubscriptions] = useState<YoutubeSubscription[]>([]);
+    const [loading, setLoading] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
+    const [loadError, setLoadError] = useState('');
+
+    const reload = useCallback(async () => {
+        const result = await request<SubscriptionResponse>('/subscriptions');
+        setSubscriptions(result.subscriptions);
+        setLoadError('');
+    }, []);
+
+    useEffect(() => {
+        let active = true;
+        setLoading(true);
+        const load = () => reload().catch((error: unknown) => {
+            if (active) setLoadError(error instanceof Error ? error.message : 'Bridge недоступен');
+        });
+        void load().finally(() => { if (active) setLoading(false); });
+        const handleSubscriptionsChanged = (event: Event) => {
+            if ((event as CustomEvent<{ source?: string }>).detail?.source === 'sidebar') return;
+            void load();
+        };
+        window.addEventListener(SUBSCRIPTIONS_CHANGED_EVENT, handleSubscriptionsChanged);
+        return () => {
+            active = false;
+            window.removeEventListener(SUBSCRIPTIONS_CHANGED_EVENT, handleSubscriptionsChanged);
+        };
+    }, [reload]);
+
+    const refreshAll = useCallback(async () => {
+        setRefreshing(true);
+        try {
+            const result = await request<RefreshAllResponse>('/subscriptions/refresh-all', { method: 'POST' });
+            const added = result.results.reduce((sum, item) => sum + (item.added || 0), 0);
+            const failed = result.results.filter((item) => item.error).length;
+            await reload();
+            notifySubscriptionsChanged();
+            toast.success({ message: `Проверено каналов: ${result.checked}. Новых видео: ${added}.${failed ? ` Ошибок: ${failed}.` : ''}` });
+        } catch (error) {
+            toast.error({ message: error instanceof Error ? error.message : 'Не удалось обновить каналы YouTube' });
+        } finally {
+            setRefreshing(false);
+        }
+    }, [reload]);
+
+    const connectChannel = useCallback(async (url: string): Promise<boolean> => {
+        setLoading(true);
+        try {
+            const result = await request<{ subscription: YoutubeSubscription }>('/subscriptions', {
+                method: 'POST',
+                body: JSON.stringify({ url }),
+            });
+            const refreshed = await request<{ added: number }>(`/subscriptions/${result.subscription.id}/refresh`, { method: 'POST' });
+            await reload();
+            notifySubscriptionsChanged();
+            toast.success({ message: `Канал «${result.subscription.title}» подключён. Новых видео: ${refreshed.added}.` });
+            return true;
+        } catch (error) {
+            toast.error({ message: error instanceof Error ? error.message : 'Не удалось подключить канал' });
+            return false;
+        } finally {
+            setLoading(false);
+        }
+    }, [reload]);
+
+    const refreshChannel = useCallback(async (subscription: YoutubeSubscription) => {
+        setRefreshing(true);
+        try {
+            const result = await request<{ added: number }>(`/subscriptions/${subscription.id}/refresh`, { method: 'POST' });
+            await reload();
+            notifySubscriptionsChanged();
+            toast.success({ message: `«${subscription.title}»: новых видео — ${result.added}.` });
+        } catch (error) {
+            toast.error({ message: error instanceof Error ? error.message : 'Не удалось обновить канал' });
+        } finally {
+            setRefreshing(false);
+        }
+    }, [reload]);
+
+    const removeChannel = useCallback(async (subscription: YoutubeSubscription): Promise<boolean> => {
+        if (!window.confirm(`Отключить канал «${subscription.title}»? Уже скачанные файлы останутся в кэше.`)) return false;
+        try {
+            await request(`/subscriptions/${subscription.id}`, { method: 'DELETE' });
+            await reload();
+            notifySubscriptionsChanged();
+            toast.success({ message: `Канал «${subscription.title}» отключён.` });
+            return true;
+        } catch (error) {
+            toast.error({ message: error instanceof Error ? error.message : 'Не удалось отключить канал' });
+            return false;
+        }
+    }, [reload]);
+
+    return { connectChannel, loadError, loading, refreshAll, refreshChannel, refreshing, removeChannel, subscriptions };
+};
+
+const channelRoute = (item: YoutubeChannelListItem) =>
+    generatePath(AppRoute.YOUTUBE_DETAIL, {
+        subscriptionId: String(item.youtubeSubscription?.id ?? item.id.replace(/^youtube:/, '')),
+    });
+
+const YoutubeSidebarRow = memo(({
+    iconOnly = false,
+    item,
+    onAction,
+}: {
+    iconOnly?: boolean;
+    item: YoutubeChannelListItem;
+    onAction: (action: YoutubeChannelAction, item: YoutubeChannelListItem) => void;
+}) => {
+    const location = useLocation();
+    const playButtonBehavior = usePlayButtonBehavior();
+    const sidebarPlaylistMode = useSidebarPlaylistMode();
+    const isCompact = sidebarPlaylistMode === 'compact';
+    const [isHovered, setIsHovered] = useState(false);
+    const route = channelRoute(item);
+    const isActive = location.pathname === route;
+
+    const handlePlay = (playType: Play) => onAction(
+        playType === Play.NEXT ? 'next' : playType === Play.LAST ? 'last' : playType === Play.SHUFFLE ? 'shuffle' : 'play',
+        item,
+    );
+
+    const handleContextMenu = (event: MouseEvent<HTMLAnchorElement>) => {
+        event.preventDefault();
+        event.stopPropagation();
+        YoutubeChannelContextMenu.call({
+            event,
+            item,
+            onAction,
+        });
+    };
+
+    const image = (
+        <ItemImage
+            containerClassName={styles.imageContainer}
+            id={item.imageId}
+            itemType={LibraryItem.PLAYLIST}
+            src={item.imageUrl}
+            type="table"
+            serverId={BRIDGE_SERVER_ID}
+        />
+    );
+
+    return (
+        <MotionLink
+            {...animationProps.fadeIn}
+            className={[
+                styles.row,
+                isCompact && !iconOnly ? styles.rowCompact : '',
+                isHovered && !iconOnly ? styles.rowHover : '',
+                iconOnly ? styles.rowIconOnly : '',
+            ].filter(Boolean).join(' ')}
+            onContextMenu={handleContextMenu}
+            onMouseEnter={() => setIsHovered(true)}
+            onMouseLeave={() => setIsHovered(false)}
+            state={{ item }}
+            to={route}
+        >
+            {iconOnly ? (
+                <Tooltip label={item.name} openDelay={0} position="right">
+                    <div className={`${styles.iconOnlyImage} ${isActive ? styles.iconOnlyImageActive : ''}`}>
+                        {image}
+                        {isHovered && (
+                            <div className={imageColumnStyles.playButtonOverlay}>
+                                <PlayTooltip type={playButtonBehavior}>
+                                    <PlayButton
+                                        fill
+                                        onClick={() => handlePlay(playButtonBehavior)}
+                                        onLongPress={() => handlePlay(LONG_PRESS_PLAY_BEHAVIOR[playButtonBehavior])}
+                                    />
+                                </PlayTooltip>
+                            </div>
+                        )}
+                    </div>
+                </Tooltip>
+            ) : isCompact ? (
+                <>
+                    <Text className={`${styles.compactName} ${isActive ? styles.nameActive : ''}`} fw={500} size="md">
+                        {item.name}
+                    </Text>
+                    {isHovered && <ItemRowPlayControls className={`${styles.controls} ${styles.controlsCompact}`} onPlay={handlePlay} />}
+                </>
+            ) : (
+                <>
+                    <div className={styles.rowGroup}>
+                        {image}
+                        <div className={styles.metadata}>
+                            <Text className={`${styles.name} ${isActive ? styles.nameActive : ''}`} fw={500} size="md">
+                                {item.name}
+                            </Text>
+                            <div className={styles.metadataGroup}>
+                                <div className={`${styles.metadataGroupItem} ${styles.metadataGroupItemNoShrink}`}>
+                                    <Icon color="muted" icon="itemSong" size="sm" />
+                                    <Text isMuted size="sm">{item.songCount || 0}</Text>
+                                </div>
+                                {item.youtubeSubscription?.subscriber_count != null && (
+                                    <div className={styles.metadataGroupItem}>
+                                        <Icon color="muted" icon="user" size="sm" />
+                                        <Text isMuted size="sm">{Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(item.youtubeSubscription.subscriber_count)}</Text>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                    {isHovered && <ItemRowPlayControls className={styles.controls} onPlay={handlePlay} />}
+                </>
+            )}
+        </MotionLink>
+    );
+});
+
+export const SidebarYoutubeList = () => {
+    const navigate = useNavigate();
+    const location = useLocation();
+    const player = usePlayer();
+    const data = useYoutubeSidebarData();
+
+    const channelItems = useMemo(
+        () => data.subscriptions.map((subscription) => youtubeChannelToListItem(subscription)),
+        [data.subscriptions],
+    );
+
+    const playChannel = useCallback(async (item: YoutubeChannelListItem, playType: Play) => {
+        try {
+            if (!item.youtubeSubscription) return;
+            const videos = await loadVideoList(item.youtubeSubscription.id);
+            if (!videos.length) {
+                toast.info({ message: `В канале «${item.name}» пока нет видео. Нажми «Обновить», чтобы проверить публикации.` });
+                return;
+            }
+            player.addToQueueByData(
+                videos.map((video) => youtubeSongForVideo(video, BRIDGE_SERVER_ID)),
+                playType,
+                undefined,
+                null,
+                true,
+            );
+        } catch (error) {
+            toast.error({ message: error instanceof Error ? error.message : 'Не удалось добавить видео в очередь' });
+        }
+    }, [player]);
+
+    const handleAction = useCallback((action: YoutubeChannelAction, item: YoutubeChannelListItem) => {
+        const subscription = item.youtubeSubscription;
+        switch (action) {
+            case 'open-videos':
+                navigate(channelRoute(item), { state: { item } });
+                break;
+            case 'refresh':
+                if (subscription) void data.refreshChannel(subscription);
+                break;
+            case 'refresh-all':
+                void data.refreshAll();
+                break;
+            case 'remove':
+                if (subscription) {
+                    void data.removeChannel(subscription).then((deleted) => {
+                        if (deleted && location.pathname === channelRoute(item)) navigate(AppRoute.YOUTUBE);
+                    });
+                }
+                break;
+            case 'open':
+                if (subscription) {
+                    const url = subscription.external_id.startsWith('UC')
+                        ? `https://www.youtube.com/channel/${subscription.external_id}`
+                        : `https://www.youtube.com/${subscription.external_id.replace(/^\//, '')}`;
+                    window.open(url, '_blank', 'noopener,noreferrer');
+                }
+                break;
+            case 'play': void playChannel(item, Play.NOW); break;
+            case 'next': void playChannel(item, Play.NEXT); break;
+            case 'last': void playChannel(item, Play.LAST); break;
+            case 'shuffle': void playChannel(item, Play.SHUFFLE); break;
+        }
+    }, [data, location.pathname, navigate, playChannel]);
+
+    const openConnectModal = () => openConnectChannelModal(data.connectChannel);
+
+    return (
+        <>
+            <Divider my="xs" />
+            <Accordion.Item value="youtube">
+                <Accordion.Control component="div" role="button" style={{ userSelect: 'none' }}>
+                    <Group gap="xs" justify="space-between" pr="var(--theme-spacing-md)" wrap="nowrap">
+                        <Text className={styles.name} fw={500}>YouTube</Text>
+                        <Group gap="xs" wrap="nowrap">
+                            <RefreshButton
+                                loading={data.refreshing}
+                                onClick={(event) => { event.stopPropagation(); void data.refreshAll(); }}
+                                size="xs"
+                                tooltip={{ label: 'Обновить' }}
+                            />
+                            <ActionIcon
+                                icon="add"
+                                onClick={(event) => { event.stopPropagation(); openConnectModal(); }}
+                                size="xs"
+                                tooltip={{ label: 'Подключить канал' }}
+                                variant="subtle"
+                            />
+                            <ActionIcon
+                                component={Link}
+                                icon="list"
+                                onClick={(event) => event.stopPropagation()}
+                                size="xs"
+                                to={AppRoute.YOUTUBE}
+                                tooltip={{ label: 'Просмотреть каналы' }}
+                                variant="subtle"
+                            />
+                        </Group>
+                    </Group>
+                </Accordion.Control>
+                <Accordion.Panel className={styles.panel}>
+                    <div className={styles.list}>
+                        {data.loading ? <Text isMuted size="sm">Загрузка каналов…</Text> : null}
+                        {data.loadError && <Text c="red" size="sm">Не удалось загрузить каналы: {data.loadError}</Text>}
+                        {channelItems.map((item) => (
+                            <YoutubeSidebarRow item={item} key={item.id} onAction={handleAction} />
+                        ))}
+                        {!data.loading && !data.loadError && channelItems.length === 0 && (
+                            <Text isMuted size="sm">Каналы не подключены. Нажми «+», чтобы добавить канал.</Text>
+                        )}
+                    </div>
+                </Accordion.Panel>
+            </Accordion.Item>
+        </>
+    );
+};
+
+export const MobileSidebarYoutubeList = SidebarYoutubeList;
+
+export const CollapsedSidebarYoutubeList = () => {
+    const [isOpen, setIsOpen] = useState(true);
+    const navigate = useNavigate();
+    const location = useLocation();
+    const player = usePlayer();
+    const data = useYoutubeSidebarData();
+    const channelItems = useMemo(
+        () => data.subscriptions.map((subscription) => youtubeChannelToListItem(subscription)),
+        [data.subscriptions],
+    );
+
+    const playChannel = useCallback(async (item: YoutubeChannelListItem, playType: Play) => {
+        try {
+            if (!item.youtubeSubscription) return;
+            const videos = await loadVideoList(item.youtubeSubscription.id);
+            if (!videos.length) return toast.info({ message: `В канале «${item.name}» пока нет видео.` });
+            player.addToQueueByData(videos.map((video) => youtubeSongForVideo(video, BRIDGE_SERVER_ID)), playType, undefined, null, true);
+        } catch (error) {
+            toast.error({ message: error instanceof Error ? error.message : 'Не удалось добавить видео в очередь' });
+        }
+    }, [player]);
+
+    const handleAction = useCallback((action: YoutubeChannelAction, item: YoutubeChannelListItem) => {
+        const subscription = item.youtubeSubscription;
+        switch (action) {
+            case 'open-videos': navigate(channelRoute(item), { state: { item } }); break;
+            case 'refresh': if (subscription) void data.refreshChannel(subscription); break;
+            case 'refresh-all': void data.refreshAll(); break;
+            case 'remove':
+                if (subscription) {
+                    void data.removeChannel(subscription).then((deleted) => {
+                        if (deleted && location.pathname === channelRoute(item)) navigate(AppRoute.YOUTUBE);
+                    });
+                }
+                break;
+            case 'open':
+                if (subscription) window.open(
+                    subscription.external_id.startsWith('UC') ? `https://www.youtube.com/channel/${subscription.external_id}` : `https://www.youtube.com/${subscription.external_id.replace(/^\//, '')}`,
+                    '_blank', 'noopener,noreferrer',
+                );
+                break;
+            case 'play': void playChannel(item, Play.NOW); break;
+            case 'next': void playChannel(item, Play.NEXT); break;
+            case 'last': void playChannel(item, Play.LAST); break;
+            case 'shuffle': void playChannel(item, Play.SHUFFLE); break;
+        }
+    }, [data, location.pathname, navigate, playChannel]);
+
+    return (
+        <div className={styles.collapsedList}>
+            <Divider mx="md" />
+            <Link className={styles.collapsedHeader} to={AppRoute.YOUTUBE}>
+                <Text className={collapsedSidebarItemStyles.textWrapper} fw="600" isMuted size="xs">YouTube</Text>
+            </Link>
+            <Group gap="xs" justify="center" wrap="nowrap">
+                <ActionIcon
+                    icon={isOpen ? 'arrowUpS' : 'arrowDownS'}
+                    onClick={() => setIsOpen((open) => !open)}
+                    size="xs"
+                    tooltip={{ label: isOpen ? 'Свернуть' : 'Развернуть' }}
+                    variant="subtle"
+                />
+                <RefreshButton loading={data.refreshing} onClick={() => void data.refreshAll()} size="xs" tooltip={{ label: 'Обновить' }} />
+                <ActionIcon icon="add" onClick={() => openConnectChannelModal(data.connectChannel)} size="xs" tooltip={{ label: 'Подключить канал' }} variant="subtle" />
+                <ActionIcon component={Link} icon="list" to={AppRoute.YOUTUBE} size="xs" tooltip={{ label: 'Просмотреть каналы' }} variant="subtle" />
+            </Group>
+            {isOpen && channelItems.map((item) => (
+                <YoutubeSidebarRow iconOnly item={item} key={item.id} onAction={handleAction} />
+            ))}
+        </div>
+    );
+};

@@ -1,0 +1,294 @@
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from bridge.services.youtube_cache import YouTubeCache, extract_video_id
+
+
+class YouTubeLibraryError(ValueError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def normalize_channel_url(value: str) -> str:
+    value = value.strip()
+    if value.startswith("@"):
+        value = f"https://www.youtube.com/{value}"
+    parsed = urlparse(value if "://" in value else f"https://{value}")
+    host = (parsed.hostname or "").lower()
+    if host not in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+        raise YouTubeLibraryError("Укажи ссылку на канал YouTube")
+    path = parsed.path.rstrip("/")
+    if not (path.startswith("/@") or path.startswith("/channel/") or path.startswith("/c/") or path.startswith("/user/")):
+        raise YouTubeLibraryError("Ссылка должна вести на канал, например youtube.com/@channel")
+    if path.endswith("/videos"):
+        path = path[:-7].rstrip("/")
+    return f"https://www.youtube.com{path}/videos"
+
+
+def _yt_dlp() -> list[str]:
+    executable = shutil.which("yt-dlp")
+    return [executable] if executable else [sys.executable, "-m", "yt_dlp"]
+
+
+class YouTubeLibrary:
+    def __init__(self, database_path: Path, cache: YouTubeCache) -> None:
+        self.database_path = database_path
+        self.cache = cache
+        with self._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS external_subscriptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    avatar_url TEXT,
+                    subscriber_count INTEGER,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    last_checked_at TEXT,
+                    UNIQUE(provider, external_id)
+                );
+                CREATE TABLE IF NOT EXISTS external_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    subscription_id INTEGER REFERENCES external_subscriptions(id) ON DELETE SET NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    published_at TEXT,
+                    first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(provider, external_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_external_items_published ON external_items(published_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_external_items_subscription ON external_items(subscription_id, published_at DESC);
+            """)
+            # Migration for databases created by earlier YouTube Bridge versions.
+            subscription_columns = {row[1] for row in db.execute("PRAGMA table_info(external_subscriptions)").fetchall()}
+            if "avatar_url" not in subscription_columns:
+                db.execute("ALTER TABLE external_subscriptions ADD COLUMN avatar_url TEXT")
+            if "subscriber_count" not in subscription_columns:
+                db.execute("ALTER TABLE external_subscriptions ADD COLUMN subscriber_count INTEGER")
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.database_path, timeout=15)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
+
+    @staticmethod
+    def _channel_avatar(info: dict[str, Any]) -> str | None:
+        direct = info.get("channel_thumbnail") or info.get("channel_avatar") or info.get("thumbnail")
+        if isinstance(direct, str) and direct.startswith(("https://", "http://")):
+            return direct
+        thumbnails = info.get("thumbnails")
+        if isinstance(thumbnails, list):
+            for thumbnail in reversed(thumbnails):
+                if isinstance(thumbnail, dict) and isinstance(thumbnail.get("url"), str):
+                    url = thumbnail["url"]
+                    if url.startswith(("https://", "http://")):
+                        return url
+        return None
+
+    @staticmethod
+    def _channel_subscriber_count(info: dict[str, Any]) -> int | None:
+        value = info.get("channel_follower_count") or info.get("subscriber_count")
+        try:
+            parsed = int(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+        return parsed if parsed is not None and parsed >= 0 else None
+
+    @staticmethod
+    def _public_item(row: sqlite3.Row, cached: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        try:
+            metadata = json.loads(row["metadata_json"] or "{}")
+        except (json.JSONDecodeError, TypeError):
+            metadata = {}
+        return {
+            "id": row["external_id"], "title": row["title"],
+            "subscription_id": row["subscription_id"], "published_at": row["published_at"],
+            "first_seen_at": row["first_seen_at"], "thumbnail": metadata.get("thumbnail"),
+            "duration_seconds": metadata.get("duration_seconds"), "channel_title": metadata.get("channel_title", ""),
+            "description": metadata.get("description", ""), "view_count": metadata.get("view_count"), "watched": bool(metadata.get("watched", False)), "resume_seconds": float(metadata.get("resume_seconds", 0) or 0), "url": f"https://www.youtube.com/watch?v={row['external_id']}",
+            "cache": cached.get(row["external_id"], {"status": "missing", "cached": False}),
+        }
+
+    def list_subscriptions(self) -> dict[str, Any]:
+        with self._connect() as db:
+            rows = db.execute("""SELECT s.*, COUNT(i.id) AS item_count FROM external_subscriptions s
+                LEFT JOIN external_items i ON i.subscription_id=s.id AND i.provider='youtube'
+                WHERE s.provider='youtube' GROUP BY s.id ORDER BY s.added_at DESC""").fetchall()
+        return {"subscriptions": [dict(row) for row in rows]}
+
+    def add_subscription(self, url: str) -> dict[str, Any]:
+        normalized = normalize_channel_url(url)
+        # Resolve the canonical channel ID and title before writing a subscription.
+        command = _yt_dlp() + ["--flat-playlist", "--playlist-end", "1", "--dump-single-json", "--no-warnings", normalized]
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, check=False)
+        if result.returncode != 0:
+            raise YouTubeLibraryError((result.stderr or "Не удалось прочитать канал через yt-dlp")[-1200:])
+        try:
+            info = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise YouTubeLibraryError("yt-dlp вернул некорректные данные канала") from exc
+        resolved_id = str(info.get("channel_id") or info.get("id") or "").strip()
+        title = str(info.get("channel") or info.get("uploader") or info.get("title") or resolved_id).strip()
+        if resolved_id.startswith("UC"):
+            channel_id = resolved_id
+        else:
+            # Some yt-dlp channel extractors only return a handle/slug; keep the validated URL path.
+            channel_id = urlparse(normalized).path.removesuffix("/videos").strip("/")
+        if not channel_id:
+            raise YouTubeLibraryError("Не удалось определить ID канала")
+        with self._connect() as db:
+            db.execute("""INSERT INTO external_subscriptions(
+                    provider,external_id,title,avatar_url,subscriber_count,enabled,last_checked_at
+                ) VALUES('youtube',?,?,?,?,1,NULL)
+                ON CONFLICT(provider,external_id) DO UPDATE SET
+                    title=excluded.title,
+                    avatar_url=COALESCE(excluded.avatar_url,external_subscriptions.avatar_url),
+                    subscriber_count=COALESCE(excluded.subscriber_count,external_subscriptions.subscriber_count),
+                    enabled=1""",
+                (channel_id, title, self._channel_avatar(info), self._channel_subscriber_count(info)))
+            row = db.execute("SELECT * FROM external_subscriptions WHERE provider='youtube' AND external_id=?", (channel_id,)).fetchone()
+        return dict(row)
+
+    def delete_subscription(self, subscription_id: int) -> bool:
+        with self._connect() as db:
+            row = db.execute("SELECT id FROM external_subscriptions WHERE id=? AND provider='youtube'", (subscription_id,)).fetchone()
+            if not row:
+                return False
+            db.execute("DELETE FROM external_items WHERE subscription_id=? AND provider='youtube'", (subscription_id,))
+            db.execute("DELETE FROM external_subscriptions WHERE id=?", (subscription_id,))
+        return True
+
+    def refresh_subscription(self, subscription_id: int, max_items: int = 500) -> dict[str, Any]:
+        with self._connect() as db:
+            subscription = db.execute("SELECT * FROM external_subscriptions WHERE id=? AND provider='youtube'", (subscription_id,)).fetchone()
+        if not subscription:
+            raise YouTubeLibraryError("Канал не найден")
+        channel_id = subscription["external_id"]
+        # The channel URL is stable for canonical channel IDs and avoids requiring an API key.
+        channel_path = f"channel/{channel_id}" if channel_id.startswith("UC") else channel_id
+        url = f"https://www.youtube.com/{channel_path}/videos"
+        command = _yt_dlp() + ["--flat-playlist", "--playlist-end", str(max_items), "--dump-single-json", "--no-warnings", url]
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, check=False)
+        if result.returncode != 0:
+            raise YouTubeLibraryError((result.stderr or "Не удалось обновить список видео")[-1200:])
+        try:
+            info = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise YouTubeLibraryError("yt-dlp вернул некорректный список видео") from exc
+        entries = info.get("entries") or []
+        now = _now()
+        added = 0
+        updated = 0
+        with self._connect() as db:
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                video_id = str(entry.get("id") or "")
+                if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+                    continue
+                title = str(entry.get("title") or video_id)
+                metadata = {
+                    "thumbnail": entry.get("thumbnail") or (entry.get("thumbnails") or [{}])[-1].get("url"),
+                    "duration_seconds": entry.get("duration"),
+                    "channel_title": entry.get("channel") or entry.get("uploader") or subscription["title"],
+                    "description": entry.get("description") or "",
+                    "view_count": entry.get("view_count"),
+                }
+                published = entry.get("release_timestamp") or entry.get("timestamp")
+                published_at = datetime.fromtimestamp(published, timezone.utc).isoformat() if isinstance(published, (int, float)) else None
+                if published_at is None:
+                    upload_date = str(entry.get("upload_date") or "")
+                    if re.fullmatch(r"\d{8}", upload_date):
+                        published_at = f"{upload_date[:4]}-{upload_date[4:6]}-{upload_date[6:8]}T00:00:00+00:00"
+                before = db.execute("SELECT id FROM external_items WHERE provider='youtube' AND external_id=?", (video_id,)).fetchone()
+                if before:
+                    old = db.execute("SELECT metadata_json FROM external_items WHERE provider='youtube' AND external_id=?", (video_id,)).fetchone()
+                    try:
+                        old_metadata = json.loads(old["metadata_json"] or "{}")
+                    except (json.JSONDecodeError, TypeError):
+                        old_metadata = {}
+                    metadata["watched"] = bool(old_metadata.get("watched", False))
+                    metadata["resume_seconds"] = float(old_metadata.get("resume_seconds", 0) or 0)
+                db.execute("""INSERT INTO external_items(provider,external_id,subscription_id,title,metadata_json,published_at)
+                    VALUES('youtube',?,?,?,?,?) ON CONFLICT(provider,external_id) DO UPDATE SET
+                    subscription_id=excluded.subscription_id,title=excluded.title,metadata_json=excluded.metadata_json,
+                    published_at=COALESCE(excluded.published_at,external_items.published_at)""",
+                    (video_id, subscription_id, title, json.dumps(metadata, ensure_ascii=False), published_at))
+                if before:
+                    updated += 1
+                else:
+                    added += 1
+            db.execute("""UPDATE external_subscriptions SET
+                    last_checked_at=?, title=?,
+                    avatar_url=COALESCE(?, avatar_url),
+                    subscriber_count=COALESCE(?, subscriber_count)
+                WHERE id=?""", (
+                    now,
+                    str(info.get("channel") or info.get("uploader") or subscription["title"]),
+                    self._channel_avatar(info),
+                    self._channel_subscriber_count(info),
+                    subscription_id,
+                ))
+        return {"subscription_id": subscription_id, "found": len(entries), "added": added, "updated": updated, "checked_at": now}
+
+    def refresh_all(self) -> dict[str, Any]:
+        with self._connect() as db:
+            ids = [row[0] for row in db.execute("SELECT id FROM external_subscriptions WHERE provider='youtube' AND enabled=1 ORDER BY id").fetchall()]
+        results = []
+        for subscription_id in ids:
+            try:
+                results.append(self.refresh_subscription(subscription_id))
+            except YouTubeLibraryError as exc:
+                results.append({"subscription_id": subscription_id, "error": str(exc)})
+        return {"checked": len(ids), "results": results}
+
+    def list_items(self, subscription_id: int | None = None, limit: int = 500, offset: int = 0) -> dict[str, Any]:
+        with self._connect() as db:
+            if subscription_id is None:
+                rows = db.execute("SELECT * FROM external_items WHERE provider='youtube' ORDER BY CASE WHEN published_at IS NULL THEN 1 ELSE 0 END, published_at DESC, first_seen_at DESC, external_id ASC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
+            else:
+                rows = db.execute("SELECT * FROM external_items WHERE provider='youtube' AND subscription_id=? ORDER BY CASE WHEN published_at IS NULL THEN 1 ELSE 0 END, published_at DESC, first_seen_at DESC, external_id ASC LIMIT ? OFFSET ?", (subscription_id, limit, offset)).fetchall()
+            cache_rows = db.execute("SELECT video_id,status,file_size,error FROM youtube_cache").fetchall()
+        cached = {row["video_id"]: {"status": row["status"], "file_size": row["file_size"], "error": row["error"], "cached": row["status"] == "ready"} for row in cache_rows}
+        return {"items": [self._public_item(row, cached) for row in rows]}
+
+    def update_item_state(self, video_id: str, watched: bool | None = None, resume_seconds: float | None = None) -> dict[str, Any]:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+            raise YouTubeLibraryError("Некорректный ID видео")
+        with self._connect() as db:
+            row = db.execute("SELECT metadata_json FROM external_items WHERE provider='youtube' AND external_id=?", (video_id,)).fetchone()
+            if not row:
+                raise YouTubeLibraryError("Видео не найдено в базе")
+            try:
+                metadata = json.loads(row["metadata_json"] or "{}")
+            except (json.JSONDecodeError, TypeError):
+                metadata = {}
+            if watched is not None:
+                metadata["watched"] = bool(watched)
+            if resume_seconds is not None:
+                metadata["resume_seconds"] = max(0.0, min(float(resume_seconds), 86400.0))
+            db.execute("UPDATE external_items SET metadata_json=? WHERE provider='youtube' AND external_id=?", (json.dumps(metadata, ensure_ascii=False), video_id))
+        return {"id": video_id, "watched": bool(metadata.get("watched", False)), "resume_seconds": float(metadata.get("resume_seconds", 0) or 0)}
+
+    def cache_video(self, video_id: str) -> dict[str, Any]:
+        try:
+            return self.cache.enqueue(video_id)
+        except ValueError as exc:
+            raise YouTubeLibraryError(str(exc)) from exc

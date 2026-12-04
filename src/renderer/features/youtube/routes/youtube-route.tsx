@@ -1,0 +1,730 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { generatePath, Link, useNavigate, useParams } from 'react-router';
+
+import styles from './youtube-route.module.css';
+
+import { ItemControls } from '/@/renderer/components/item-list/types';
+import {
+    YOUTUBE_CHANNEL_TABLE_COLUMNS,
+    YOUTUBE_SONG_TABLE_COLUMNS,
+} from '/@/renderer/components/item-list/item-table-list/default-columns';
+import { eventEmitter } from '/@/renderer/events/event-emitter';
+import { ListContext } from '/@/renderer/context/list-context';
+import { AnimatedPage } from '/@/renderer/features/shared/components/animated-page';
+import { FilterBar } from '/@/renderer/features/shared/components/filter-bar';
+import { LibraryHeader, LibraryHeaderMenu } from '/@/renderer/features/shared/components/library-header';
+import { LibraryHeaderBar } from '/@/renderer/features/shared/components/library-header-bar';
+import { PageHeader } from '/@/renderer/components/page-header/page-header';
+import { ListConfigMenu, SONG_DISPLAY_TYPES } from '/@/renderer/features/shared/components/list-config-menu';
+import { ListDisplayTypeToggleButton } from '/@/renderer/features/shared/components/list-display-type-toggle-button';
+import { ListRefreshButton } from '/@/renderer/features/shared/components/list-refresh-button';
+import { ListSearchInput } from '/@/renderer/features/shared/components/list-search-input';
+import { ListSortByDropdown } from '/@/renderer/features/shared/components/list-sort-by-dropdown';
+import { ListSortOrderToggleButton } from '/@/renderer/features/shared/components/list-sort-order-toggle-button';
+import { MoreButton } from '/@/renderer/features/shared/components/more-button';
+import { usePlayer } from '/@/renderer/features/player/context/player-context';
+import { searchLibraryItems } from '/@/renderer/features/shared/utils';
+import { sortSongList } from '/@/shared/api/utils';
+import { useSearchTermFilter } from '/@/renderer/features/shared/hooks/use-search-term-filter';
+import { useSortByFilter } from '/@/renderer/features/shared/hooks/use-sort-by-filter';
+import { useSortOrderFilter } from '/@/renderer/features/shared/hooks/use-sort-order-filter';
+import { YoutubeVideoContextMenu, YoutubeChannelContextMenu, YoutubeVideoAction, YoutubeChannelAction } from '/@/renderer/features/youtube/youtube-context-menus';
+import { YoutubeTableActionsProvider } from '/@/renderer/features/youtube/youtube-table-context';
+import { YoutubeChannelList } from '/@/renderer/features/youtube/youtube-channel-list';
+import { YoutubeVideoList, youtubeSongForVideo } from '/@/renderer/features/youtube/youtube-video-list';
+import {
+    YoutubeChannelListItem,
+    YoutubeSong,
+    YoutubeSubscription,
+    YoutubeVideoData,
+    youtubeChannelToListItem,
+} from '/@/renderer/features/youtube/youtube-types';
+
+import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
+import { closeAllModals as closeSharedModals, openModal } from '/@/shared/components/modal/modal';
+import { ModalButton } from '/@/shared/components/modal/model-shared';
+import { TextInput } from '/@/shared/components/text-input/text-input';
+import { LibraryItem, PlaylistListSort, SongListSort, SortOrder, Song } from '/@/shared/types/domain-types';
+import { AppRoute } from '/@/renderer/router/routes';
+import { ItemListKey, Play } from '/@/shared/types/types';
+import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
+import { Button } from '/@/shared/components/button/button';
+import { Divider } from '/@/shared/components/divider/divider';
+import { Group } from '/@/shared/components/group/group';
+import { Icon } from '/@/shared/components/icon/icon';
+import { Stack } from '/@/shared/components/stack/stack';
+import { Text } from '/@/shared/components/text/text';
+import { Tooltip } from '/@/shared/components/tooltip/tooltip';
+
+const API = 'http://127.0.0.1:8765/public/youtube';
+const BRIDGE_SERVER_ID = 'youtube-bridge';
+const notifyYoutubeSubscriptionsChanged = () => {
+    window.dispatchEvent(new CustomEvent('youtube:subscriptions-changed', { detail: { source: 'route' } }));
+};
+
+type CacheSettings = { retention_days: number; prefetch_count: number; max_cache_gb: number; cache_dir: string };
+type CacheInfo = { used_bytes: number; limit_bytes: number; items: Array<{ video_id: string; status: string }> };
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    const response = await fetch(`${API}${path}`, {
+        ...init,
+        headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.detail || `Bridge вернул HTTP ${response.status}`);
+    return body as T;
+}
+
+async function fetchYoutubeVideos(subscriptionId: number | null, limit = 2000) {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (subscriptionId !== null) params.set('subscription_id', String(subscriptionId));
+    return request<{ items: YoutubeVideoData[] }>(`/videos?${params.toString()}`);
+}
+
+function youtubeChannelUrl(subscription: YoutubeSubscription) {
+    return subscription.external_id.startsWith('UC')
+        ? `https://www.youtube.com/channel/${subscription.external_id}`
+        : `https://www.youtube.com/${subscription.external_id.replace(/^\//, '')}`;
+}
+
+function youtubeChannelSortValue(item: YoutubeChannelListItem, sortBy: PlaylistListSort) {
+    switch (sortBy) {
+        case PlaylistListSort.SONG_COUNT:
+            return item.songCount ?? 0;
+        case PlaylistListSort.OWNER:
+            return item.owner ?? '';
+        case PlaylistListSort.PUBLIC:
+            return item.public ? 1 : 0;
+        case PlaylistListSort.DURATION:
+            return item.duration ?? 0;
+        case PlaylistListSort.UPDATED_AT:
+            return item.youtubeLastCheckedAt ?? '';
+        case PlaylistListSort.NAME:
+        default:
+            return item.name;
+    }
+}
+
+function sortYoutubeChannels(
+    items: YoutubeChannelListItem[],
+    sortBy: PlaylistListSort,
+    sortOrder: SortOrder | null | undefined,
+) {
+    const direction = sortOrder === SortOrder.DESC ? -1 : 1;
+    return [...items].sort((a, b) => {
+        if (a.youtubeAllVideos || b.youtubeAllVideos) {
+            return a.youtubeAllVideos ? (b.youtubeAllVideos ? 0 : -1) : 1;
+        }
+        const left = youtubeChannelSortValue(a, sortBy);
+        const right = youtubeChannelSortValue(b, sortBy);
+        const result = typeof left === 'number' && typeof right === 'number'
+            ? left - right
+            : String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: 'base' });
+        return result * direction;
+    });
+}
+
+const YoutubeChannelForm = ({
+    onCancel,
+    onSubmit,
+}: {
+    onCancel: () => void;
+    onSubmit: (url: string) => Promise<boolean>;
+}) => {
+    const [url, setUrl] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const [formError, setFormError] = useState('');
+
+    return (
+        <form onSubmit={async (event) => {
+            event.preventDefault();
+            if (!url.trim()) return;
+            setSubmitting(true);
+            setFormError('');
+            try {
+                const succeeded = await onSubmit(url.trim());
+                if (succeeded) onCancel();
+                else setFormError('Не удалось подключить канал. Проверь ссылку и доступность YouTube.');
+            } finally {
+                setSubmitting(false);
+            }
+        }}>
+            <Stack>
+                <TextInput
+                    autoFocus
+                    label="Ссылка на канал YouTube или @handle"
+                    onChange={(event) => setUrl(event.currentTarget.value)}
+                    placeholder="https://www.youtube.com/@channel"
+                    required
+                    value={url}
+                />
+                {formError && <Text c="red" size="sm">{formError}</Text>}
+                <Group justify="flex-end">
+                    <ModalButton onClick={onCancel} type="button" variant="subtle">Отмена</ModalButton>
+                    <ModalButton disabled={!url.trim() || submitting} loading={submitting} type="submit">
+                        Подключить канал
+                    </ModalButton>
+                </Group>
+            </Stack>
+        </form>
+    );
+};
+
+const YouTubeRoute = () => {
+    const { subscriptionId: routeSubscriptionId } = useParams();
+    const navigate = useNavigate();
+    const player = usePlayer();
+    const [subscriptions, setSubscriptions] = useState<YoutubeSubscription[]>([]);
+    const [videos, setVideos] = useState<YoutubeVideoData[]>([]);
+    const [cacheSettings, setCacheSettings] = useState<CacheSettings | null>(null);
+    const [cacheInfo, setCacheInfo] = useState<CacheInfo | null>(null);
+    const [showCacheSettings, setShowCacheSettings] = useState(false);
+    const [headerCollapsed, setHeaderCollapsed] = useLocalStorage<boolean>({ defaultValue: false, key: 'playlist-header-collapsed' });
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const { searchTerm } = useSearchTermFilter('');
+    const { sortBy: channelSortBy } = useSortByFilter<PlaylistListSort>(PlaylistListSort.NAME, ItemListKey.YOUTUBE_CHANNEL);
+    const { sortOrder: channelSortOrder } = useSortOrderFilter(SortOrder.ASC, ItemListKey.YOUTUBE_CHANNEL);
+    const { sortBy: songSortBy } = useSortByFilter<SongListSort>(SongListSort.RECENTLY_ADDED, ItemListKey.YOUTUBE_SONG);
+    const { sortOrder: songSortOrder } = useSortOrderFilter(SortOrder.DESC, ItemListKey.YOUTUBE_SONG);
+
+    const isDetailRoute = routeSubscriptionId !== undefined;
+    const isAllVideosRoute = routeSubscriptionId === 'all';
+    const parsedSubscriptionId = routeSubscriptionId && !isAllVideosRoute ? Number(routeSubscriptionId) : null;
+    const selectedSubscriptionId = parsedSubscriptionId !== null && Number.isInteger(parsedSubscriptionId)
+        ? parsedSubscriptionId
+        : null;
+    const selectedSubscription = useMemo(
+        () => subscriptions.find((item) => item.id === selectedSubscriptionId),
+        [subscriptions, selectedSubscriptionId],
+    );
+    const detailRouteInvalid = isDetailRoute && !isAllVideosRoute && selectedSubscriptionId === null;
+
+    const loadSubscriptions = useCallback(async () => {
+        const result = await request<{ subscriptions: YoutubeSubscription[] }>('/subscriptions');
+        setSubscriptions(result.subscriptions);
+    }, []);
+
+    const loadVideos = useCallback(async () => {
+        const result = await fetchYoutubeVideos(selectedSubscriptionId, isDetailRoute ? 2000 : 500);
+        setVideos(result.items);
+    }, [isDetailRoute, selectedSubscriptionId]);
+
+    const loadCacheSettings = useCallback(async () => {
+        const [settings, cache] = await Promise.all([
+            request<CacheSettings>('/cache/settings'),
+            request<CacheInfo>('/cache'),
+        ]);
+        setCacheSettings(settings);
+        setCacheInfo(cache);
+    }, []);
+
+    const reload = useCallback(async () => {
+        setError('');
+        try {
+            await Promise.all([loadSubscriptions(), loadVideos(), loadCacheSettings()]);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось подключиться к Bridge');
+        }
+    }, [loadCacheSettings, loadSubscriptions, loadVideos]);
+
+    useEffect(() => { void reload(); }, [reload]);
+    useEffect(() => {
+        const handleSubscriptionsChanged = (event: Event) => {
+            if ((event as CustomEvent<{ source?: string }>).detail?.source === 'route') return;
+            void reload().catch(() => undefined);
+        };
+        window.addEventListener('youtube:subscriptions-changed', handleSubscriptionsChanged);
+        return () => window.removeEventListener('youtube:subscriptions-changed', handleSubscriptionsChanged);
+    }, [reload]);
+    useEffect(() => {
+        const timer = window.setInterval(() => { void loadVideos().catch(() => undefined); }, 8000);
+        return () => window.clearInterval(timer);
+    }, [loadVideos]);
+
+    const addChannel = useCallback(async (url: string): Promise<boolean> => {
+        setLoading(true);
+        setError('');
+        setNotice('');
+        try {
+            const result = await request<{ subscription: YoutubeSubscription }>('/subscriptions', {
+                method: 'POST',
+                body: JSON.stringify({ url }),
+            });
+            const refresh = await request<{ added: number }>(`/subscriptions/${result.subscription.id}/refresh`, { method: 'POST' });
+            await Promise.all([loadSubscriptions(), loadCacheSettings()]);
+            notifyYoutubeSubscriptionsChanged();
+            setNotice(`Канал подключён. Новых видео: ${refresh.added}.`);
+            navigate(generatePath(AppRoute.YOUTUBE_DETAIL, { subscriptionId: String(result.subscription.id) }));
+            return true;
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось подключить канал');
+            return false;
+        } finally {
+            setLoading(false);
+        }
+    }, [loadCacheSettings, loadSubscriptions, navigate]);
+
+    const openAddChannelModal = useCallback(() => {
+        openModal({
+            children: <YoutubeChannelForm onCancel={() => closeSharedModals()} onSubmit={addChannel} />,
+            size: 'sm',
+            title: 'Подключить YouTube-канал',
+        });
+    }, [addChannel]);
+
+    const refreshAllChannels = useCallback(async () => {
+        setLoading(true);
+        setError('');
+        setNotice('Проверяю публикации каналов…');
+        try {
+            const result = await request<{ checked: number; results: Array<{ added?: number; error?: string }> }>('/subscriptions/refresh-all', { method: 'POST' });
+            const added = result.results.reduce((sum, item) => sum + (item.added || 0), 0);
+            const failed = result.results.filter((item) => item.error).length;
+            setNotice(`Проверено каналов: ${result.checked}. Новых видео: ${added}.${failed ? ` Ошибок: ${failed}.` : ''}`);
+            await Promise.all([loadSubscriptions(), loadVideos()]);
+            notifyYoutubeSubscriptionsChanged();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось обновить каналы');
+        } finally {
+            setLoading(false);
+        }
+    }, [loadSubscriptions, loadVideos]);
+
+    const refreshChannel = useCallback(async (subscription: YoutubeSubscription) => {
+        setLoading(true);
+        setError('');
+        try {
+            const result = await request<{ added: number }>(`/subscriptions/${subscription.id}/refresh`, { method: 'POST' });
+            setNotice(`«${subscription.title}»: новых видео — ${result.added}.`);
+            await Promise.all([loadSubscriptions(), loadVideos()]);
+            notifyYoutubeSubscriptionsChanged();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось обновить канал');
+        } finally {
+            setLoading(false);
+        }
+    }, [loadSubscriptions, loadVideos]);
+
+    const cacheVideo = useCallback(async (video: YoutubeVideoData) => {
+        setError('');
+        setNotice(`Добавлено в очередь загрузки: ${video.title}`);
+        try {
+            await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: video.id }) });
+            await Promise.all([loadVideos(), loadCacheSettings()]);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось поставить загрузку в очередь');
+        }
+    }, [loadCacheSettings, loadVideos]);
+
+    const removeCachedVideo = useCallback(async (video: YoutubeVideoData) => {
+        try {
+            await request(`/cache/${video.id}`, { method: 'DELETE' });
+            setNotice(`Удалено из кэша: ${video.title}`);
+            await Promise.all([loadVideos(), loadCacheSettings()]);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось удалить файл кэша');
+        }
+    }, [loadCacheSettings, loadVideos]);
+
+    const setWatched = useCallback(async (video: YoutubeVideoData, watched: boolean) => {
+        setVideos((items) => items.map((item) => item.id === video.id ? { ...item, watched } : item));
+        try {
+            await request(`/videos/${video.id}/state`, { method: 'PATCH', body: JSON.stringify({ watched }) });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось сохранить состояние');
+            await loadVideos().catch(() => undefined);
+        }
+    }, [loadVideos]);
+
+    const playVideo = useCallback(async (video: YoutubeVideoData, playType: Play = Play.NOW) => {
+        setError('');
+        try {
+            if (playType !== Play.NOW) {
+                await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: video.id }) });
+                player.addToQueueByData([youtubeSongForVideo(video, BRIDGE_SERVER_ID)], playType, video.id, null, true);
+                setNotice(`Добавлено в очередь: ${video.title}`);
+                return;
+            }
+            if (!video.cache.cached) {
+                await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: video.id }) });
+                setNotice(`Загружаю «${video.title}». Воспроизведение начнётся после загрузки.`);
+                for (let attempt = 0; attempt < 300; attempt += 1) {
+                    await new Promise((resolve) => window.setTimeout(resolve, 1000));
+                    const latest = await request<{ status: string; cached?: boolean; error?: string | null }>(`/cache/status/${video.id}`);
+                    if (latest.status === 'error') throw new Error(latest.error || 'Ошибка загрузки аудио');
+                    if (latest.cached || latest.status === 'ready') break;
+                    if (attempt === 299) throw new Error('Загрузка занимает слишком много времени');
+                }
+            }
+            player.addToQueueByData([youtubeSongForVideo(video, BRIDGE_SERVER_ID)], Play.NOW, video.id, null, true);
+            setNotice(`Воспроизведение: ${video.title}`);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось воспроизвести видео');
+        } finally {
+            await loadVideos().catch(() => undefined);
+        }
+    }, [loadVideos, player]);
+
+    const removeChannel = useCallback(async (item: YoutubeChannelListItem) => {
+        const subscription = item.youtubeSubscription;
+        if (!subscription) return;
+        if (!window.confirm(`Отключить канал «${subscription.title}»? Уже скачанные файлы останутся в кэше.`)) return;
+        try {
+            await request(`/subscriptions/${subscription.id}`, { method: 'DELETE' });
+            if (selectedSubscriptionId === subscription.id) navigate(AppRoute.YOUTUBE);
+            await Promise.all([loadSubscriptions(), loadVideos()]);
+            notifyYoutubeSubscriptionsChanged();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось отключить канал');
+        }
+    }, [loadSubscriptions, loadVideos, navigate, selectedSubscriptionId]);
+
+    const saveCacheSettings = useCallback(async (patch: Partial<CacheSettings>) => {
+        if (!cacheSettings) return;
+        try {
+            const next = await request<CacheSettings>('/cache/settings', {
+                method: 'PUT',
+                body: JSON.stringify({ ...cacheSettings, ...patch }),
+            });
+            setCacheSettings(next);
+            setNotice('Настройки кэша сохранены.');
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось сохранить настройки');
+        }
+    }, [cacheSettings]);
+
+    const cleanupCache = useCallback(async () => {
+        try {
+            const result = await request<{ removed: number }>('/cache/cleanup', { method: 'POST' });
+            setNotice(`Очистка завершена. Удалено файлов: ${result.removed}.`);
+            await Promise.all([loadVideos(), loadCacheSettings()]);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось очистить кэш');
+        }
+    }, [loadCacheSettings, loadVideos]);
+
+    const getChannelVideos = useCallback(async (item: YoutubeChannelListItem) => {
+        const subscriptionId = item.youtubeSubscription?.id ?? null;
+        const result = await fetchYoutubeVideos(subscriptionId, 2000);
+        return result.items;
+    }, []);
+
+    const playChannelList = useCallback(async (item: YoutubeChannelListItem, playType: Play = Play.NOW) => {
+        try {
+            setError('');
+            const channelVideos = await getChannelVideos(item);
+            if (!channelVideos.length) {
+                setNotice('В этом списке пока нет видео. Сначала обнови публикации канала.');
+                return;
+            }
+            const songs = channelVideos.map((video) => youtubeSongForVideo(video, BRIDGE_SERVER_ID));
+            player.addToQueueByData(songs, playType, undefined, null, true);
+            setNotice(`В очередь добавлено видео: ${item.name} (${songs.length}).`);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Не удалось добавить видео в очередь');
+        }
+    }, [getChannelVideos, player]);
+
+    const handleChannelAction = useCallback((action: YoutubeChannelAction, item: YoutubeChannelListItem) => {
+        switch (action) {
+            case 'open-videos':
+                navigate(generatePath(AppRoute.YOUTUBE_DETAIL, { subscriptionId: item.youtubeAllVideos ? 'all' : String(item.youtubeSubscription?.id ?? item.id.replace(/^youtube:/, '')) }));
+                break;
+            case 'refresh':
+                if (item.youtubeSubscription) void refreshChannel(item.youtubeSubscription);
+                break;
+            case 'refresh-all':
+                void refreshAllChannels();
+                break;
+            case 'remove':
+                void removeChannel(item);
+                break;
+            case 'open':
+                if (item.youtubeSubscription) window.open(youtubeChannelUrl(item.youtubeSubscription), '_blank', 'noopener,noreferrer');
+                break;
+            case 'play':
+                void playChannelList(item, Play.NOW);
+                break;
+            case 'next':
+                void playChannelList(item, Play.NEXT);
+                break;
+            case 'last':
+                void playChannelList(item, Play.LAST);
+                break;
+            case 'shuffle':
+                void playChannelList(item, Play.SHUFFLE);
+                break;
+        }
+    }, [navigate, playChannelList, refreshAllChannels, refreshChannel, removeChannel]);
+
+    const channelItems = useMemo(() => {
+        const totalVideoCount = subscriptions.reduce((sum, item) => sum + (item.item_count ?? 0), 0);
+        let items: YoutubeChannelListItem[] = [
+            youtubeChannelToListItem(undefined, totalVideoCount),
+            ...subscriptions.map((subscription) => youtubeChannelToListItem(subscription)),
+        ];
+        if (searchTerm) items = searchLibraryItems(items, searchTerm, LibraryItem.PLAYLIST) as YoutubeChannelListItem[];
+        return sortYoutubeChannels(items, channelSortBy, channelSortOrder);
+    }, [channelSortBy, channelSortOrder, searchTerm, subscriptions]);
+
+    const rootSongs = useMemo(() => videos.map((video) => youtubeSongForVideo(video, BRIDGE_SERVER_ID)), [videos]);
+    const visibleSongs = useMemo(() => {
+        let list = rootSongs;
+        if (searchTerm) list = searchLibraryItems(list, searchTerm, LibraryItem.SONG) as Song[];
+        return sortSongList(list, songSortBy, songSortOrder ?? SortOrder.DESC) as YoutubeSong[];
+    }, [rootSongs, searchTerm, songSortBy, songSortOrder]);
+
+    const rowActions = useMemo(() => ({ cacheVideo, removeCachedVideo, setWatched }), [cacheVideo, removeCachedVideo, setWatched]);
+
+    const handleVideoAction = useCallback((action: YoutubeVideoAction, video: YoutubeVideoData, playType?: Play) => {
+        switch (action) {
+            case 'play': case 'next': case 'last': case 'shuffle':
+                void playVideo(video, playType ?? Play.NOW);
+                break;
+            case 'cache':
+                if (video.cache.cached) void removeCachedVideo(video);
+                else void cacheVideo(video);
+                break;
+            case 'watched':
+                void setWatched(video, !video.watched);
+                break;
+            case 'open':
+                window.open(video.url, '_blank', 'noopener,noreferrer');
+                break;
+        }
+    }, [cacheVideo, playVideo, removeCachedVideo, setWatched]);
+
+    const videoControls: Partial<ItemControls> = useMemo(() => ({
+        onDoubleClick: ({ item }) => {
+            const clicked = item as YoutubeSong | undefined;
+            if (clicked) player.addToQueueByData(visibleSongs, Play.NOW, clicked.id, null, true);
+        },
+        onPlay: ({ item, playType }) => {
+            const song = item as YoutubeSong | undefined;
+            if (song?.youtubeData) void playVideo(song.youtubeData, playType);
+        },
+        onFavorite: ({ item, favorite }) => {
+            const song = item as YoutubeSong | undefined;
+            if (song?.youtubeData) void setWatched(song.youtubeData, favorite);
+        },
+        onMore: ({ event, item }) => {
+            const song = item as YoutubeSong | undefined;
+            if (event && song?.youtubeData) {
+                YoutubeVideoContextMenu.call({ event, song, video: song.youtubeData, onAction: handleVideoAction });
+            }
+        },
+    }), [handleVideoAction, player, playVideo, setWatched, visibleSongs]);
+
+    const channelControls: Partial<ItemControls> = useMemo(() => ({
+        onDoubleClick: ({ item }) => {
+            const channel = item as YoutubeChannelListItem | undefined;
+            if (channel) handleChannelAction('open-videos', channel);
+        },
+        onPlay: ({ item, playType }) => {
+            const channel = item as YoutubeChannelListItem | undefined;
+            if (channel) void playChannelList(channel, playType);
+        },
+        onMore: ({ event, item }) => {
+            const channel = item as YoutubeChannelListItem | undefined;
+            if (event && channel) YoutubeChannelContextMenu.call({ event, item: channel, onAction: handleChannelAction });
+        },
+    }), [handleChannelAction, playChannelList]);
+
+    const channelHeaderItem = useMemo(() => selectedSubscription
+        ? youtubeChannelToListItem(selectedSubscription)
+        : youtubeChannelToListItem(undefined, subscriptions.reduce((sum, item) => sum + (item.item_count ?? 0), 0)),
+    [selectedSubscription, subscriptions]);
+
+    useEffect(() => {
+        const handleRefresh = ({ key }: { key: string }) => {
+            if (key === ItemListKey.YOUTUBE_CHANNEL) void refreshAllChannels();
+            if (key === ItemListKey.YOUTUBE_SONG) {
+                if (selectedSubscription) void refreshChannel(selectedSubscription);
+                else void refreshAllChannels();
+            }
+        };
+        eventEmitter.on('ITEM_LIST_REFRESH', handleRefresh);
+        return () => eventEmitter.off('ITEM_LIST_REFRESH', handleRefresh);
+    }, [refreshAllChannels, refreshChannel, selectedSubscription]);
+
+    const listContextValue = useMemo(() => ({
+        id: isDetailRoute ? routeSubscriptionId : undefined,
+        itemCount: isDetailRoute ? visibleSongs.length : channelItems.length,
+        listData: isDetailRoute ? visibleSongs : channelItems,
+        pageKey: isDetailRoute ? ItemListKey.YOUTUBE_SONG : ItemListKey.YOUTUBE_CHANNEL,
+    }), [channelItems, isDetailRoute, routeSubscriptionId, visibleSongs]);
+
+    const openCurrentChannelMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+        YoutubeChannelContextMenu.call({ event, item: channelHeaderItem, onAction: handleChannelAction });
+    };
+
+    const handleCacheSettingsChange = (key: keyof CacheSettings, value: number) => {
+        if (!cacheSettings) return;
+        const next = { ...cacheSettings, [key]: value };
+        setCacheSettings(next);
+    };
+
+    const cacheSettingsPanel = cacheSettings && showCacheSettings ? (
+        <section className={styles.settings}>
+            <h2>Кэш аудио</h2>
+            <div className={styles.settingsGrid}>
+                <label>Срок хранения, дней<input type="number" min={1} max={365} value={cacheSettings.retention_days} onChange={(e) => handleCacheSettingsChange('retention_days', Number(e.currentTarget.value))} onBlur={() => void saveCacheSettings({ retention_days: cacheSettings.retention_days })} /></label>
+                <label>Предзагрузка следующих элементов<input type="number" min={0} max={10} value={cacheSettings.prefetch_count} onChange={(e) => handleCacheSettingsChange('prefetch_count', Number(e.currentTarget.value))} onBlur={() => void saveCacheSettings({ prefetch_count: cacheSettings.prefetch_count })} /></label>
+                <label>Лимит кэша, ГБ<input type="number" min={1} max={1000} value={cacheSettings.max_cache_gb} onChange={(e) => handleCacheSettingsChange('max_cache_gb', Number(e.currentTarget.value))} onBlur={() => void saveCacheSettings({ max_cache_gb: cacheSettings.max_cache_gb })} /></label>
+            </div>
+            <p>Папка: <code>{cacheSettings.cache_dir}</code>. Не подключается к Navidrome.</p>
+            <p>Занято: {((cacheInfo?.used_bytes || 0) / 1024 / 1024 / 1024).toFixed(2)} / {cacheSettings.max_cache_gb} ГБ</p>
+            <button onClick={() => void cleanupCache()} type="button">Очистить кэш сейчас</button>
+        </section>
+    ) : null;
+
+    if (detailRouteInvalid || (isDetailRoute && !isAllVideosRoute && !selectedSubscription && subscriptions.length > 0)) {
+        return (
+            <AnimatedPage>
+                <Stack p="xl">
+                    <Text fw={600} size="xl">Канал не найден</Text>
+                    <Text isMuted>Канал мог быть удалён из списка YouTube.</Text>
+                    <Button onClick={() => navigate(AppRoute.YOUTUBE)} leftSection={<Icon icon="arrowLeft" />}>К списку каналов</Button>
+                </Stack>
+            </AnimatedPage>
+        );
+    }
+
+    if (!isDetailRoute) {
+        return (
+            <AnimatedPage>
+                <ListContext.Provider value={listContextValue}>
+                    <Stack gap={0} style={{ height: '100%', minHeight: 0 }}>
+                        <PageHeader>
+                            <LibraryHeaderBar ignoreMaxWidth>
+                                <LibraryHeaderBar.PlayButton itemType={LibraryItem.SONG} songs={rootSongs} />
+                                <LibraryHeaderBar.Title>YouTube</LibraryHeaderBar.Title>
+                                <LibraryHeaderBar.Badge>{subscriptions.length} каналов</LibraryHeaderBar.Badge>
+                            </LibraryHeaderBar>
+                            <Group>
+                                <ListSearchInput />
+                            </Group>
+                        </PageHeader>
+                        <FilterBar>
+                            <Group gap="sm" justify="space-between" wrap="wrap" w="100%">
+                                <Group gap="sm" wrap="wrap">
+                                    <ListSortByDropdown defaultSortByValue={PlaylistListSort.NAME} itemType={LibraryItem.PLAYLIST} listKey={ItemListKey.YOUTUBE_CHANNEL} />
+                                    <Divider orientation="vertical" />
+                                    <ListSortOrderToggleButton defaultSortOrder={SortOrder.ASC} listKey={ItemListKey.YOUTUBE_CHANNEL} />
+                                    <ListRefreshButton disabled={loading} listKey={ItemListKey.YOUTUBE_CHANNEL} />
+                                </Group>
+                                <Group gap="sm" wrap="nowrap">
+                                    <Button leftSection={<Icon icon="add" />} onClick={openAddChannelModal} variant="subtle">Подключить канал</Button>
+                                    <ListDisplayTypeToggleButton listKey={ItemListKey.YOUTUBE_CHANNEL} />
+                                    <ListConfigMenu listKey={ItemListKey.YOUTUBE_CHANNEL} tableColumnsData={YOUTUBE_CHANNEL_TABLE_COLUMNS.map((column) => ({ label: column.label, value: column.value }))} />
+                                    <Button onClick={() => setShowCacheSettings((value) => !value)} variant="subtle"><Icon icon="settings" /> Кэш</Button>
+                                </Group>
+                            </Group>
+                        </FilterBar>
+                        {error && <div className={styles.error}>{error}</div>}
+                        {notice && <div className={styles.notice}>{notice}</div>}
+                        {cacheSettingsPanel}
+                        {channelItems.length === 0 ? (
+                            <div className={styles.empty}>{subscriptions.length ? 'Каналы не найдены.' : 'Подключи YouTube-канал, чтобы начать.'}</div>
+                        ) : (
+                            <div className={styles.listContent}>
+                                <YoutubeChannelList controls={channelControls} items={channelItems} />
+                            </div>
+                        )}
+                    </Stack>
+                </ListContext.Provider>
+            </AnimatedPage>
+        );
+    }
+
+    const headerTitle = isAllVideosRoute ? 'Все видео' : selectedSubscription?.title || 'YouTube';
+
+    return (
+        <AnimatedPage key={`youtube-detail-${routeSubscriptionId}`}>
+            <ListContext.Provider value={listContextValue}>
+                <Stack gap={0} style={{ height: '100%', minHeight: 0 }}>
+                    {headerCollapsed ? (
+                        <PageHeader>
+                            <LibraryHeaderBar ignoreMaxWidth>
+                                <LibraryHeaderBar.PlayButton itemType={LibraryItem.SONG} songs={visibleSongs} />
+                                <LibraryHeaderBar.Title>{headerTitle}</LibraryHeaderBar.Title>
+                                <LibraryHeaderBar.Badge>{visibleSongs.length}</LibraryHeaderBar.Badge>
+                            </LibraryHeaderBar>
+                            <ListSearchInput />
+                        </PageHeader>
+                    ) : (
+                        <LibraryHeader
+                            compact
+                            imageUrl={videos[0]?.thumbnail || null}
+                            item={{
+                                blurHash: null,
+                                children: <Text component={Link} isLink to={AppRoute.YOUTUBE}>Каналы YouTube</Text>,
+                                imageId: null,
+                                imageUrl: videos[0]?.thumbnail || null,
+                                route: AppRoute.YOUTUBE,
+                                thumbHash: null,
+                                type: LibraryItem.PLAYLIST,
+                            }}
+                            title={headerTitle}
+                            topRight={<ListSearchInput />}
+                        >
+                            <Stack gap="md" w="100%">
+                                <LibraryHeaderMenu
+                                    onMore={openCurrentChannelMenu}
+                                    onPlay={(playType) => player.addToQueueByData(visibleSongs, playType)}
+                                />
+                                <Group gap="sm" wrap="wrap">
+                                    <Text isMuted size="sm">{visibleSongs.length} видео</Text>
+                                    <Text isMuted size="sm">·</Text>
+                                    <Text isMuted size="sm">{isAllVideosRoute ? 'Все подключённые каналы' : selectedSubscription?.title || 'Канал YouTube'}</Text>
+                                </Group>
+                            </Stack>
+                        </LibraryHeader>
+                    )}
+                    <FilterBar>
+                        <Group gap="sm" justify="space-between" wrap="wrap" w="100%">
+                            <Group gap="sm" wrap="wrap">
+                                <Button leftSection={<Icon icon="arrowLeft" />} onClick={() => navigate(AppRoute.YOUTUBE)} variant="subtle">Каналы</Button>
+                                <Divider orientation="vertical" />
+                                <ListSortByDropdown defaultSortByValue={SongListSort.RECENTLY_ADDED} itemType={LibraryItem.SONG} listKey={ItemListKey.YOUTUBE_SONG} />
+                                <Divider orientation="vertical" />
+                                <ListSortOrderToggleButton defaultSortOrder={SortOrder.DESC} listKey={ItemListKey.YOUTUBE_SONG} />
+                                <ListRefreshButton disabled={loading} listKey={ItemListKey.YOUTUBE_SONG} />
+                            </Group>
+                            <Group gap="sm" wrap="nowrap">
+                                <Button onClick={() => setShowCacheSettings((value) => !value)} variant="subtle"><Icon icon="settings" /> Кэш</Button>
+                                <MoreButton onClick={openCurrentChannelMenu} />
+                                <Tooltip label={headerCollapsed ? 'Развернуть заголовок' : 'Свернуть заголовок'}>
+                                    <ActionIcon
+                                        icon={headerCollapsed ? 'arrowDownS' : 'arrowUpS'}
+                                        iconProps={{ size: 'xl' }}
+                                        onClick={() => setHeaderCollapsed((value) => !value)}
+                                        variant="subtle"
+                                    />
+                                </Tooltip>
+                                <ListDisplayTypeToggleButton listKey={ItemListKey.YOUTUBE_SONG} />
+                                <ListConfigMenu displayTypes={SONG_DISPLAY_TYPES} listKey={ItemListKey.YOUTUBE_SONG} tableColumnsData={YOUTUBE_SONG_TABLE_COLUMNS.map((column) => ({ label: column.label, value: column.value }))} />
+                            </Group>
+                        </Group>
+                    </FilterBar>
+                    {error && <div className={styles.error}>{error}</div>}
+                    {notice && <div className={styles.notice}>{notice}</div>}
+                    {cacheSettingsPanel}
+                    <div className={styles.videoListContent}>
+                        {visibleSongs.length === 0 ? (
+                            <div className={styles.empty}>{isAllVideosRoute ? 'Пока нет видео. Обнови каналы, чтобы получить публикации.' : 'В этом канале пока нет видео. Обнови канал, чтобы получить публикации.'}</div>
+                        ) : (
+                            <YoutubeTableActionsProvider value={rowActions}>
+                                <YoutubeVideoList controls={videoControls} songs={visibleSongs} />
+                            </YoutubeTableActionsProvider>
+                        )}
+                    </div>
+                </Stack>
+            </ListContext.Provider>
+        </AnimatedPage>
+    );
+};
+
+export default YouTubeRoute;

@@ -1455,6 +1455,11 @@ export const columnLabelMap: Record<TableColumn, ReactNode | string> = {
         </Flex>
     ),
     [TableColumn.YEAR]: i18n.t('table.column.year', { postProcess: 'upperCase' }) as string,
+    [TableColumn.YOUTUBE_WATCHED]: 'ПРОСЛУШАНО',
+    [TableColumn.YOUTUBE_RESUME]: 'ПОЗИЦИЯ',
+    [TableColumn.YOUTUBE_CACHE]: 'КЭШ',
+    [TableColumn.YOUTUBE_URL]: 'ССЫЛКА YOUTUBE',
+    [TableColumn.YOUTUBE_VIEWS]: 'ПРОСМОТРЫ',
 };
 
 export const ColumnNullFallback = (props: ItemTableListInnerColumn) => {
