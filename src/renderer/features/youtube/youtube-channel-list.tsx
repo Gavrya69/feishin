@@ -44,7 +44,9 @@ const YoutubeChannelTableColumn = (props: SharedColumnProps) => {
                 isLink
                 to={`/youtube/${row.youtubeAllVideos ? 'all' : row.youtubeSubscription?.id ?? row.id.replace(/^youtube:/, '')}`}
                 state={{ item: row }}
-                style={{ display: 'block', maxWidth: '100%', textOverflow: 'ellipsis' }}
+                draggable={false}
+                onDragStart={(event) => event.preventDefault()}
+                style={{ display: 'inline-block', width: 'fit-content', maxWidth: '100%', textOverflow: 'ellipsis', verticalAlign: 'middle' }}
             >
                 {row.name}
             </Text>

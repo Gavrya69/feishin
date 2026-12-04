@@ -38,7 +38,7 @@ export const DragPreview = memo(({ data }: DragPreviewProps) => {
         id: (firstItem as { imageId: string })?.imageId,
         itemType: data.itemType || LibraryItem.SONG,
         type: 'table',
-    });
+    }) || (firstItem as { imageUrl?: string } | undefined)?.imageUrl || null;
     const item = firstItem as
         | undefined
         | {

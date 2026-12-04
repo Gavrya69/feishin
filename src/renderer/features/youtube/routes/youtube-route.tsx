@@ -28,7 +28,7 @@ import { sortSongList } from '/@/shared/api/utils';
 import { useSearchTermFilter } from '/@/renderer/features/shared/hooks/use-search-term-filter';
 import { useSortByFilter } from '/@/renderer/features/shared/hooks/use-sort-by-filter';
 import { useSortOrderFilter } from '/@/renderer/features/shared/hooks/use-sort-order-filter';
-import { YoutubeVideoContextMenu, YoutubeChannelContextMenu, YoutubeVideoAction, YoutubeChannelAction } from '/@/renderer/features/youtube/youtube-context-menus';
+import { YoutubeVideoContextMenu, YoutubeChannelContextMenu, YoutubeChannelAction, YoutubeVideoAction } from '/@/renderer/features/youtube/youtube-context-menus';
 import { YoutubeTableActionsProvider } from '/@/renderer/features/youtube/youtube-table-context';
 import { YoutubeChannelList } from '/@/renderer/features/youtube/youtube-channel-list';
 import { YoutubeVideoList, youtubeSongForVideo } from '/@/renderer/features/youtube/youtube-video-list';
@@ -55,6 +55,8 @@ import { Icon } from '/@/shared/components/icon/icon';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
+import { toast } from '/@/shared/components/toast/toast';
+import { FileButton } from '/@/shared/components/file-button/file-button';
 
 const API = 'http://127.0.0.1:8765/public/youtube';
 const BRIDGE_SERVER_ID = 'youtube-bridge';
@@ -205,6 +207,34 @@ const YouTubeRoute = () => {
         const result = await request<{ subscriptions: YoutubeSubscription[] }>('/subscriptions');
         setSubscriptions(result.subscriptions);
     }, []);
+
+    const uploadChannelCover = useCallback(async (file: File) => {
+        if (!selectedSubscription) return;
+        if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+            toast.error({ message: 'Поддерживаются JPEG, PNG, WebP и GIF.' });
+            return;
+        }
+        const response = await fetch(`${API}/subscriptions/${selectedSubscription.id}/cover`, {
+            method: 'PUT',
+            headers: { 'Content-Type': file.type },
+            body: file,
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.detail || 'Не удалось загрузить обложку');
+        await loadSubscriptions();
+        notifyYoutubeSubscriptionsChanged();
+        toast.success({ message: 'Обложка канала обновлена.' });
+    }, [loadSubscriptions, selectedSubscription]);
+
+    const resetChannelCover = useCallback(async () => {
+        if (!selectedSubscription) return;
+        const response = await fetch(`${API}/subscriptions/${selectedSubscription.id}/cover`, { method: 'DELETE' });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.detail || 'Не удалось сбросить обложку');
+        await loadSubscriptions();
+        notifyYoutubeSubscriptionsChanged();
+        toast.success({ message: 'Возвращена текущая обложка канала.' });
+    }, [loadSubscriptions, selectedSubscription]);
 
     const loadVideos = useCallback(async () => {
         const result = await fetchYoutubeVideos(selectedSubscriptionId, isDetailRoute ? 2000 : 500);
@@ -601,7 +631,7 @@ const YouTubeRoute = () => {
                             <LibraryHeaderBar ignoreMaxWidth>
                                 <LibraryHeaderBar.PlayButton itemType={LibraryItem.SONG} songs={rootSongs} />
                                 <LibraryHeaderBar.Title>YouTube</LibraryHeaderBar.Title>
-                                <LibraryHeaderBar.Badge>{subscriptions.length} каналов</LibraryHeaderBar.Badge>
+                                <LibraryHeaderBar.Badge>{subscriptions.length}</LibraryHeaderBar.Badge>
                             </LibraryHeaderBar>
                             <Group>
                                 <ListSearchInput />
@@ -650,19 +680,38 @@ const YouTubeRoute = () => {
                             <LibraryHeaderBar ignoreMaxWidth>
                                 <LibraryHeaderBar.PlayButton itemType={LibraryItem.SONG} songs={visibleSongs} />
                                 <LibraryHeaderBar.Title>{headerTitle}</LibraryHeaderBar.Title>
-                                <LibraryHeaderBar.Badge>{visibleSongs.length}</LibraryHeaderBar.Badge>
+                                {selectedSubscription?.subscriber_count != null && (
+                                    <LibraryHeaderBar.Badge>
+                                        {Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(selectedSubscription.subscriber_count)}
+                                    </LibraryHeaderBar.Badge>
+                                )}
+                                <LibraryHeaderBar.Badge>{selectedSubscription?.item_count ?? visibleSongs.length}</LibraryHeaderBar.Badge>
                             </LibraryHeaderBar>
                             <ListSearchInput />
                         </PageHeader>
                     ) : (
                         <LibraryHeader
                             compact
-                            imageUrl={videos[0]?.thumbnail || null}
+                            imageOverlay={!isAllVideosRoute && selectedSubscription ? (
+                                <Group gap="xs">
+                                    <FileButton accept="image/jpeg,image/png,image/webp,image/gif" onChange={(file) => {
+                                        if (file) void uploadChannelCover(file).catch((error: unknown) => toast.error({ message: error instanceof Error ? error.message : 'Не удалось загрузить обложку' }));
+                                    }}>
+                                        {(props) => <ActionIcon {...props} icon="uploadImage" iconProps={{ size: 'lg' }} radius="xl" size="xs" variant="default" />}
+                                    </FileButton>
+                                    <ActionIcon disabled={!selectedSubscription.custom_avatar_url} icon="delete" iconProps={{ size: 'lg' }} onClick={(event) => {
+                                        event.stopPropagation();
+                                        void resetChannelCover().catch((error: unknown) => toast.error({ message: error instanceof Error ? error.message : 'Не удалось сбросить обложку' }));
+                                    }} radius="xl" size="xs" variant="default" />
+                                </Group>
+                            ) : undefined}
+                            onImageFileDrop={!isAllVideosRoute && selectedSubscription ? uploadChannelCover : undefined}
+                            imageUrl={selectedSubscription?.custom_avatar_url || selectedSubscription?.avatar_url || videos[0]?.thumbnail || null}
                             item={{
                                 blurHash: null,
-                                children: <Text component={Link} isLink to={AppRoute.YOUTUBE}>Каналы YouTube</Text>,
+                                children: <Text component={Link} isLink to={AppRoute.YOUTUBE}>Youtube Канал</Text>,
                                 imageId: null,
-                                imageUrl: videos[0]?.thumbnail || null,
+                                imageUrl: selectedSubscription?.custom_avatar_url || selectedSubscription?.avatar_url || videos[0]?.thumbnail || null,
                                 route: AppRoute.YOUTUBE,
                                 thumbHash: null,
                                 type: LibraryItem.PLAYLIST,
@@ -672,14 +721,8 @@ const YouTubeRoute = () => {
                         >
                             <Stack gap="md" w="100%">
                                 <LibraryHeaderMenu
-                                    onMore={openCurrentChannelMenu}
                                     onPlay={(playType) => player.addToQueueByData(visibleSongs, playType)}
                                 />
-                                <Group gap="sm" wrap="wrap">
-                                    <Text isMuted size="sm">{visibleSongs.length} видео</Text>
-                                    <Text isMuted size="sm">·</Text>
-                                    <Text isMuted size="sm">{isAllVideosRoute ? 'Все подключённые каналы' : selectedSubscription?.title || 'Канал YouTube'}</Text>
-                                </Group>
                             </Stack>
                         </LibraryHeader>
                     )}
@@ -692,10 +735,10 @@ const YouTubeRoute = () => {
                                 <Divider orientation="vertical" />
                                 <ListSortOrderToggleButton defaultSortOrder={SortOrder.DESC} listKey={ItemListKey.YOUTUBE_SONG} />
                                 <ListRefreshButton disabled={loading} listKey={ItemListKey.YOUTUBE_SONG} />
+                                <MoreButton onClick={openCurrentChannelMenu} />
                             </Group>
                             <Group gap="sm" wrap="nowrap">
                                 <Button onClick={() => setShowCacheSettings((value) => !value)} variant="subtle"><Icon icon="settings" /> Кэш</Button>
-                                <MoreButton onClick={openCurrentChannelMenu} />
                                 <Tooltip label={headerCollapsed ? 'Развернуть заголовок' : 'Свернуть заголовок'}>
                                     <ActionIcon
                                         icon={headerCollapsed ? 'arrowDownS' : 'arrowUpS'}

@@ -90,37 +90,45 @@ export const YoutubeVideoContextMenu = createCallable<VideoMenuProps, void>(
     },
 );
 
+export type YoutubeChannelContextMenuContentProps = Omit<ChannelMenuProps, 'event'>;
+
+export const YoutubeChannelContextMenuContent = ({ item, onAction }: YoutubeChannelContextMenuContentProps) => {
+    const allVideos = Boolean(item.youtubeAllVideos);
+    const run = (action: YoutubeChannelAction) => onAction(action, item);
+
+    return (
+        <ContextMenu.Content bottomStickyContent={<div style={{ padding: '8px 12px', maxWidth: 280 }}><strong>{item.name}</strong><div style={{ opacity: 0.7, fontSize: 12 }}>{item.songCount ?? 0} видео</div></div>}>
+            <ContextMenu.Item leftIcon="folderOpen" onSelect={() => run('open-videos')}>Открыть список видео</ContextMenu.Item>
+            <ContextMenu.Submenu>
+                <ContextMenu.SubmenuTarget>
+                    <ContextMenu.Item leftIcon="mediaPlay" rightIcon="arrowRightS">Добавить в очередь</ContextMenu.Item>
+                </ContextMenu.SubmenuTarget>
+                <ContextMenu.SubmenuContent>
+                    <ContextMenu.Item leftIcon="mediaPlay" onSelect={() => run('play')}>Воспроизвести сейчас</ContextMenu.Item>
+                    <ContextMenu.Item leftIcon="mediaPlayNext" onSelect={() => run('next')}>Следующим</ContextMenu.Item>
+                    <ContextMenu.Item leftIcon="mediaPlayLast" onSelect={() => run('last')}>В конец очереди</ContextMenu.Item>
+                    <ContextMenu.Item leftIcon="mediaShuffle" onSelect={() => run('shuffle')}>Перемешать</ContextMenu.Item>
+                </ContextMenu.SubmenuContent>
+            </ContextMenu.Submenu>
+            <ContextMenu.Item leftIcon="refresh" onSelect={() => run(allVideos ? 'refresh-all' : 'refresh')}>
+                {allVideos ? 'Проверить все каналы' : 'Обновить публикации'}
+            </ContextMenu.Item>
+            {!allVideos && <ContextMenu.Item leftIcon="externalLink" onSelect={() => run('open')}>Открыть канал на YouTube</ContextMenu.Item>}
+            {!allVideos && <ContextMenu.Divider />}
+            {!allVideos && <ContextMenu.Item leftIcon="delete" onSelect={() => run('remove')}>Отключить канал</ContextMenu.Item>}
+        </ContextMenu.Content>
+    );
+};
+
 export const YoutubeChannelContextMenu = createCallable<ChannelMenuProps, void>(
     ({ call, event, item, onAction }) => {
         const triggerRef = useOpenAtPointer(event, call);
-        const allVideos = Boolean(item.youtubeAllVideos);
-        const run = (action: YoutubeChannelAction) => onAction(action, item);
-
         return (
             <ContextMenu>
                 <ContextMenu.Target>
                     <div ref={triggerRef} style={{ height: 0, left: 0, pointerEvents: 'none', position: 'absolute', top: 0, width: 0 }} />
                 </ContextMenu.Target>
-                <ContextMenu.Content bottomStickyContent={<div style={{ padding: '8px 12px', maxWidth: 280 }}><strong>{item.name}</strong><div style={{ opacity: 0.7, fontSize: 12 }}>{item.songCount ?? 0} видео</div></div>}>
-                    <ContextMenu.Item leftIcon="folderOpen" onSelect={() => run('open-videos')}>Открыть список видео</ContextMenu.Item>
-                    <ContextMenu.Submenu>
-                        <ContextMenu.SubmenuTarget>
-                            <ContextMenu.Item leftIcon="mediaPlay" rightIcon="arrowRightS">Добавить в очередь</ContextMenu.Item>
-                        </ContextMenu.SubmenuTarget>
-                        <ContextMenu.SubmenuContent>
-                            <ContextMenu.Item leftIcon="mediaPlay" onSelect={() => run('play')}>Воспроизвести сейчас</ContextMenu.Item>
-                            <ContextMenu.Item leftIcon="mediaPlayNext" onSelect={() => run('next')}>Следующим</ContextMenu.Item>
-                            <ContextMenu.Item leftIcon="mediaPlayLast" onSelect={() => run('last')}>В конец очереди</ContextMenu.Item>
-                            <ContextMenu.Item leftIcon="mediaShuffle" onSelect={() => run('shuffle')}>Перемешать</ContextMenu.Item>
-                        </ContextMenu.SubmenuContent>
-                    </ContextMenu.Submenu>
-                    <ContextMenu.Item leftIcon="refresh" onSelect={() => run(allVideos ? 'refresh-all' : 'refresh')}>
-                        {allVideos ? 'Проверить все каналы' : 'Обновить публикации'}
-                    </ContextMenu.Item>
-                    {!allVideos && <ContextMenu.Item leftIcon="externalLink" onSelect={() => run('open')}>Открыть канал на YouTube</ContextMenu.Item>}
-                    {!allVideos && <ContextMenu.Divider />}
-                    {!allVideos && <ContextMenu.Item leftIcon="delete" onSelect={() => run('remove')}>Отключить канал</ContextMenu.Item>}
-                </ContextMenu.Content>
+                <YoutubeChannelContextMenuContent item={item} onAction={onAction} />
             </ContextMenu>
         );
     },

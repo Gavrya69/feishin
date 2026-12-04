@@ -56,6 +56,7 @@ class YouTubeLibrary:
                     title TEXT NOT NULL DEFAULT '',
                     avatar_url TEXT,
                     subscriber_count INTEGER,
+                    custom_cover_path TEXT,
                     enabled INTEGER NOT NULL DEFAULT 1,
                     added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     last_checked_at TEXT,
@@ -81,6 +82,8 @@ class YouTubeLibrary:
                 db.execute("ALTER TABLE external_subscriptions ADD COLUMN avatar_url TEXT")
             if "subscriber_count" not in subscription_columns:
                 db.execute("ALTER TABLE external_subscriptions ADD COLUMN subscriber_count INTEGER")
+            if "custom_cover_path" not in subscription_columns:
+                db.execute("ALTER TABLE external_subscriptions ADD COLUMN custom_cover_path TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database_path, timeout=15)
@@ -104,7 +107,9 @@ class YouTubeLibrary:
 
     @staticmethod
     def _channel_subscriber_count(info: dict[str, Any]) -> int | None:
-        value = info.get("channel_follower_count") or info.get("subscriber_count")
+        value = info.get("channel_follower_count")
+        if value is None:
+            value = info.get("subscriber_count")
         try:
             parsed = int(value) if value is not None else None
         except (TypeError, ValueError):
@@ -131,7 +136,68 @@ class YouTubeLibrary:
             rows = db.execute("""SELECT s.*, COUNT(i.id) AS item_count FROM external_subscriptions s
                 LEFT JOIN external_items i ON i.subscription_id=s.id AND i.provider='youtube'
                 WHERE s.provider='youtube' GROUP BY s.id ORDER BY s.added_at DESC""").fetchall()
-        return {"subscriptions": [dict(row) for row in rows]}
+        return {"subscriptions": [self._public_subscription(row) for row in rows]}
+
+    def _public_subscription(self, row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        cover_path = item.pop("custom_cover_path", None)
+        item["custom_avatar_url"] = (
+            f"http://127.0.0.1:8765/public/youtube/subscriptions/{item['id']}/cover/image"
+            if cover_path and Path(cover_path).is_file() else None
+        )
+        return item
+
+    def set_custom_cover(self, subscription_id: int, content: bytes, content_type: str) -> str:
+        signatures = {
+            "image/jpeg": ("jpg", lambda data: data.startswith(bytes.fromhex("FFD8FF"))),
+            "image/png": ("png", lambda data: data.startswith(bytes.fromhex("89504E470D0A1A0A"))),
+            "image/webp": ("webp", lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"),
+            "image/gif": ("gif", lambda data: data.startswith((b"GIF87a", b"GIF89a"))),
+        }
+        if content_type not in signatures or not content or len(content) > 8 * 1024 * 1024:
+            raise YouTubeLibraryError("Файл должен быть изображением JPEG, PNG, WebP или GIF размером до 8 МБ")
+        extension, check = signatures[content_type]
+        if not check(content):
+            raise YouTubeLibraryError("Содержимое файла не соответствует формату изображения")
+        with self._connect() as db:
+            exists = db.execute("SELECT id FROM external_subscriptions WHERE id=? AND provider='youtube'", (subscription_id,)).fetchone()
+            if not exists:
+                raise YouTubeLibraryError("Канал не найден")
+            directory = self.database_path.parent / "youtube-covers"
+            directory.mkdir(parents=True, exist_ok=True)
+            path = (directory / f"{subscription_id}.{extension}").resolve()
+            for old in directory.glob(f"{subscription_id}.*"):
+                if old != path:
+                    old.unlink(missing_ok=True)
+            path.write_bytes(content)
+            db.execute("UPDATE external_subscriptions SET custom_cover_path=? WHERE id=?", (str(path), subscription_id))
+        return str(path)
+
+    def delete_custom_cover(self, subscription_id: int) -> bool:
+        with self._connect() as db:
+            row = db.execute("SELECT custom_cover_path FROM external_subscriptions WHERE id=? AND provider='youtube'", (subscription_id,)).fetchone()
+            if not row:
+                raise YouTubeLibraryError("Канал не найден")
+            path = row["custom_cover_path"]
+            db.execute("UPDATE external_subscriptions SET custom_cover_path=NULL WHERE id=?", (subscription_id,))
+        if path:
+            try:
+                candidate = Path(path).resolve()
+                expected = (self.database_path.parent / "youtube-covers").resolve()
+                if candidate.parent == expected:
+                    candidate.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return True
+
+    def custom_cover_path(self, subscription_id: int) -> Path | None:
+        with self._connect() as db:
+            row = db.execute("SELECT custom_cover_path FROM external_subscriptions WHERE id=? AND provider='youtube'", (subscription_id,)).fetchone()
+        if not row or not row["custom_cover_path"]:
+            return None
+        path = Path(row["custom_cover_path"]).resolve()
+        expected = (self.database_path.parent / "youtube-covers").resolve()
+        return path if path.parent == expected and path.is_file() else None
 
     def add_subscription(self, url: str) -> dict[str, Any]:
         normalized = normalize_channel_url(url)
@@ -164,7 +230,7 @@ class YouTubeLibrary:
                     enabled=1""",
                 (channel_id, title, self._channel_avatar(info), self._channel_subscriber_count(info)))
             row = db.execute("SELECT * FROM external_subscriptions WHERE provider='youtube' AND external_id=?", (channel_id,)).fetchone()
-        return dict(row)
+        return self._public_subscription(row)
 
     def delete_subscription(self, subscription_id: int) -> bool:
         with self._connect() as db:

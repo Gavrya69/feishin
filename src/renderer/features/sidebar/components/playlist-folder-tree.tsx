@@ -110,7 +110,8 @@ export const canDropOnPlaylistFolder = (
 
     if (source.itemType === LibraryItem.PLAYLIST) {
         const items = source.item as Playlist[] | undefined;
-        return Array.isArray(items) && items.length > 0;
+        return Array.isArray(items) && items.length > 0 &&
+            !items.some((item) => (item as unknown as { _serverId?: string })._serverId === 'youtube-bridge');
     }
 
     return false;
@@ -248,7 +249,8 @@ export const usePlaylistRootDrop = (allPlaylists: Playlist[]) => {
                 }
             } else {
                 const playlists = source.item as Playlist[] | undefined;
-                if (!Array.isArray(playlists) || playlists.length === 0) return;
+                if (!Array.isArray(playlists) || playlists.length === 0 ||
+                    playlists.some((playlist) => (playlist as unknown as { _serverId?: string })._serverId === 'youtube-bridge')) return;
 
                 for (const playlist of playlists) {
                     updates.push({
@@ -281,7 +283,8 @@ export const usePlaylistRootDrop = (allPlaylists: Playlist[]) => {
 
                 if (args.source.itemType !== LibraryItem.PLAYLIST) return false;
                 const items = args.source.item as Playlist[] | undefined;
-                return Array.isArray(items) && items.length > 0;
+                return Array.isArray(items) && items.length > 0 &&
+                    !items.some((item) => (item as unknown as { _serverId?: string })._serverId === 'youtube-bridge');
             },
             getData: () => ({
                 id: [''],

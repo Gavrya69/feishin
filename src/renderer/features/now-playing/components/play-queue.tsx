@@ -15,6 +15,7 @@ import { ItemListHandle } from '/@/renderer/components/item-list/types';
 import { eventEmitter } from '/@/renderer/events/event-emitter';
 import { useIsPlayerFetching, usePlayer } from '/@/renderer/features/player/context/player-context';
 import { searchLibraryItems } from '/@/renderer/features/shared/utils';
+import { fetchYoutubeChannelSongs, isYoutubeChannelItem } from '/@/renderer/features/youtube/youtube-queue';
 import { useDragDrop } from '/@/renderer/hooks/use-drag-drop';
 import { useHotkeys } from '/@/renderer/hooks/use-hotkeys';
 import {
@@ -33,6 +34,7 @@ import { logger } from '/@/renderer/utils/logger';
 import { Flex } from '/@/shared/components/flex/flex';
 import { LoadingOverlay } from '/@/shared/components/loading-overlay/loading-overlay';
 import { Text } from '/@/shared/components/text/text';
+import { toast } from '/@/shared/components/toast/toast';
 import { useDebouncedValue } from '/@/shared/hooks/use-debounced-value';
 import { useFocusWithin } from '/@/shared/hooks/use-focus-within';
 import { useMergedRef } from '/@/shared/hooks/use-merged-ref';
@@ -383,13 +385,20 @@ const EmptyQueueDropZone = () => {
                             break;
                         }
                         case DragTarget.PLAYLIST: {
-                            if (sourceServerId) {
-                                playerContext.addToQueueByFetch(
-                                    sourceServerId,
-                                    args.source.id,
-                                    sourceItemType,
-                                    Play.NOW,
-                                );
+                            const sourceItem = args.source.item?.[0];
+                            if (isYoutubeChannelItem(sourceItem)) {
+                                void fetchYoutubeChannelSongs(sourceItem).then((songs) => {
+                                    if (!songs.length) {
+                                        toast.info({ message: `В канале «${sourceItem.name}» пока нет видео.` });
+                                        return;
+                                    }
+                                    playerContext.addToQueueByData(songs, Play.NOW);
+                                }).catch((error: unknown) => {
+                                    logger.error('Failed to add YouTube channel to queue', error);
+                                    toast.error({ message: error instanceof Error ? error.message : 'Не удалось добавить канал YouTube в очередь' });
+                                });
+                            } else if (sourceServerId) {
+                                playerContext.addToQueueByFetch(sourceServerId, args.source.id, sourceItemType, Play.NOW);
                             }
                             break;
                         }

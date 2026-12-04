@@ -97,14 +97,9 @@ export const LibraryHeader = forwardRef(
             const imageId = item.imageId;
             const itemType = item.type as LibraryItem;
 
-            if (!imageId || !itemType) {
-                return;
-            }
-
-            const imageUrl = getItemImageUrl({
-                id: imageId,
-                itemType,
-            });
+            const imageUrl = imageId && itemType
+                ? getItemImageUrl({ id: imageId, itemType })
+                : item.imageUrl;
 
             if (!imageUrl) {
                 console.error('No image URL found');
@@ -142,7 +137,7 @@ export const LibraryHeader = forwardRef(
                 ),
                 fullScreen: true,
             });
-        }, [blurExplicitImages, item.explicitStatus, item.imageId, item.type]);
+        }, [blurExplicitImages, item.explicitStatus, item.imageId, item.imageUrl, item.type]);
 
         const imageSectionSharedProps = {
             onClick: () => {

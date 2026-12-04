@@ -1,5 +1,7 @@
 import { LibraryItem, Playlist, ServerType, Song } from '/@/shared/types/domain-types';
 
+export const YOUTUBE_BRIDGE_SERVER_ID = 'youtube-bridge';
+
 export type YoutubeCacheState = {
     status: string;
     cached?: boolean;
@@ -31,6 +33,7 @@ export type YoutubeSubscription = {
     external_id: string;
     title: string;
     avatar_url?: string | null;
+    custom_avatar_url?: string | null;
     subscriber_count?: number | null;
     last_checked_at?: string | null;
     item_count?: number;
@@ -66,7 +69,7 @@ export const youtubeChannelToListItem = (
         genres: [],
         id: subscription ? `youtube:${subscription.id}` : 'youtube:all',
         imageId: null,
-        imageUrl: subscription?.avatar_url ?? null,
+        imageUrl: subscription?.custom_avatar_url || subscription?.avatar_url || null,
         name: subscription?.title || 'Все видео',
         owner: 'YouTube',
         ownerId: null,

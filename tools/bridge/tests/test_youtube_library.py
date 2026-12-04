@@ -31,6 +31,12 @@ def test_reject_non_youtube_and_non_channel_urls():
         normalize_channel_url("https://youtube.com/watch?v=abcdefghijk")
 
 
+def test_channel_subscriber_count_preserves_zero_and_falls_back():
+    assert YouTubeLibrary._channel_subscriber_count({"channel_follower_count": 0}) == 0
+    assert YouTubeLibrary._channel_subscriber_count({"channel_follower_count": None, "subscriber_count": 12}) == 12
+    assert YouTubeLibrary._channel_subscriber_count({}) is None
+
+
 def test_empty_subscriptions_and_videos(tmp_path):
     library = make_library(tmp_path)
     assert library.list_subscriptions() == {"subscriptions": []}
@@ -58,7 +64,7 @@ def test_migrates_existing_subscription_table(tmp_path):
     with sqlite3.connect(database_path) as db:
         columns = {row[1] for row in db.execute("PRAGMA table_info(external_subscriptions)")}
 
-    assert {"avatar_url", "subscriber_count"} <= columns
+    assert {"avatar_url", "subscriber_count", "custom_cover_path"} <= columns
 
 
 def test_add_and_refresh_subscription_without_network(tmp_path, monkeypatch):
@@ -131,3 +137,24 @@ def test_video_state_is_persisted_and_returned(tmp_path, monkeypatch):
     assert item["resume_seconds"] == 734.5
     assert item["view_count"] == 123456
     assert item["published_at"].startswith("2026-12-03T")
+
+
+def test_custom_channel_cover_upload_and_reset(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from types import SimpleNamespace
+
+    library = make_library(tmp_path)
+    def fake_run(command, **kwargs):
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"channel_id": "UCabcdefghijk", "channel": "Example"}), stderr="")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    cover = bytes.fromhex("89504E470D0A1A0A") + b"test-image-payload"
+    path = Path(library.set_custom_cover(subscription["id"], cover, "image/png"))
+    assert path.is_file() and path.read_bytes() == cover
+    listed = library.list_subscriptions()["subscriptions"][0]
+    assert listed["custom_avatar_url"].endswith(f"/subscriptions/{subscription['id']}/cover/image")
+    library.delete_custom_cover(subscription["id"])
+    listed = library.list_subscriptions()["subscriptions"][0]
+    assert listed["custom_avatar_url"] is None
+    assert not path.exists()

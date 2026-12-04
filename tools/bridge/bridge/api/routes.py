@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from bridge.auth import require_api_token, require_feishin_origin, require_feishin_origin_if_present
@@ -270,6 +270,35 @@ def youtube_subscription_add(request: YouTubeSubscriptionRequest, settings: Sett
         return {"subscription": result}
     except YouTubeLibraryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@youtube_public.put("/subscriptions/{subscription_id}/cover")
+async def youtube_subscription_cover_upload(subscription_id: int, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    content = await request.body()
+    try:
+        _youtube_library(settings).set_custom_cover(subscription_id, content, content_type)
+        return {"uploaded": True, "subscription_id": subscription_id}
+    except YouTubeLibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@youtube_public.delete("/subscriptions/{subscription_id}/cover")
+def youtube_subscription_cover_delete(subscription_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        _youtube_library(settings).delete_custom_cover(subscription_id)
+        return {"deleted": True, "subscription_id": subscription_id}
+    except YouTubeLibraryError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@youtube_audio_public.get("/subscriptions/{subscription_id}/cover/image")
+def youtube_subscription_cover_image(subscription_id: int, settings: Settings = Depends(get_settings)):
+    path = _youtube_library(settings).custom_cover_path(subscription_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Пользовательская обложка не найдена")
+    media_type = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
 @youtube_public.delete("/subscriptions/{subscription_id}")

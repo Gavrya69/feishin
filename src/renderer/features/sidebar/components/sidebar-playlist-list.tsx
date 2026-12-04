@@ -152,7 +152,9 @@ export const PlaylistRowButton = memo(
             drop: {
                 canDrop: (args) => {
                     // Allow dropping items into a playlist (ADD)
+                    const sourceIsYoutube = (args.source.item?.[0] as unknown as { _serverId?: string } | undefined)?._serverId === 'youtube-bridge';
                     const canAdd =
+                        !sourceIsYoutube &&
                         !isSmartPlaylist &&
                         args.source.itemType !== undefined &&
                         args.source.type !== DragTarget.PLAYLIST &&

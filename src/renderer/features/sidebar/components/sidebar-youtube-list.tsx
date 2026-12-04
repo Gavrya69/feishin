@@ -1,6 +1,8 @@
 import { useState, useCallback, useEffect, useMemo, memo, MouseEvent } from 'react';
 import { generatePath, Link, useLocation, useNavigate } from 'react-router';
 import { motion } from 'motion/react';
+import { useDragDrop } from '/@/renderer/hooks/use-drag-drop';
+import { DragOperation, DragTarget } from '/@/shared/types/drag-and-drop';
 
 import collapsedSidebarItemStyles from './collapsed-sidebar-item.module.css';
 import styles from './sidebar-playlist-list.module.css';
@@ -11,10 +13,7 @@ import { ItemRowPlayControls } from '/@/renderer/features/shared/components/item
 import { PlayButton } from '/@/renderer/features/shared/components/play-button';
 import { LONG_PRESS_PLAY_BEHAVIOR, PlayTooltip } from '/@/renderer/features/shared/components/play-button-group';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
-import {
-    YoutubeChannelAction,
-    YoutubeChannelContextMenu,
-} from '/@/renderer/features/youtube/youtube-context-menus';
+import { YoutubeChannelAction, YoutubeChannelContextMenu } from '/@/renderer/features/youtube/youtube-context-menus';
 import { youtubeSongForVideo } from '/@/renderer/features/youtube/youtube-video-list';
 import {
     YoutubeChannelListItem,
@@ -28,6 +27,7 @@ import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { RefreshButton } from '/@/renderer/features/shared/components/refresh-button';
 import { Accordion } from '/@/shared/components/accordion/accordion';
 import { animationProps } from '/@/shared/components/animations/animation-props';
+import { animationVariants } from '/@/shared/components/animations/animation-variants';
 import { Divider } from '/@/shared/components/divider/divider';
 import { Group } from '/@/shared/components/group/group';
 import { Icon } from '/@/shared/components/icon/icon';
@@ -45,6 +45,7 @@ const API = 'http://127.0.0.1:8765/public/youtube';
 const BRIDGE_SERVER_ID = 'youtube-bridge';
 const SUBSCRIPTIONS_CHANGED_EVENT = 'youtube:subscriptions-changed';
 const MotionLink = motion.create(Link);
+const playlistRowDimVariants = animationVariants.combine(animationVariants.fadeIn, { hidden: { opacity: 0.5 } });
 
 type SubscriptionResponse = { subscriptions: YoutubeSubscription[] };
 type VideoResponse = { items: YoutubeVideoData[] };
@@ -247,6 +248,16 @@ const YoutubeSidebarRow = memo(({
     const sidebarPlaylistMode = useSidebarPlaylistMode();
     const isCompact = sidebarPlaylistMode === 'compact';
     const [isHovered, setIsHovered] = useState(false);
+    const { isDragging, ref: dragRef } = useDragDrop<HTMLAnchorElement>({
+        drag: {
+            getId: () => [item.id],
+            getItem: () => [item],
+            itemType: LibraryItem.PLAYLIST,
+            operation: [DragOperation.ADD],
+            target: DragTarget.PLAYLIST,
+        },
+        isEnabled: true,
+    });
     const route = channelRoute(item);
     const isActive = location.pathname === route;
 
@@ -258,11 +269,7 @@ const YoutubeSidebarRow = memo(({
     const handleContextMenu = (event: MouseEvent<HTMLAnchorElement>) => {
         event.preventDefault();
         event.stopPropagation();
-        YoutubeChannelContextMenu.call({
-            event,
-            item,
-            onAction,
-        });
+        YoutubeChannelContextMenu.call({ event, item, onAction });
     };
 
     const image = (
@@ -279,6 +286,7 @@ const YoutubeSidebarRow = memo(({
     return (
         <MotionLink
             {...animationProps.fadeIn}
+            animate={isDragging ? 'hidden' : 'show'}
             className={[
                 styles.row,
                 isCompact && !iconOnly ? styles.rowCompact : '',
@@ -288,6 +296,9 @@ const YoutubeSidebarRow = memo(({
             onContextMenu={handleContextMenu}
             onMouseEnter={() => setIsHovered(true)}
             onMouseLeave={() => setIsHovered(false)}
+            initial={false}
+            ref={dragRef}
+            variants={playlistRowDimVariants}
             state={{ item }}
             to={route}
         >
@@ -329,7 +340,7 @@ const YoutubeSidebarRow = memo(({
                                     <Text isMuted size="sm">{item.songCount || 0}</Text>
                                 </div>
                                 {item.youtubeSubscription?.subscriber_count != null && (
-                                    <div className={styles.metadataGroupItem}>
+                                    <div className={`${styles.metadataGroupItem} ${styles.metadataGroupItemNoShrink}`}>
                                         <Icon color="muted" icon="user" size="sm" />
                                         <Text isMuted size="sm">{Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(item.youtubeSubscription.subscriber_count)}</Text>
                                     </div>
@@ -427,6 +438,7 @@ export const SidebarYoutubeList = () => {
                             />
                             <ActionIcon
                                 icon="add"
+                                iconProps={{ size: 'lg' }}
                                 onClick={(event) => { event.stopPropagation(); openConnectModal(); }}
                                 size="xs"
                                 tooltip={{ label: 'Подключить канал' }}
@@ -435,6 +447,7 @@ export const SidebarYoutubeList = () => {
                             <ActionIcon
                                 component={Link}
                                 icon="list"
+                                iconProps={{ size: 'lg' }}
                                 onClick={(event) => event.stopPropagation()}
                                 size="xs"
                                 to={AppRoute.YOUTUBE}
@@ -445,16 +458,14 @@ export const SidebarYoutubeList = () => {
                     </Group>
                 </Accordion.Control>
                 <Accordion.Panel className={styles.panel}>
-                    <div className={styles.list}>
-                        {data.loading ? <Text isMuted size="sm">Загрузка каналов…</Text> : null}
-                        {data.loadError && <Text c="red" size="sm">Не удалось загрузить каналы: {data.loadError}</Text>}
-                        {channelItems.map((item) => (
-                            <YoutubeSidebarRow item={item} key={item.id} onAction={handleAction} />
-                        ))}
-                        {!data.loading && !data.loadError && channelItems.length === 0 && (
-                            <Text isMuted size="sm">Каналы не подключены. Нажми «+», чтобы добавить канал.</Text>
-                        )}
-                    </div>
+                    {data.loading ? <Text isMuted size="sm">Загрузка каналов…</Text> : null}
+                    {data.loadError && <Text c="red" size="sm">Не удалось загрузить каналы: {data.loadError}</Text>}
+                    {channelItems.map((item) => (
+                        <YoutubeSidebarRow item={item} key={item.id} onAction={handleAction} />
+                    ))}
+                    {!data.loading && !data.loadError && channelItems.length === 0 && (
+                        <Text isMuted size="sm">Каналы не подключены. Нажми «+», чтобы добавить канал.</Text>
+                    )}
                 </Accordion.Panel>
             </Accordion.Item>
         </>
