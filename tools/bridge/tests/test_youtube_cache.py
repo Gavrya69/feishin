@@ -97,3 +97,36 @@ def test_download_uses_module_fallback_and_records_completed_file(tmp_path, monk
     assert row["channel_title"] == "Example"
     assert row["duration_seconds"] == 90
     assert Path(row["file_path"]).read_bytes() == b"mock audio"
+
+
+def test_clear_all_removes_cache_but_preserves_playing_and_downloading_items(tmp_path):
+    cache = make_cache(tmp_path)
+    cache_dir = cache._ensure_cache_dir()
+    removable = cache_dir / "abcdefghijk.webm"
+    playing = cache_dir / "lmnopqrstuv.webm"
+    downloading = cache_dir / "mnopqrstuvw.webm"
+    removable.write_bytes(b"audio-a")
+    playing.write_bytes(b"audio-b")
+    downloading.write_bytes(b"audio-c")
+    with cache._connect() as db:
+        db.executemany(
+            "INSERT INTO youtube_cache(video_id,title,status,file_path,file_size) VALUES(?,?,?,?,?)",
+            [
+                ("abcdefghijk", "remove", "ready", str(removable), removable.stat().st_size),
+                ("lmnopqrstuv", "playing", "ready", str(playing), playing.stat().st_size),
+                ("mnopqrstuvw", "downloading", "downloading", str(downloading), downloading.stat().st_size),
+            ],
+        )
+    cache.acquire("lmnopqrstuv")
+    cache._jobs["mnopqrstuvw"] = "downloading"
+
+    result = cache.clear_all()
+
+    assert result["removed"] == 1
+    assert result["skipped"] == 2
+    assert not removable.exists()
+    assert playing.exists()
+    assert downloading.exists()
+    with cache._connect() as db:
+        ids = {row[0] for row in db.execute("SELECT video_id FROM youtube_cache")}
+    assert ids == {"lmnopqrstuv", "mnopqrstuvw"}

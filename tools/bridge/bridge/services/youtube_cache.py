@@ -81,18 +81,11 @@ class YouTubeCache:
                 created_at TEXT,
                 last_used_at TEXT,
                 error TEXT,
-                bit_depth INTEGER,
-                bit_rate INTEGER,
-                codec TEXT,
-                sample_rate INTEGER,
-                channels INTEGER,
-                bpm REAL,
                 metadata_json TEXT NOT NULL DEFAULT '{}'
             )""")
             cache_columns = {row[1] for row in db.execute("PRAGMA table_info(youtube_cache)").fetchall()}
-            for name, kind in (("bit_depth", "INTEGER"), ("bit_rate", "INTEGER"), ("codec", "TEXT"), ("sample_rate", "INTEGER"), ("channels", "INTEGER"), ("bpm", "REAL"), ("metadata_json", "TEXT NOT NULL DEFAULT '{}'")):
-                if name not in cache_columns:
-                    db.execute(f"ALTER TABLE youtube_cache ADD COLUMN {name} {kind}")
+            if "metadata_json" not in cache_columns:
+                db.execute("ALTER TABLE youtube_cache ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'")
             db.execute("CREATE INDEX IF NOT EXISTS idx_youtube_cache_last_used ON youtube_cache(last_used_at)")
 
     def _connect(self) -> sqlite3.Connection:
@@ -154,9 +147,7 @@ class YouTubeCache:
 
     @staticmethod
     def _public_row(row: sqlite3.Row) -> dict[str, Any]:
-        result = {key: row[key] for key in row.keys() if key not in {"file_path", "metadata_json"}} | {"cached": row["status"] == "ready"}
-        result["path"] = row["file_path"] if row["status"] == "ready" else None
-        return result
+        return {key: row[key] for key in row.keys() if key not in {"file_path", "metadata_json"}} | {"cached": row["status"] == "ready"}
 
     def enqueue(self, video_id_or_url: str) -> dict[str, Any]:
         video_id = extract_video_id(video_id_or_url)
@@ -214,33 +205,57 @@ class YouTubeCache:
             title = str((info or {}).get("title") or video_id)
             channel = str((info or {}).get("channel") or (info or {}).get("uploader") or "")
             duration = (info or {}).get("duration")
-            acodec = (info or {}).get("acodec")
-            codec = str(acodec) if acodec and acodec != "none" else None
-            bit_rate = (info or {}).get("abr")
-            sample_rate = (info or {}).get("asr")
-            channels = (info or {}).get("audio_channels")
-            bit_depth = (info or {}).get("bits_per_sample")
-            now = utc_now().isoformat()
-            source_info = info or {}
-            metadata = {
-                "description": source_info.get("description") or "",
-                "thumbnail": source_info.get("thumbnail"),
-                "view_count": source_info.get("view_count"),
-                "like_count": source_info.get("like_count"),
-                "comment_count": source_info.get("comment_count"),
-                "tags": source_info.get("tags") or [],
-                "category": (source_info.get("categories") or [None])[0],
-                "language": source_info.get("language"),
-                "audio_language": source_info.get("audio_language"),
-                "published_at": source_info.get("release_timestamp") or source_info.get("timestamp"),
+            selected = (info or {}).get("requested_downloads") or []
+            selected_format = selected[0] if selected and isinstance(selected[0], dict) else (info or {})
+            codec = selected_format.get("acodec") or (info or {}).get("acodec")
+            if codec in (None, "none", "unknown"):
+                codec = None
+            abr = selected_format.get("abr") or (info or {}).get("abr")
+            asr = selected_format.get("asr") or (info or {}).get("asr")
+            channels = selected_format.get("audio_channels") or (info or {}).get("audio_channels")
+            audio_metadata = {
+                "audio_codec": codec,
+                "audio_bitrate": int(abr * 1000) if isinstance(abr, (int, float)) and abr > 0 else None,
+                "sample_rate": int(asr) if isinstance(asr, (int, float)) and asr > 0 else None,
+                "audio_channels": int(channels) if isinstance(channels, (int, float)) and channels > 0 else None,
+                "audio_bit_depth": None,
+                "bpm": (info or {}).get("bpm"),
+                "container": final_path.suffix.lower().lstrip("."),
             }
+            for key in ("release_timestamp", "timestamp", "published_at", "upload_date", "release_date", "date"):
+                value = (info or {}).get(key)
+                if value is not None:
+                    audio_metadata[key] = value
+            ffprobe = shutil.which("ffprobe")
+            if ffprobe:
+                try:
+                    probe = subprocess.run(
+                        [ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+                         "stream=codec_name,bit_rate,sample_rate,channels,bits_per_sample,bits_per_raw_sample:stream_tags=BPM,bpm",
+                         "-of", "json", str(final_path)],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, check=False,
+                    )
+                    if probe.returncode == 0:
+                        streams = json.loads(probe.stdout).get("streams") or []
+                        if streams:
+                            stream = streams[0]
+                            audio_metadata["audio_codec"] = stream.get("codec_name") or audio_metadata["audio_codec"]
+                            audio_metadata["audio_bitrate"] = int(stream["bit_rate"]) if str(stream.get("bit_rate", "")).isdigit() else audio_metadata["audio_bitrate"]
+                            audio_metadata["sample_rate"] = int(stream["sample_rate"]) if str(stream.get("sample_rate", "")).isdigit() else audio_metadata["sample_rate"]
+                            audio_metadata["audio_channels"] = int(stream["channels"]) if str(stream.get("channels", "")).isdigit() else audio_metadata["audio_channels"]
+                            bit_depth = stream.get("bits_per_raw_sample") or stream.get("bits_per_sample")
+                            audio_metadata["audio_bit_depth"] = int(bit_depth) if str(bit_depth or "").isdigit() and int(bit_depth) > 0 else None
+                            tags = stream.get("tags") or {}
+                            bpm = tags.get("BPM") or tags.get("bpm")
+                            if str(bpm or "").isdigit():
+                                audio_metadata["bpm"] = int(bpm)
+                except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValueError):
+                    pass
+            now = utc_now().isoformat()
             with self._connect() as db:
                 db.execute("""UPDATE youtube_cache SET title=?,channel_title=?,duration_seconds=?,status='ready',
-                    file_path=?,file_size=?,created_at=?,last_used_at=?,error=NULL,bit_depth=?,bit_rate=?,codec=?,sample_rate=?,channels=?,metadata_json=? WHERE video_id=?""",
-                    (title, channel, int(duration) if duration else None, str(final_path), size, now, now,
-                     int(bit_depth) if bit_depth else None, int(float(bit_rate) * 1000) if bit_rate else None,
-                     codec, int(sample_rate) if sample_rate else None, int(channels) if channels else None,
-                     json.dumps(metadata, ensure_ascii=False), video_id))
+                    file_path=?,file_size=?,created_at=?,last_used_at=?,error=NULL,metadata_json=? WHERE video_id=?""",
+                    (title, channel, int(duration) if duration else None, str(final_path), size, now, now, json.dumps(audio_metadata), video_id))
             with self._lock:
                 self._jobs.pop(video_id, None)
             self.cleanup()
@@ -292,6 +307,86 @@ class YouTubeCache:
                     raise CacheError("Файл используется плеером или другим процессом; попробуй позже") from exc
             db.execute("DELETE FROM youtube_cache WHERE video_id=?", (video_id,))
         return True
+
+    def clear_all(self) -> dict[str, Any]:
+        """Remove cached items immediately, preserving any playing or active downloads."""
+        cache_dir = self._ensure_cache_dir()
+        with self._connect() as db:
+            rows = db.execute("SELECT video_id,file_path,file_size,status FROM youtube_cache ORDER BY video_id").fetchall()
+
+        removed = 0
+        removed_files = 0
+        removed_bytes = 0
+        skipped = 0
+        tracked_ids = {row["video_id"] for row in rows}
+
+        for row in rows:
+            video_id = row["video_id"]
+            with self._lock:
+                if self._active.get(video_id, 0) > 0 or self._jobs.get(video_id) in {"queued", "downloading"}:
+                    skipped += 1
+                    continue
+
+                raw_path = Path(row["file_path"]) if row["file_path"] else None
+                size = 0
+                if raw_path is not None:
+                    path = raw_path.resolve()
+                    if cache_dir not in path.parents:
+                        skipped += 1
+                        continue
+                    try:
+                        if path.exists():
+                            size = path.stat().st_size
+                            path.unlink()
+                            removed_files += 1
+                            removed_bytes += size
+                    except OSError:
+                        skipped += 1
+                        continue
+
+                with self._connect() as db:
+                    db.execute("DELETE FROM youtube_cache WHERE video_id=?", (video_id,))
+                removed += 1
+
+        # Clean orphaned yt-dlp fragments and files left behind by interrupted downloads.
+        # Only files named after a valid YouTube ID are considered.
+        for path in cache_dir.iterdir():
+            match = re.match(r"^([A-Za-z0-9_-]{11})(?:\.|$)", path.name)
+            if not match:
+                continue
+            video_id = match.group(1)
+            with self._lock:
+                if self._active.get(video_id, 0) > 0 or self._jobs.get(video_id) in {"queued", "downloading"}:
+                    continue
+                if video_id in tracked_ids:
+                    # Tracked rows that were skipped must not have their files swept up here.
+                    with self._connect() as db:
+                        still_exists = db.execute("SELECT 1 FROM youtube_cache WHERE video_id=?", (video_id,)).fetchone()
+                    if still_exists:
+                        continue
+                try:
+                    if not (path.is_file() or path.is_symlink()):
+                        continue
+                    if not path.is_symlink() and cache_dir not in path.resolve().parents:
+                        continue
+                    size = path.stat().st_size if not path.is_symlink() else 0
+                    path.unlink(missing_ok=True)
+                    removed_files += 1
+                    removed_bytes += size
+                except OSError:
+                    skipped += 1
+
+        with self._connect() as db:
+            remaining = db.execute("SELECT COALESCE(SUM(file_size),0) FROM youtube_cache WHERE status='ready'").fetchone()[0]
+        limit = int(self.get_settings()["max_cache_gb"] * 1024**3)
+        return {
+            "removed": removed,
+            "removed_files": removed_files,
+            "removed_bytes": removed_bytes,
+            "skipped": skipped,
+            "used_bytes": int(remaining or 0),
+            "limit_bytes": limit,
+        }
 
     def cleanup(self) -> dict[str, Any]:
         settings = self.get_settings()

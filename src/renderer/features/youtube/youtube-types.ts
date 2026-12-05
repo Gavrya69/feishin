@@ -19,6 +19,9 @@ export type YoutubeVideoData = {
     duration_seconds?: number | null;
     channel_title?: string;
     description?: string;
+    tags?: string[];
+    categories?: string[];
+    language?: string | null;
     view_count?: number | null;
     watched?: boolean;
     resume_seconds?: number;

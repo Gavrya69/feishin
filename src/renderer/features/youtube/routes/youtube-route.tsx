@@ -23,7 +23,6 @@ import { CLIENT_SIDE_SONG_FILTERS, ListSortByDropdownControlled } from '/@/rende
 import { ListSortOrderToggleButton } from '/@/renderer/features/shared/components/list-sort-order-toggle-button';
 import { MoreButton } from '/@/renderer/features/shared/components/more-button';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
-import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
 import { searchLibraryItems } from '/@/renderer/features/shared/utils';
 import { useSearchTermFilter } from '/@/renderer/features/shared/hooks/use-search-term-filter';
 import { useSortByFilter } from '/@/renderer/features/shared/hooks/use-sort-by-filter';
@@ -396,6 +395,15 @@ const YouTubeRoute = () => {
         return () => window.removeEventListener('youtube:subscriptions-changed', handleSubscriptionsChanged);
     }, [reload]);
     useEffect(() => {
+        const handleStateUpdate = (event: Event) => {
+            const detail = (event as CustomEvent<Partial<YoutubeVideoData> & { id?: string }>).detail;
+            if (!detail?.id) return;
+            setVideos((items) => items.map((item) => item.id === detail.id ? { ...item, ...detail } : item));
+        };
+        window.addEventListener('youtube:state-updated', handleStateUpdate);
+        return () => window.removeEventListener('youtube:state-updated', handleStateUpdate);
+    }, []);
+    useEffect(() => {
         const timer = window.setInterval(() => { void loadVideos().catch(() => undefined); }, 8000);
         return () => window.clearInterval(timer);
     }, [loadVideos]);
@@ -574,10 +582,10 @@ const YouTubeRoute = () => {
         }
     }, [cacheSettings]);
 
-    const cleanupCache = useCallback(async () => {
+    const clearCache = useCallback(async () => {
         try {
-            const result = await request<{ removed: number }>('/cache/cleanup', { method: 'POST' });
-            setNotice(`Очистка завершена. Удалено файлов: ${result.removed}.`);
+            const result = await request<{ removed: number; removed_files?: number; skipped?: number }>('/cache/clear', { method: 'POST' });
+            toast.success({ message: `Кэш очищен. Записей удалено: ${result.removed}, файлов: ${result.removed_files ?? 0}.${result.skipped ? ` Пропущено защищённых или недоступных элементов: ${result.skipped}.` : ''}` });
             await Promise.all([loadVideos(), loadCacheSettings()]);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Не удалось очистить кэш');
@@ -700,41 +708,9 @@ const YouTubeRoute = () => {
         },
     }), [handleVideoAction, playVideo, setFavorite, setRating]);
 
-    const activeYoutubeRef = useRef<{ id: string; duration: number; completed: boolean; lastWrite: number } | null>(null);
-    const onYoutubeTrackChange = useCallback(({ song }: { index: number; song: any }) => {
-        if (!song || song._serverId !== BRIDGE_SERVER_ID || !song.id) {
-            activeYoutubeRef.current = null;
-            return;
-        }
-        const videoId = String(song.id).replace(/^youtube-/, '');
-        activeYoutubeRef.current = { id: videoId, duration: Number(song.duration) || 0, completed: false, lastWrite: 0 };
-        void request(`/videos/${videoId}/state`, {
-            method: 'PATCH',
-            body: JSON.stringify({ increment_play_count: true, last_played_at: new Date().toISOString() }),
-        }).then(() => loadVideos()).catch(() => undefined);
-    }, [loadVideos]);
-
-    const onYoutubeProgress = useCallback(({ timestamp }: { timestamp: number }) => {
-        const active = activeYoutubeRef.current;
-        if (!active || !Number.isFinite(timestamp) || timestamp < 0) return;
-        const now = Date.now();
-        const durationSeconds = active.duration > 0 ? active.duration / 1000 : 0;
-        const complete = durationSeconds > 0 && timestamp >= durationSeconds * 0.99;
-        if (complete && active.completed) return;
-        if (!complete && now - active.lastWrite < 10000) return;
-        active.lastWrite = now;
-        if (complete) active.completed = true;
-        void request(`/videos/${active.id}/state`, {
-            method: 'PATCH',
-            body: JSON.stringify({ resume_seconds: complete ? 0 : timestamp, ...(complete ? { watched: true } : {}) }),
-        }).then(() => {
-            if (complete) setVideos((items) => items.map((item) => item.id === active.id ? { ...item, watched: true, resume_seconds: 0 } : item));
-        }).catch(() => undefined);
-    }, []);
-
-    usePlayerEvents({ onCurrentSongChange: onYoutubeTrackChange, onPlayerProgress: onYoutubeProgress }, [onYoutubeTrackChange, onYoutubeProgress]);
-
     const channelControls: Partial<ItemControls> = useMemo(() => ({
+        onFavorite: undefined,
+        onRating: undefined,
         onDoubleClick: ({ item }) => {
             const channel = item as YoutubeChannelListItem | undefined;
             if (channel) handleChannelAction('open-videos', channel);
@@ -793,7 +769,7 @@ const YouTubeRoute = () => {
             </div>
             <p>Папка: <code>{cacheSettings.cache_dir}</code>. Не подключается к Navidrome.</p>
             <p>Занято: {((cacheInfo?.used_bytes || 0) / 1024 / 1024 / 1024).toFixed(2)} / {cacheSettings.max_cache_gb} ГБ</p>
-            <button onClick={() => void cleanupCache()} type="button">Очистить кэш сейчас</button>
+            <button onClick={() => void clearCache()} type="button">Очистить кэш</button>
         </section>
     ) : null;
 
@@ -941,7 +917,6 @@ const YouTubeRoute = () => {
                         </Group>
                     </FilterBar>
                     {error && <div className={styles.error}>{error}</div>}
-                    {notice && <div className={styles.notice}>{notice}</div>}
                     {cacheSettingsPanel}
                     <div className={styles.videoListContent}>
                         {visibleSongs.length === 0 ? (

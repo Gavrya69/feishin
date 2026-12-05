@@ -30,6 +30,8 @@ import { WebAudio } from '/@/shared/types/types';
 import '/@/shared/styles/global.css';
 import { PlayerProvider } from '/@/renderer/features/player/context/player-context';
 import { YouTubeQueuePrefetch } from '/@/renderer/features/youtube/hooks/youtube-queue-prefetch';
+import { YoutubeChannelContextMenu, YoutubeVideoContextMenu } from '/@/renderer/features/youtube/youtube-context-menus';
+import { YouTubePlaybackTracker } from '/@/renderer/features/youtube/hooks/youtube-playback-tracker';
 import { AudioPlayers } from '/@/renderer/features/player/components/audio-players';
 import { ReleaseNotesModal } from '/@/renderer/release-notes-modal';
 
@@ -101,7 +103,10 @@ const AppShell = memo(function AppShell() {
             <WebAudioContext.Provider value={webAudioProvider}>
                 <PlayerProvider>
                     <YouTubeQueuePrefetch />
+                    <YouTubePlaybackTracker />
                     <AudioPlayers />
+                    <YoutubeVideoContextMenu.Root />
+                    <YoutubeChannelContextMenu.Root />
                     <AppRouter />
                 </PlayerProvider>
             </WebAudioContext.Provider>

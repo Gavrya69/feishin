@@ -17,6 +17,8 @@ import { LibraryItem } from '/@/shared/types/domain-types';
 import { ItemListKey, ListDisplayType, TableColumn } from '/@/shared/types/types';
 import { useYoutubeTableActions } from '/@/renderer/features/youtube/youtube-table-context';
 import { Icon } from '/@/shared/components/icon/icon';
+import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
+import { Rating } from '/@/shared/components/rating/rating';
 import { YoutubeSong, YoutubeVideoData } from '/@/renderer/features/youtube/youtube-types';
 import { YOUTUBE_SONG_TABLE_COLUMNS } from '/@/renderer/components/item-list/item-table-list/default-columns';
 import { useItemDragDropState } from '/@/renderer/components/item-list/item-table-list/hooks/use-item-drag-drop-state';
@@ -71,9 +73,35 @@ const YoutubeCustomTableColumn = ({ column, ...props }: SharedColumnProps & { co
 
     let content: ReactNode = '—';
     if (column === TableColumn.USER_FAVORITE) {
-        content = <button aria-label={`Favorite: ${video.title}`} onClick={(event) => { event.stopPropagation(); actions?.setFavorite(video, !video.favorite); }} style={{ background: 'transparent', border: 0, color: 'inherit', cursor: 'pointer' }} type="button">{video.favorite ? '★' : '☆'}</button>;
+        content = (
+            <ActionIcon
+                aria-label={`Favorite: ${video.title}`}
+                className={video.favorite ? undefined : 'hover-only'}
+                icon="favorite"
+                iconProps={{ color: video.favorite ? 'primary' : 'muted', fill: video.favorite ? 'primary' : undefined, size: 'md' }}
+                onClick={(event) => {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    actions?.setFavorite(video, !video.favorite);
+                }}
+                onDoubleClick={(event) => {
+                    event.stopPropagation();
+                    event.preventDefault();
+                }}
+                size="xs"
+                variant="subtle"
+            />
+        );
     } else if (column === TableColumn.USER_RATING) {
-        content = <select aria-label={`Rating: ${video.title}`} onChange={(event) => actions?.setRating(video, Number(event.currentTarget.value))} onClick={(event) => event.stopPropagation()} value={String(video.rating ?? 0)} style={{ background: 'transparent', color: 'inherit', border: 0, maxWidth: 76 }}><option value="0">—</option>{[1, 2, 3, 4, 5].map((rating) => <option key={rating} value={rating}>{rating}</option>)}</select>;
+        content = (
+            <Rating
+                aria-label={`Rating: ${video.title}`}
+                className={video.rating ? undefined : 'hover-only-flex'}
+                onChange={(rating) => actions?.setRating(video, rating)}
+                size="xs"
+                value={video.rating || 0}
+            />
+        );
     } else if (column === TableColumn.YOUTUBE_WATCHED) {
         content = <input aria-label={`Listened: ${video.title}`} checked={!!video.watched} onChange={(event) => actions?.setWatched(video, event.currentTarget.checked)} onClick={(event) => event.stopPropagation()} type="checkbox" />;
     } else if (column === TableColumn.YOUTUBE_RESUME) {
