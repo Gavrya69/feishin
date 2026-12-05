@@ -2028,13 +2028,14 @@ const initialState: SettingsState = {
                 itemsPerRowEnabled: false,
                 rows: pickGridRows({
                     alignLeftColumns: [TableColumn.TITLE, TableColumn.ARTIST],
-                    columns: SONG_TABLE_COLUMNS,
-                    enabledColumns: [TableColumn.TITLE, TableColumn.ARTIST],
+                    columns: YOUTUBE_SONG_TABLE_COLUMNS,
+                    enabledColumns: [TableColumn.TITLE, TableColumn.ARTIST, TableColumn.YOUTUBE_VIEWS],
                     pickColumns: [
                         TableColumn.TITLE,
                         TableColumn.ARTIST,
                         TableColumn.DURATION,
                         TableColumn.DATE,
+                        TableColumn.YOUTUBE_VIEWS,
                     ],
                 }),
                 size: 'default',

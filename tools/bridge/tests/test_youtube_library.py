@@ -158,3 +158,113 @@ def test_custom_channel_cover_upload_and_reset(tmp_path, monkeypatch):
     listed = library.list_subscriptions()["subscriptions"][0]
     assert listed["custom_avatar_url"] is None
     assert not path.exists()
+
+
+def test_video_playback_state_tracks_count_last_played_and_rating(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from types import SimpleNamespace
+
+    library = make_library(tmp_path)
+
+    def fake_run(command, **kwargs):
+        if "--playlist-end" in command and command[command.index("--playlist-end") + 1] == "1":
+            payload = {"channel_id": "UCabcdefghijk", "channel": "Example"}
+        else:
+            payload = {"channel": "Example", "entries": [{"id": "abcdefghijk", "title": "Video", "duration": 100, "upload_date": "20261203"}]}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    library.refresh_subscription(subscription["id"])
+
+    state = library.update_item_state("abcdefghijk", resume_seconds=99, played=True, rating=4)
+    item = library.list_items()["items"][0]
+    assert state["watched"] is True
+    assert state["resume_seconds"] == 0
+    assert state["play_count"] == 1
+    assert state["last_played_at"]
+    assert state["rating"] == 4
+    assert item["watched"] is True
+    assert item["play_count"] == 1
+    assert item["rating"] == 4
+
+
+def test_all_videos_cover_uses_random_thumbnail_and_supports_custom_cover(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from types import SimpleNamespace
+
+    library = make_library(tmp_path)
+
+    def fake_run(command, **kwargs):
+        if "--playlist-end" in command and command[command.index("--playlist-end") + 1] == "1":
+            payload = {"channel_id": "UCabcdefghijk", "channel": "Example"}
+        else:
+            payload = {"channel": "Example", "entries": [{"id": "abcdefghijk", "title": "Video", "thumbnail": "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"}]}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    library.refresh_subscription(subscription["id"])
+    assert library.all_videos_cover() == {"image_url": "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg", "custom": False}
+
+    image = bytes.fromhex("89504E470D0A1A0A") + b"sample"
+    path = Path(library.set_all_videos_cover(image, "image/png"))
+    assert path.is_file()
+    assert library.all_videos_cover()["custom"] is True
+    assert library.all_videos_cover_path() == path
+    library.delete_all_videos_cover()
+    assert library.all_videos_cover()["custom"] is False
+    assert not path.exists()
+
+
+def test_bridge_cors_allows_patch_preflight():
+    from fastapi.testclient import TestClient
+    from bridge.main import create_app
+
+    response = TestClient(create_app()).options(
+        "/public/youtube/videos/abcdefghijk/state",
+        headers={
+            "Origin": "http://127.0.0.1:9181",
+            "Access-Control-Request-Method": "PATCH",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert response.status_code == 200
+    assert "PATCH" in response.headers.get("access-control-allow-methods", "")
+
+
+def test_youtube_api_field_mapping_without_network(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+    library.api_key = "test-key"
+    payloads = {
+        "channels": {"items": [{
+            "id": "UCabcdefghijk",
+            "snippet": {"title": "Example", "description": "Channel bio", "publishedAt": "2015-02-03T00:00:00Z", "customUrl": "@example", "thumbnails": {"high": {"url": "https://example.test/avatar.jpg"}}},
+            "statistics": {"subscriberCount": "12300", "videoCount": "450", "viewCount": "900000", "hiddenSubscriberCount": False},
+            "contentDetails": {"relatedPlaylists": {"uploads": "UUabcdefghijk"}},
+            "brandingSettings": {"image": {"bannerExternalUrl": "https://example.test/banner.jpg"}},
+        }]},
+        "videos": {"items": [{
+            "id": "abcdefghijk",
+            "snippet": {"title": "API title", "description": "Video description", "channelTitle": "Example", "channelId": "UCabcdefghijk", "publishedAt": "2020-04-05T06:07:08Z", "tags": ["mix"], "categoryId": "10", "defaultAudioLanguage": "en", "thumbnails": {"high": {"url": "https://example.test/video.jpg"}}},
+            "contentDetails": {"duration": "PT1H2M3S"},
+            "statistics": {"viewCount": "123456", "likeCount": "987", "commentCount": "65"},
+        }]},
+    }
+    monkeypatch.setattr(library, "_youtube_api_get", lambda resource, params: payloads.get(resource))
+    channel = library._api_channel_info("UCabcdefghijk")
+    video = library._api_video_info(["abcdefghijk"])["abcdefghijk"]
+    assert channel["channel_created_at"] == "2015-02-03T00:00:00Z"
+    assert channel["channel_video_count"] == "450"
+    assert channel["uploads_playlist_id"] == "UUabcdefghijk"
+    assert channel["banner"] == "https://example.test/banner.jpg"
+    assert video["published_at"] == "2020-04-05T06:07:08Z"
+    assert video["duration_seconds"] == 3723
+    assert video["view_count"] == "123456"
+    assert video["tags"] == ["mix"]
+
+
+def test_hidden_subscriber_count_is_not_exposed():
+    assert YouTubeLibrary._channel_subscriber_count({"hidden_subscriber_count": True, "channel_follower_count": 999}) is None

@@ -25,6 +25,7 @@ interface ListSortByDropdownProps {
     includeId?: boolean;
     itemType: LibraryItem;
     listKey: ItemListKey;
+    filters?: Array<{ defaultOrder: SortOrder; name: string; value: string }>;
     onChange?: (value: string) => void;
     target?: React.ReactNode;
 }
@@ -34,6 +35,7 @@ export const ListSortByDropdown = ({
     disabled,
     itemType,
     listKey,
+    filters: customFilters,
     onChange,
     target,
 }: ListSortByDropdownProps) => {
@@ -41,8 +43,8 @@ export const ListSortByDropdown = ({
 
     const { setSortBy, sortBy } = useSortByFilter(defaultSortByValue, listKey);
 
-    const sortByLabel =
-        (itemType && FILTERS[itemType][server.type].find((f) => f.value === sortBy)?.name) || '—';
+    const filters = customFilters ?? (itemType ? FILTERS[itemType][server.type] : []);
+    const sortByLabel = filters.find((f) => f.value === sortBy)?.name || '—';
 
     const handleSortByChange = (sortBy: string) => {
         setSortBy(sortBy);
@@ -61,7 +63,7 @@ export const ListSortByDropdown = ({
                 )}
             </DropdownMenu.Target>
             <DropdownMenu.Dropdown>
-                {FILTERS[itemType][server.type].map((f) => (
+                {filters.map((f) => (
                     <DropdownMenu.Item
                         isSelected={f.value === sortBy}
                         key={`filter-${f.name}`}

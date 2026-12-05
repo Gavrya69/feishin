@@ -29,13 +29,39 @@ const YoutubeChannelTableColumn = (props: SharedColumnProps) => {
         | YoutubeChannelListItem
         | undefined;
 
-    if (
-        column !== TableColumn.TITLE ||
-        (props.enableHeader && props.rowIndex === 0) ||
-        !row
-    ) {
+    if (props.enableHeader && props.rowIndex === 0) {
+        if (column === TableColumn.SONG_COUNT) return <TableColumnTextContainer {...props} type={column}>VIDEO</TableColumnTextContainer>;
         return <SharedTableColumn {...props} />;
     }
+    if (!row) return <SharedTableColumn {...props} />;
+
+    if (column === TableColumn.SONG_COUNT) {
+        const value = row.youtubeAllVideos ? row.songCount : row.youtubeSubscription?.public_video_count;
+        return <TableColumnTextContainer {...props} type={column}>{value == null ? '—' : new Intl.NumberFormat(undefined).format(value)}</TableColumnTextContainer>;
+    }
+
+    if (column === TableColumn.YOUTUBE_SUBSCRIBERS || column === TableColumn.YOUTUBE_CHANNEL_VIEWS) {
+        const value = column === TableColumn.YOUTUBE_SUBSCRIBERS
+            ? row.youtubeSubscription?.subscriber_count
+            : row.youtubeSubscription?.channel_view_count;
+        return <TableColumnTextContainer {...props} type={column}>{value == null ? '—' : new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value)}</TableColumnTextContainer>;
+    }
+
+    if (column === TableColumn.YOUTUBE_CHANNEL_CREATED || column === TableColumn.YOUTUBE_LAST_VIDEO) {
+        const value = column === TableColumn.YOUTUBE_CHANNEL_CREATED
+            ? row.youtubeSubscription?.channel_created_at
+            : row.youtubeSubscription?.last_video_published_at;
+        return <TableColumnTextContainer {...props} type={column}>{value ? new Date(value).toLocaleDateString() : '—'}</TableColumnTextContainer>;
+    }
+
+    if (column === TableColumn.DURATION) {
+        const seconds = row.youtubeSubscription?.known_duration_seconds;
+        const value = seconds == null ? null : Math.floor(seconds);
+        const formatted = value == null ? '—' : `${Math.floor(value / 3600) ? `${Math.floor(value / 3600)}:` : ''}${String(Math.floor((value % 3600) / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+        return <TableColumnTextContainer {...props} type={column}>{formatted}</TableColumnTextContainer>;
+    }
+
+    if (column !== TableColumn.TITLE) return <SharedTableColumn {...props} />;
 
     return (
         <TableColumnTextContainer {...props} type={TableColumn.TITLE}>
@@ -71,7 +97,15 @@ export const YoutubeChannelList = ({ controls, items }: YoutubeChannelListProps)
     });
     const { handleOnScrollEnd, scrollOffset } = useItemListScrollPersist({ enabled: true });
 
-    const columns = useMemo(() => settings.table.columns, [settings.table.columns]);
+    const columns = useMemo(() => {
+        const defaults = YOUTUBE_CHANNEL_TABLE_COLUMNS.map((column) => ({
+            align: column.align, autoSize: column.autoSize, id: column.value,
+            isEnabled: column.isEnabled, pinned: column.pinned, width: column.width,
+        }));
+        const saved = settings.table.columns.filter((column) => column.id !== TableColumn.OWNER);
+        const existing = new Set(saved.map((column) => column.id));
+        return [...saved, ...defaults.filter((column) => !existing.has(column.id))];
+    }, [settings.table.columns]);
 
     if (settings.display === ListDisplayType.GRID) {
         return (

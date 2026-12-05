@@ -638,7 +638,7 @@ export const YOUTUBE_SONG_TABLE_COLUMNS: DefaultTableColumn[] = [
         align: 'end',
         autoSize: false,
         isEnabled: true,
-        label: 'Просмотры',
+        label: 'Views',
         pinned: null,
         value: TableColumn.YOUTUBE_VIEWS,
         width: 110,
@@ -647,7 +647,7 @@ export const YOUTUBE_SONG_TABLE_COLUMNS: DefaultTableColumn[] = [
         align: 'center',
         autoSize: false,
         isEnabled: true,
-        label: 'Прослушано',
+        label: 'Listened',
         pinned: null,
         value: TableColumn.YOUTUBE_WATCHED,
         width: 115,
@@ -656,7 +656,7 @@ export const YOUTUBE_SONG_TABLE_COLUMNS: DefaultTableColumn[] = [
         align: 'center',
         autoSize: false,
         isEnabled: false,
-        label: 'Позиция',
+        label: 'Stopped at',
         pinned: null,
         value: TableColumn.YOUTUBE_RESUME,
         width: 100,
@@ -665,7 +665,7 @@ export const YOUTUBE_SONG_TABLE_COLUMNS: DefaultTableColumn[] = [
         align: 'center',
         autoSize: false,
         isEnabled: true,
-        label: 'Кэш',
+        label: 'Cache',
         pinned: null,
         value: TableColumn.YOUTUBE_CACHE,
         width: 110,
@@ -674,7 +674,7 @@ export const YOUTUBE_SONG_TABLE_COLUMNS: DefaultTableColumn[] = [
         align: 'start',
         autoSize: false,
         isEnabled: false,
-        label: 'Ссылка YouTube',
+        label: 'URL',
         pinned: null,
         value: TableColumn.YOUTUBE_URL,
         width: 160,
@@ -756,17 +756,19 @@ export const PLAYLIST_TABLE_COLUMNS: DefaultTableColumn[] = [
     },
 ];
 
-export const YOUTUBE_CHANNEL_TABLE_COLUMNS: DefaultTableColumn[] = PLAYLIST_TABLE_COLUMNS.map((column) => {
-    if (column.value === TableColumn.ROW_INDEX || column.value === TableColumn.TITLE) {
-        return { ...column, isEnabled: true };
-    }
-
-    if (column.value === TableColumn.SONG_COUNT) {
-        return { ...column, isEnabled: true, label: 'Видео' };
-    }
-
-    return { ...column, isEnabled: false };
-});
+export const YOUTUBE_CHANNEL_TABLE_COLUMNS: DefaultTableColumn[] = [
+    { align: 'center', autoSize: false, isEnabled: true, label: i18n.t('table.config.label.rowIndex'), pinned: null, value: TableColumn.ROW_INDEX, width: 60 },
+    { align: 'center', autoSize: false, isEnabled: true, label: i18n.t('table.config.label.image'), pinned: null, value: TableColumn.IMAGE, width: 70 },
+    { align: 'start', autoSize: false, isEnabled: true, label: i18n.t('table.config.label.title'), pinned: null, value: TableColumn.TITLE, width: 300 },
+    { align: 'start', autoSize: false, isEnabled: false, label: i18n.t('table.config.label.titleCombined'), pinned: null, value: TableColumn.TITLE_COMBINED, width: 300 },
+    { align: 'end', autoSize: false, isEnabled: true, label: 'Subscribes', pinned: null, value: TableColumn.YOUTUBE_SUBSCRIBERS, width: 120 },
+    { align: 'end', autoSize: false, isEnabled: true, label: 'Video', pinned: null, value: TableColumn.SONG_COUNT, width: 100 },
+    { align: 'end', autoSize: false, isEnabled: false, label: 'Channel views', pinned: null, value: TableColumn.YOUTUBE_CHANNEL_VIEWS, width: 130 },
+    { align: 'center', autoSize: false, isEnabled: false, label: 'Created', pinned: null, value: TableColumn.YOUTUBE_CHANNEL_CREATED, width: 140 },
+    { align: 'center', autoSize: false, isEnabled: false, label: 'Last video', pinned: null, value: TableColumn.YOUTUBE_LAST_VIDEO, width: 140 },
+    { align: 'center', autoSize: false, isEnabled: false, label: i18n.t('table.config.label.duration'), pinned: null, value: TableColumn.DURATION, width: 110 },
+    { align: 'center', autoSize: false, isEnabled: false, label: i18n.t('table.config.label.actions'), pinned: null, value: TableColumn.ACTIONS, width: 60 },
+];
 
 export const GENRE_TABLE_COLUMNS: DefaultTableColumn[] = [
     {

@@ -214,6 +214,10 @@ export enum TableColumn {
     YOUTUBE_CACHE = 'youtubeCache',
     YOUTUBE_URL = 'youtubeUrl',
     YOUTUBE_VIEWS = 'youtubeViews',
+    YOUTUBE_SUBSCRIBERS = 'youtubeSubscribers',
+    YOUTUBE_CHANNEL_VIEWS = 'youtubeChannelViews',
+    YOUTUBE_CHANNEL_CREATED = 'youtubeChannelCreated',
+    YOUTUBE_LAST_VIDEO = 'youtubeLastVideo',
 }
 
 export type DiscoveredServerItem = {

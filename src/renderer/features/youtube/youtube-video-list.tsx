@@ -16,7 +16,19 @@ import { useGeneralSettings, useListSettings } from '/@/renderer/store';
 import { LibraryItem } from '/@/shared/types/domain-types';
 import { ItemListKey, ListDisplayType, TableColumn } from '/@/shared/types/types';
 import { useYoutubeTableActions } from '/@/renderer/features/youtube/youtube-table-context';
+import { Icon } from '/@/shared/components/icon/icon';
 import { YoutubeSong, YoutubeVideoData } from '/@/renderer/features/youtube/youtube-types';
+import { YOUTUBE_SONG_TABLE_COLUMNS } from '/@/renderer/components/item-list/item-table-list/default-columns';
+import { useItemDragDropState } from '/@/renderer/components/item-list/item-table-list/hooks/use-item-drag-drop-state';
+
+const formatBytes = (value: number) => {
+    if (value < 1024) return `${value} B`;
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let amount = value / 1024;
+    let index = 0;
+    while (amount >= 1024 && index < units.length - 1) { amount /= 1024; index += 1; }
+    return `${amount.toFixed(amount >= 10 ? 0 : 1)} ${units[index]}`;
+};
 
 const formatDuration = (value?: number | null) => {
     if (value == null || !Number.isFinite(value)) return '—';
@@ -30,73 +42,74 @@ const CUSTOM_COLUMNS = new Set<TableColumn>([
     TableColumn.YOUTUBE_CACHE,
     TableColumn.YOUTUBE_URL,
     TableColumn.YOUTUBE_VIEWS,
+    TableColumn.USER_FAVORITE,
+    TableColumn.USER_RATING,
+    TableColumn.BIT_RATE,
+    TableColumn.SIZE,
 ]);
 
 type SharedColumnProps = ComponentProps<typeof SharedTableColumn>;
 
-const YoutubeTableColumn = (props: SharedColumnProps) => {
+const YoutubeCustomTableColumn = ({ column, ...props }: SharedColumnProps & { column: TableColumn }) => {
     const actions = useYoutubeTableActions();
+    const isDataRow = props.enableHeader ? props.rowIndex > 0 : true;
+    const row = isDataRow
+        ? (props.getRowItem?.(props.rowIndex) ?? props.data[props.rowIndex]) as YoutubeSong | undefined
+        : undefined;
+    const { dragRef, isDraggedOver, isDragging } = useItemDragDropState({
+        enableDrag: !!props.enableDrag,
+        internalState: props.internalState,
+        isDataRow,
+        item: row,
+        itemType: props.itemType,
+        playerContext: props.playerContext,
+        playlistId: props.playlistId,
+    });
+    const dragProps = { dragRef: isDataRow ? dragRef : null, isDraggedOver, isDragging };
+    const video = row?.youtubeData;
+    if (!row || !video) return <SharedTableColumn {...props} columnType={column} />;
+
+    let content: ReactNode = '—';
+    if (column === TableColumn.USER_FAVORITE) {
+        content = <button aria-label={`Favorite: ${video.title}`} onClick={(event) => { event.stopPropagation(); actions?.setFavorite(video, !video.favorite); }} style={{ background: 'transparent', border: 0, color: 'inherit', cursor: 'pointer' }} type="button">{video.favorite ? '★' : '☆'}</button>;
+    } else if (column === TableColumn.USER_RATING) {
+        content = <select aria-label={`Rating: ${video.title}`} onChange={(event) => actions?.setRating(video, Number(event.currentTarget.value))} onClick={(event) => event.stopPropagation()} value={String(video.rating ?? 0)} style={{ background: 'transparent', color: 'inherit', border: 0, maxWidth: 76 }}><option value="0">—</option>{[1, 2, 3, 4, 5].map((rating) => <option key={rating} value={rating}>{rating}</option>)}</select>;
+    } else if (column === TableColumn.YOUTUBE_WATCHED) {
+        content = <input aria-label={`Listened: ${video.title}`} checked={!!video.watched} onChange={(event) => actions?.setWatched(video, event.currentTarget.checked)} onClick={(event) => event.stopPropagation()} type="checkbox" />;
+    } else if (column === TableColumn.YOUTUBE_RESUME) {
+        content = video.watched ? formatDuration(0) : video.resume_seconds ? formatDuration(video.resume_seconds) : '';
+    } else if (column === TableColumn.YOUTUBE_CACHE) {
+        const busy = video.cache.status === 'queued' || video.cache.status === 'downloading';
+        content = <button aria-label={video.cache.cached ? `Remove cache: ${video.title}` : `Cache: ${video.title}`} disabled={busy} onClick={(event) => { event.stopPropagation(); if (video.cache.cached) actions?.removeCachedVideo(video); else actions?.cacheVideo(video); }} style={{ background: 'transparent', border: 0, color: 'inherit', cursor: busy ? 'wait' : 'pointer', padding: '2px 6px' }} type="button">{busy ? '…' : <Icon icon={video.cache.cached ? 'delete' : 'download'} />}</button>;
+    } else if (column === TableColumn.YOUTUBE_VIEWS) {
+        content = video.view_count == null ? '—' : new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(video.view_count);
+    } else if (column === TableColumn.YOUTUBE_URL) {
+        content = <a aria-label={`Open YouTube: ${video.title}`} href={video.url} onClick={(event) => event.stopPropagation()} rel="noreferrer" target="_blank"><Icon icon="externalLink" /></a>;
+    } else if (column === TableColumn.BIT_RATE) {
+        const bitrate = video.audio_bitrate ?? video.cache.audio_bitrate;
+        content = bitrate ? `${Math.round(bitrate / 1000)} kbps` : '';
+    } else if (column === TableColumn.SIZE) {
+        content = video.cache.cached ? formatBytes(video.cache.file_size || 0) : '';
+    }
+
+    return <TableColumnTextContainer {...props} {...dragProps} controls={props.controls as ItemControls} type={column}>{content}</TableColumnTextContainer>;
+};
+
+const YoutubeTableColumn = (props: SharedColumnProps) => {
     const column = props.columnType ?? (props.columns[props.columnIndex].id as TableColumn);
     if (!CUSTOM_COLUMNS.has(column) || (props.enableHeader && props.rowIndex === 0)) {
         return <SharedTableColumn {...props} />;
     }
-
-    const row = (props.getRowItem?.(props.rowIndex) ?? props.data[props.rowIndex]) as YoutubeSong | undefined;
-    const video = row?.youtubeData;
-    if (!row || !video) return <SharedTableColumn {...props} />;
-
-    let content: ReactNode = '—';
-    if (column === TableColumn.YOUTUBE_WATCHED) {
-        content = (
-            <input
-                aria-label={`Прослушано: ${video.title}`}
-                checked={!!video.watched}
-                onChange={(event) => actions?.setWatched(video, event.currentTarget.checked)}
-                onClick={(event) => event.stopPropagation()}
-                type="checkbox"
-            />
-        );
-    } else if (column === TableColumn.YOUTUBE_RESUME) {
-        content = formatDuration(video.resume_seconds);
-    } else if (column === TableColumn.YOUTUBE_CACHE) {
-        const busy = video.cache.status === 'queued' || video.cache.status === 'downloading';
-        content = (
-            <button
-                disabled={busy}
-                onClick={(event) => {
-                    event.stopPropagation();
-                    if (video.cache.cached) actions?.removeCachedVideo(video);
-                    else actions?.cacheVideo(video);
-                }}
-                style={{ background: 'transparent', border: 0, color: 'inherit', cursor: busy ? 'wait' : 'pointer', padding: '2px 6px' }}
-                type="button"
-            >
-                {video.cache.cached ? 'В кэше' : busy ? 'Загрузка…' : 'В кэш'}
-            </button>
-        );
-    } else if (column === TableColumn.YOUTUBE_VIEWS) {
-        content = video.view_count == null ? '—' : new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(video.view_count);
-    } else if (column === TableColumn.YOUTUBE_URL) {
-        content = (
-            <a href={video.url} onClick={(event) => event.stopPropagation()} rel="noreferrer" target="_blank">
-                Открыть видео
-            </a>
-        );
-    }
-
-    return (
-        <TableColumnTextContainer {...props} controls={props.controls as ItemControls} type={column}>
-            {content}
-        </TableColumnTextContainer>
-    );
+    return <YoutubeCustomTableColumn {...props} column={column} />;
 };
 
 interface YoutubeVideoListProps {
     controls: Partial<ItemControls>;
+    onLoadMore?: () => void;
     songs: YoutubeSong[];
 }
 
-export const YoutubeVideoList = ({ controls, songs }: YoutubeVideoListProps) => {
+export const YoutubeVideoList = ({ controls, onLoadMore, songs }: YoutubeVideoListProps) => {
     const settings = useListSettings(ItemListKey.YOUTUBE_SONG);
     const rows = useGridRows(LibraryItem.SONG, ItemListKey.YOUTUBE_SONG, settings.grid.size);
     const { enableGridMultiSelect } = useGeneralSettings();
@@ -104,7 +117,14 @@ export const YoutubeVideoList = ({ controls, songs }: YoutubeVideoListProps) => 
     const { handleColumnResized } = useItemListColumnResize({ itemListKey: ItemListKey.YOUTUBE_SONG });
     const { handleOnScrollEnd, scrollOffset } = useItemListScrollPersist({ enabled: true });
 
-    const columns = useMemo(() => settings.table.columns, [settings.table.columns]);
+    const columns = useMemo(() => {
+        const defaults = YOUTUBE_SONG_TABLE_COLUMNS.map((column) => ({
+            align: column.align, autoSize: column.autoSize, id: column.value,
+            isEnabled: column.isEnabled, pinned: column.pinned, width: column.width,
+        }));
+        const existing = new Set(settings.table.columns.map((column) => column.id));
+        return [...settings.table.columns, ...defaults.filter((column) => !existing.has(column.id))];
+    }, [settings.table.columns]);
 
     if (settings.display === ListDisplayType.GRID) {
         return (
@@ -115,7 +135,10 @@ export const YoutubeVideoList = ({ controls, songs }: YoutubeVideoListProps) => 
                 initialTop={{ to: scrollOffset ?? 0, type: 'offset' }}
                 itemsPerRow={settings.grid.itemsPerRowEnabled ? settings.grid.itemsPerRow : undefined}
                 itemType={LibraryItem.PLAYLIST_SONG}
-                onScrollEnd={(offset) => handleOnScrollEnd(offset)}
+                onScrollEnd={(offset, direction) => {
+                    handleOnScrollEnd(offset);
+                    if (direction === 'down') onLoadMore?.();
+                }}
                 overrideControls={controls}
                 rows={rows}
                 size={settings.grid.size}
@@ -136,10 +159,14 @@ export const YoutubeVideoList = ({ controls, songs }: YoutubeVideoListProps) => 
             enableVerticalBorders={settings.table.enableVerticalBorders}
             getRowId={(item) => (item as YoutubeSong).id}
             initialTop={{ to: scrollOffset ?? 0, type: 'offset' }}
+            enableExpansion={false}
             itemType={LibraryItem.PLAYLIST_SONG}
             onColumnReordered={handleColumnReordered}
             onColumnResized={handleColumnResized}
-            onScrollEnd={handleOnScrollEnd}
+            onScrollEnd={(offset) => {
+                handleOnScrollEnd(offset);
+                onLoadMore?.();
+            }}
             overrideControls={controls}
             size={settings.table.size}
         />
@@ -148,7 +175,7 @@ export const YoutubeVideoList = ({ controls, songs }: YoutubeVideoListProps) => 
 
 export const youtubeSongForVideo = (video: YoutubeVideoData, serverId: string): YoutubeSong => {
     const now = new Date().toISOString();
-    const publishedAt = video.published_at || now;
+    const publishedAt = video.published_at || null;
     return {
         _itemType: LibraryItem.SONG,
         _serverId: serverId,
@@ -162,27 +189,27 @@ export const youtubeSongForVideo = (video: YoutubeVideoData, serverId: string): 
         albumArtists: [],
         artistName: video.channel_title || 'YouTube',
         artists: [],
-        bitDepth: null,
-        bitRate: 0,
+        bitDepth: video.audio_bit_depth ?? video.cache.audio_bit_depth ?? null,
+        bitRate: video.audio_bitrate ?? video.cache.audio_bitrate ?? 0,
         blurHash: null,
-        bpm: null,
-        channels: null,
-        codec: 'opus',
-        comment: null,
+        bpm: video.bpm ?? video.cache.bpm ?? null,
+        channels: video.audio_channels ?? video.cache.audio_channels ?? null,
+        codec: video.audio_codec ?? video.cache.audio_codec ?? video.cache.container ?? null,
+        comment: video.description || null,
         compilation: false,
-        container: 'webm',
-        createdAt: publishedAt,
+        container: video.cache.container || null,
+        createdAt: video.date_added || '', 
         date: publishedAt,
         discNumber: 1,
         discSubtitle: null,
-        duration: video.duration_seconds || 0,
+        duration: video.duration_seconds != null && video.duration_seconds > 0 ? video.duration_seconds * 1000 : 0,
         explicitStatus: null,
         folderId: null,
         gain: null,
         genres: [],
         imageId: null,
         imageUrl: video.thumbnail || `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`,
-        lastPlayedAt: video.resume_seconds ? new Date(Date.now() - video.resume_seconds * 1000).toISOString() : null,
+        lastPlayedAt: video.last_played_at || null,
         libraryId: null,
         libraryName: 'YouTube',
         lyrics: null,
@@ -193,23 +220,25 @@ export const youtubeSongForVideo = (video: YoutubeVideoData, serverId: string): 
         mbzTrackId: null,
         missing: false,
         originalDate: publishedAt,
-        originalYear: Number(publishedAt.slice(0, 4)) || null,
+        originalYear: publishedAt ? Number(publishedAt.slice(0, 4)) || null : null,
         participants: null,
-        path: video.url,
+        path: video.cache.path || null,
         peak: null,
-        playCount: video.view_count || 0,
+        playCount: video.play_count || 0,
+        youtubeViews: video.view_count ?? null,
         releaseDate: publishedAt,
-        releaseYear: Number(publishedAt.slice(0, 4)) || null,
-        sampleRate: null,
-        size: video.cache.file_size || 0,
+        releaseYear: publishedAt ? Number(publishedAt.slice(0, 4)) || null : null,
+        sampleRate: video.sample_rate ?? video.cache.sample_rate ?? null,
+        size: video.cache.cached ? video.cache.file_size || 0 : 0,
         tags: { source: ['YouTube'] },
         thumbHash: null,
         trackNumber: 0,
         trackSubtitle: null,
         updatedAt: now,
-        userFavorite: !!video.watched,
-        userRating: null,
-        year: Number(publishedAt.slice(0, 4)) || null,
+        userFavorite: !!video.favorite,
+        userRating: video.rating ?? null,
+        rating: video.rating ?? null,
+        year: publishedAt ? Number(publishedAt.slice(0, 4)) || null : null,
         youtubeData: video,
     } as YoutubeSong;
 };

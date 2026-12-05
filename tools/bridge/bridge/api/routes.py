@@ -254,7 +254,7 @@ def _youtube_library(settings: Settings) -> YouTubeLibrary:
     data_dir = settings.data_dir.resolve()
     key = str(data_dir)
     if key not in _YOUTUBE_LIBRARY_INSTANCES:
-        _YOUTUBE_LIBRARY_INSTANCES[key] = YouTubeLibrary(data_dir / "bridge.sqlite3", _youtube_cache(settings))
+        _YOUTUBE_LIBRARY_INSTANCES[key] = YouTubeLibrary(data_dir / "bridge.sqlite3", _youtube_cache(settings), settings.youtube_api_key)
     return _YOUTUBE_LIBRARY_INSTANCES[key]
 
 
@@ -301,6 +301,36 @@ def youtube_subscription_cover_image(subscription_id: int, settings: Settings = 
     return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
+@youtube_public.get("/all/cover")
+def youtube_all_videos_cover(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_library(settings).all_videos_cover()
+
+
+@youtube_public.put("/all/cover")
+async def youtube_all_videos_cover_upload(request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    try:
+        _youtube_library(settings).set_all_videos_cover(await request.body(), content_type)
+        return {"uploaded": True}
+    except YouTubeLibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@youtube_public.delete("/all/cover")
+def youtube_all_videos_cover_delete(settings: Settings = Depends(get_settings)) -> dict:
+    _youtube_library(settings).delete_all_videos_cover()
+    return {"deleted": True, **_youtube_library(settings).all_videos_cover()}
+
+
+@youtube_audio_public.get("/all/cover/image")
+def youtube_all_videos_cover_image(settings: Settings = Depends(get_settings)):
+    path = _youtube_library(settings).all_videos_cover_path()
+    if path is None:
+        raise HTTPException(status_code=404, detail="Пользовательская обложка не найдена")
+    media_type = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-store"})
+
+
 @youtube_public.delete("/subscriptions/{subscription_id}")
 def youtube_subscription_delete(subscription_id: int, settings: Settings = Depends(get_settings)) -> dict:
     if not _youtube_library(settings).delete_subscription(subscription_id):
@@ -329,12 +359,14 @@ def youtube_videos(subscription_id: int | None = None, limit: int = 500, offset:
 class YouTubeItemStateRequest(BaseModel):
     watched: bool | None = None
     resume_seconds: float | None = Field(default=None, ge=0, le=86400)
+    played: bool = False
+    rating: int | None = Field(default=None, ge=0, le=5)
 
 
 @youtube_public.patch("/videos/{video_id}/state")
 def youtube_video_state(video_id: str, request: YouTubeItemStateRequest, settings: Settings = Depends(get_settings)) -> dict:
     try:
-        return _youtube_library(settings).update_item_state(video_id, request.watched, request.resume_seconds)
+        return _youtube_library(settings).update_item_state(video_id, request.watched, request.resume_seconds, request.played, request.rating)
     except YouTubeLibraryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

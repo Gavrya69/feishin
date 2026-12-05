@@ -1309,6 +1309,15 @@ export const getDataRows = (type?: 'compact' | 'default' | 'poster'): DataRow[] 
         },
         {
             format: (data) => {
+                if ('youtubeViews' in data && typeof data.youtubeViews === 'number') {
+                    return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(data.youtubeViews);
+                }
+                return '';
+            },
+            id: 'youtubeViews',
+        },
+        {
+            format: (data) => {
                 if ('genres' in data && Array.isArray(data.genres)) {
                     return (data as Album | AlbumArtist | Song).genres
                         .map((genre) => genre.name)

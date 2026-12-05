@@ -113,6 +113,7 @@ export const MobilePlayerbar = () => {
                                                     : currentSong.imageId
                                             }
                                             itemType={LibraryItem.SONG}
+                                            src={!isRadioActive && currentSong._serverId === 'youtube-bridge' ? currentSong.imageUrl : undefined}
                                             thumbHash={isRadioActive ? null : currentSong.thumbHash}
                                             type="table"
                                         />

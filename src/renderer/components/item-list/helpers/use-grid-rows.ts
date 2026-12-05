@@ -87,11 +87,15 @@ const getRowIdFromTableColumn = (tableColumn: TableColumn): null | string => {
         [TableColumn.USER_FAVORITE]: 'userFavorite',
         [TableColumn.USER_RATING]: 'rating',
         [TableColumn.YEAR]: 'year',
-        [TableColumn.YOUTUBE_WATCHED]: 'userFavorite',
-        [TableColumn.YOUTUBE_RESUME]: 'lastPlayedAt',
-        [TableColumn.YOUTUBE_CACHE]: 'size',
-        [TableColumn.YOUTUBE_URL]: 'path',
-        [TableColumn.YOUTUBE_VIEWS]: 'playCount',
+        [TableColumn.YOUTUBE_WATCHED]: 'youtubeWatched',
+        [TableColumn.YOUTUBE_RESUME]: 'youtubeResume',
+        [TableColumn.YOUTUBE_CACHE]: 'youtubeCache',
+        [TableColumn.YOUTUBE_URL]: 'youtubeUrl',
+        [TableColumn.YOUTUBE_VIEWS]: 'youtubeViews',
+        [TableColumn.YOUTUBE_SUBSCRIBERS]: null,
+        [TableColumn.YOUTUBE_CHANNEL_VIEWS]: null,
+        [TableColumn.YOUTUBE_CHANNEL_CREATED]: null,
+        [TableColumn.YOUTUBE_LAST_VIDEO]: null,
     };
     return columnToRowIdMap[tableColumn] || null;
 };

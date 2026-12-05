@@ -177,6 +177,7 @@ export const LeftControls = () => {
                                             explicitStatus={currentSong?.explicitStatus}
                                             fetchPriority="high"
                                             id={currentSong?.imageId}
+                                            src={currentSong?._serverId === 'youtube-bridge' ? currentSong.imageUrl : undefined}
                                             itemType={LibraryItem.SONG}
                                             serverId={currentSong?._serverId}
                                             thumbHash={currentSong?.thumbHash}

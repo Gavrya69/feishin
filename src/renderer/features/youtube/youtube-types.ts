@@ -22,11 +22,22 @@ export type YoutubeVideoData = {
     view_count?: number | null;
     watched?: boolean;
     resume_seconds?: number;
+    favorite?: boolean;
+    rating?: number | null;
+    play_count?: number;
+    last_played_at?: string | null;
+    date_added?: string | null;
+    audio_codec?: string | null;
+    audio_bitrate?: number | null;
+    audio_bit_depth?: number | null;
+    sample_rate?: number | null;
+    audio_channels?: number | null;
+    bpm?: number | null;
     url: string;
-    cache: YoutubeCacheState;
+    cache: YoutubeCacheState & { path?: string | null; container?: string | null; audio_codec?: string | null; audio_bitrate?: number | null; audio_bit_depth?: number | null; sample_rate?: number | null; audio_channels?: number | null; bpm?: number | null };
 };
 
-export type YoutubeSong = Song & { youtubeData: YoutubeVideoData };
+export type YoutubeSong = Song & { youtubeData: YoutubeVideoData; youtubeViews?: number | null; youtubeWatched?: boolean; youtubeResume?: number; youtubeCache?: number; youtubeUrl?: string };
 
 export type YoutubeSubscription = {
     id: number;
@@ -35,6 +46,11 @@ export type YoutubeSubscription = {
     avatar_url?: string | null;
     custom_avatar_url?: string | null;
     subscriber_count?: number | null;
+    public_video_count?: number | null;
+    channel_view_count?: number | null;
+    channel_created_at?: string | null;
+    last_video_published_at?: string | null;
+    known_duration_seconds?: number | null;
     last_checked_at?: string | null;
     item_count?: number;
     added_at?: string | null;
@@ -44,11 +60,16 @@ export type YoutubeChannelListItem = Playlist & {
     youtubeSubscription?: YoutubeSubscription;
     youtubeAllVideos?: boolean;
     youtubeLastCheckedAt?: string | null;
+    youtubeSubscriberCount?: number | null;
+    youtubeChannelViews?: number | null;
+    youtubeChannelCreatedAt?: string | null;
+    youtubeLastVideoPublishedAt?: string | null;
 };
 
 export const youtubeChannelToListItem = (
     subscription?: YoutubeSubscription,
     totalVideoCount = 0,
+    allVideosImageUrl?: string | null,
 ): YoutubeChannelListItem => {
     const allVideos = !subscription;
     const channelUrl = subscription
@@ -64,21 +85,25 @@ export const youtubeChannelToListItem = (
         blurHash: null,
         description: channelUrl,
         dominantColor: null,
-        duration: null,
+        duration: subscription?.known_duration_seconds != null ? subscription.known_duration_seconds * 1000 : null,
         evaluatedAt: subscription?.last_checked_at ?? null,
         genres: [],
         id: subscription ? `youtube:${subscription.id}` : 'youtube:all',
         imageId: null,
-        imageUrl: subscription?.custom_avatar_url || subscription?.avatar_url || null,
+        imageUrl: subscription ? subscription.custom_avatar_url || subscription.avatar_url || null : allVideosImageUrl || null,
         name: subscription?.title || 'Все видео',
         owner: 'YouTube',
         ownerId: null,
         public: null,
         size: null,
-        songCount: allVideos ? totalVideoCount : subscription?.item_count ?? 0,
+        songCount: allVideos ? totalVideoCount : subscription?.public_video_count ?? subscription?.item_count ?? 0,
         thumbHash: null,
         youtubeAllVideos: allVideos,
         youtubeLastCheckedAt: subscription?.last_checked_at ?? null,
+        youtubeSubscriberCount: subscription?.subscriber_count ?? null,
+        youtubeChannelViews: subscription?.channel_view_count ?? null,
+        youtubeChannelCreatedAt: subscription?.channel_created_at ?? null,
+        youtubeLastVideoPublishedAt: subscription?.last_video_published_at ?? null,
         youtubeSubscription: subscription,
     };
 };

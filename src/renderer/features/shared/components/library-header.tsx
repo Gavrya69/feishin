@@ -55,6 +55,7 @@ interface LibraryHeaderProps {
     loading?: boolean;
     onImageFileDrop?: (file: File) => Promise<void> | void;
     title: string;
+    titleHref?: string;
     topRight?: ReactNode;
 }
 
@@ -69,6 +70,7 @@ export const LibraryHeader = forwardRef(
             item,
             onImageFileDrop,
             title,
+            titleHref,
             topRight,
         }: LibraryHeaderProps,
         ref: Ref<HTMLDivElement>,
@@ -247,7 +249,7 @@ export const LibraryHeader = forwardRef(
                                 fontSize: calculateTitleSize(title),
                             }}
                         >
-                            {title}
+                            {titleHref ? <a href={titleHref} rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }} target="_blank">{title}</a> : title}
                         </h1>
                         {children}
                     </div>

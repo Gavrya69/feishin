@@ -80,8 +80,19 @@ class YouTubeCache:
                 file_size INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT,
                 last_used_at TEXT,
-                error TEXT
+                error TEXT,
+                bit_depth INTEGER,
+                bit_rate INTEGER,
+                codec TEXT,
+                sample_rate INTEGER,
+                channels INTEGER,
+                bpm REAL,
+                metadata_json TEXT NOT NULL DEFAULT '{}'
             )""")
+            cache_columns = {row[1] for row in db.execute("PRAGMA table_info(youtube_cache)").fetchall()}
+            for name, kind in (("bit_depth", "INTEGER"), ("bit_rate", "INTEGER"), ("codec", "TEXT"), ("sample_rate", "INTEGER"), ("channels", "INTEGER"), ("bpm", "REAL"), ("metadata_json", "TEXT NOT NULL DEFAULT '{}'")):
+                if name not in cache_columns:
+                    db.execute(f"ALTER TABLE youtube_cache ADD COLUMN {name} {kind}")
             db.execute("CREATE INDEX IF NOT EXISTS idx_youtube_cache_last_used ON youtube_cache(last_used_at)")
 
     def _connect(self) -> sqlite3.Connection:
@@ -143,7 +154,9 @@ class YouTubeCache:
 
     @staticmethod
     def _public_row(row: sqlite3.Row) -> dict[str, Any]:
-        return {key: row[key] for key in row.keys() if key != "file_path"} | {"cached": row["status"] == "ready"}
+        result = {key: row[key] for key in row.keys() if key not in {"file_path", "metadata_json"}} | {"cached": row["status"] == "ready"}
+        result["path"] = row["file_path"] if row["status"] == "ready" else None
+        return result
 
     def enqueue(self, video_id_or_url: str) -> dict[str, Any]:
         video_id = extract_video_id(video_id_or_url)
@@ -201,11 +214,33 @@ class YouTubeCache:
             title = str((info or {}).get("title") or video_id)
             channel = str((info or {}).get("channel") or (info or {}).get("uploader") or "")
             duration = (info or {}).get("duration")
+            acodec = (info or {}).get("acodec")
+            codec = str(acodec) if acodec and acodec != "none" else None
+            bit_rate = (info or {}).get("abr")
+            sample_rate = (info or {}).get("asr")
+            channels = (info or {}).get("audio_channels")
+            bit_depth = (info or {}).get("bits_per_sample")
             now = utc_now().isoformat()
+            source_info = info or {}
+            metadata = {
+                "description": source_info.get("description") or "",
+                "thumbnail": source_info.get("thumbnail"),
+                "view_count": source_info.get("view_count"),
+                "like_count": source_info.get("like_count"),
+                "comment_count": source_info.get("comment_count"),
+                "tags": source_info.get("tags") or [],
+                "category": (source_info.get("categories") or [None])[0],
+                "language": source_info.get("language"),
+                "audio_language": source_info.get("audio_language"),
+                "published_at": source_info.get("release_timestamp") or source_info.get("timestamp"),
+            }
             with self._connect() as db:
                 db.execute("""UPDATE youtube_cache SET title=?,channel_title=?,duration_seconds=?,status='ready',
-                    file_path=?,file_size=?,created_at=?,last_used_at=?,error=NULL WHERE video_id=?""",
-                    (title, channel, int(duration) if duration else None, str(final_path), size, now, now, video_id))
+                    file_path=?,file_size=?,created_at=?,last_used_at=?,error=NULL,bit_depth=?,bit_rate=?,codec=?,sample_rate=?,channels=?,metadata_json=? WHERE video_id=?""",
+                    (title, channel, int(duration) if duration else None, str(final_path), size, now, now,
+                     int(bit_depth) if bit_depth else None, int(float(bit_rate) * 1000) if bit_rate else None,
+                     codec, int(sample_rate) if sample_rate else None, int(channels) if channels else None,
+                     json.dumps(metadata, ensure_ascii=False), video_id))
             with self._lock:
                 self._jobs.pop(video_id, None)
             self.cleanup()

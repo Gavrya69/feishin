@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     )
 
     api_token: str = Field(default="", validation_alias="BRIDGE_API_TOKEN")
+    youtube_api_key: str = Field(default="", validation_alias="BRIDGE_YOUTUBE_API_KEY")
     allowed_origins_raw: str = Field(
         default="http://127.0.0.1:9181,http://localhost:9181",
         validation_alias="BRIDGE_ALLOWED_ORIGINS",
