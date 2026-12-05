@@ -102,43 +102,6 @@ def _fake_youtube_api(resource, params):
 
 
 
-def test_short_detection_uses_final_youtube_url(monkeypatch):
-    from types import SimpleNamespace
-    from urllib.error import URLError
-
-    from bridge.services.youtube_library import _is_youtube_short
-
-    class Response:
-        def __init__(self, final_url):
-            self.final_url = final_url
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-        def geturl(self):
-            return self.final_url
-
-    monkeypatch.setattr(
-        "bridge.services.youtube_library.urllib.request.urlopen",
-        lambda *_args, **_kwargs: Response("https://www.youtube.com/shorts/abcdefghijk?feature=share"),
-    )
-    assert _is_youtube_short("abcdefghijk") is True
-
-    monkeypatch.setattr(
-        "bridge.services.youtube_library.urllib.request.urlopen",
-        lambda *_args, **_kwargs: Response("https://www.youtube.com/watch?v=abcdefghijk"),
-    )
-    assert _is_youtube_short("abcdefghijk") is False
-
-    def unavailable(*_args, **_kwargs):
-        raise URLError("offline")
-
-    monkeypatch.setattr("bridge.services.youtube_library.urllib.request.urlopen", unavailable)
-    assert _is_youtube_short("abcdefghijk") is None
-
 def test_add_and_refresh_subscription_without_network(tmp_path, monkeypatch):
     library = make_library(tmp_path)
     calls = []
@@ -148,7 +111,7 @@ def test_add_and_refresh_subscription_without_network(tmp_path, monkeypatch):
         return _fake_youtube_api(resource, params)
 
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
-    monkeypatch.setattr("bridge.services.youtube_library._is_youtube_short", lambda video_id: False)
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
     subscription = library.add_subscription("https://www.youtube.com/@example")
     assert subscription["title"] == "Example Mixes"
     assert subscription["avatar_url"] == "https://yt3.googleusercontent.com/channel-avatar.jpg"
@@ -176,7 +139,7 @@ def test_add_and_refresh_subscription_without_network(tmp_path, monkeypatch):
 def test_video_state_is_persisted_and_returned(tmp_path, monkeypatch):
     library = make_library(tmp_path)
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", _fake_youtube_api)
-    monkeypatch.setattr("bridge.services.youtube_library._is_youtube_short", lambda video_id: False)
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
     subscription = library.add_subscription("https://www.youtube.com/@example")
     library.refresh_subscription(subscription["id"])
     state = library.update_item_state(
@@ -203,10 +166,10 @@ def test_known_long_video_skips_short_detection(tmp_path, monkeypatch):
     library = make_library(tmp_path)
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", _fake_youtube_api)
 
-    def unexpected_probe(_video_id):
-        raise AssertionError("known long videos should not need a Shorts probe")
+    def unexpected_probe(_channel_id, _candidate_ids, _max_items):
+        raise AssertionError("known long videos should not need a Shorts-tab probe")
 
-    monkeypatch.setattr("bridge.services.youtube_library._is_youtube_short", unexpected_probe)
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", unexpected_probe)
     subscription = library.add_subscription("https://www.youtube.com/@example")
     import json
     with library._connect() as db:
@@ -218,6 +181,38 @@ def test_known_long_video_skips_short_detection(tmp_path, monkeypatch):
     result = library.refresh_subscription(subscription["id"])
     assert result["found"] == 1
     assert library.list_items(subscription["id"])["items"][0]["duration_seconds"] == 3600
+
+
+def test_regular_short_music_video_is_kept_and_old_false_short_flag_is_repaired(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+
+    def fake_api(resource, params):
+        payload = _fake_youtube_api(resource, params)
+        if resource == "videos":
+            video = payload["items"][0]
+            video["contentDetails"]["duration"] = "PT2M20S"
+            video["snippet"]["title"] = "Short music video, not a Short"
+            return payload
+        return payload
+
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    with library._connect() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO youtube_video_flags(video_id,is_short,checked_at) VALUES(?,?,?)",
+            ("abcdefghijk", 1, "old-faulty-classification"),
+        )
+
+    result = library.refresh_subscription(subscription["id"])
+    item = library.list_items(subscription["id"])["items"][0]
+    with library._connect() as db:
+        flag = db.execute("SELECT is_short FROM youtube_video_flags WHERE video_id=?", ("abcdefghijk",)).fetchone()[0]
+
+    assert result["added"] == 1
+    assert item["title"] == "Short music video, not a Short"
+    assert item["duration_seconds"] == 140
+    assert flag == 0
 
 
 def test_shorts_are_not_inserted_and_existing_shorts_are_removed(tmp_path, monkeypatch):
@@ -235,15 +230,27 @@ def test_shorts_are_not_inserted_and_existing_shorts_are_removed(tmp_path, monke
             }
             return {"items": [item, short_item]}
         if resource == "videos":
-            assert params["id"] == regular_id, "Shorts must be filtered before videos.list"
-            return payload
+            ids = params["id"].split(",")
+            assert set(ids) == {regular_id, short_id}
+            videos = []
+            for video_id in ids:
+                is_short = video_id == short_id
+                videos.append({
+                    "id": video_id,
+                    "snippet": {
+                        "title": "Old short" if is_short else "First mix",
+                        "channelTitle": "Example Mixes", "description": "A mix",
+                        "thumbnails": {"high": {"url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"}},
+                        "publishedAt": "2026-12-03T00:00:00Z", "tags": [], "categoryId": "10",
+                    },
+                    "contentDetails": {"duration": "PT30S" if is_short else "PT1H"},
+                    "statistics": {"viewCount": "1200"},
+                })
+            return {"items": videos}
         return payload
 
-    def is_short(video_id):
-        return video_id == short_id
-
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
-    monkeypatch.setattr("bridge.services.youtube_library._is_youtube_short", is_short)
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: {short_id})
     subscription = library.add_subscription("https://www.youtube.com/@example")
     # Simulate the item being present from an earlier version.
     import json
@@ -255,6 +262,49 @@ def test_shorts_are_not_inserted_and_existing_shorts_are_removed(tmp_path, monke
     assert result["shorts_skipped"] == 1
     assert result["unclassified_skipped"] == 0
     assert [item["id"] for item in items] == [regular_id]
+
+
+def test_list_channel_short_ids_uses_dedicated_shorts_tab(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from bridge.services import youtube_library as module
+
+    monkeypatch.setattr(module.shutil, "which", lambda _name: "yt-dlp")
+    monkeypatch.setattr(module.subprocess, "run", lambda *_args, **_kwargs: SimpleNamespace(
+        returncode=0,
+        stdout=json.dumps({"_type": "playlist", "entries": [
+            {"id": "shortvid001"}, {"id": "otherentry01"},
+        ]}),
+        stderr="",
+    ))
+    # IDs are 11 chars, as required by the YouTube Data API.
+    result = module._list_channel_short_ids(
+        "UCabcdefghijk", ["shortvid001", "normalvid01"], 500,
+    )
+    assert result == {"shortvid001"}
+
+
+def test_refresh_all_progress_tracks_channel_totals(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", _fake_youtube_api)
+    first = library.add_subscription("https://www.youtube.com/@example")
+    with library._connect() as db:
+        db.execute("INSERT INTO external_subscriptions(provider,external_id,title,enabled) VALUES('youtube','UCsecondchannel','Second channel',1)")
+        second_id = db.execute("SELECT id FROM external_subscriptions WHERE external_id='UCsecondchannel'").fetchone()[0]
+
+    def fake_refresh(subscription_id):
+        return {"subscription_id": subscription_id, "added": 2, "updated": 3}
+
+    monkeypatch.setattr(library, "refresh_subscription", fake_refresh)
+    result = library.refresh_all()
+    progress = library.get_refresh_all_progress()
+    assert result["checked"] == 2
+    assert progress["done"] is True
+    assert progress["channels_done"] == 2
+    assert progress["videos_added"] == 4
+    assert progress["videos_updated"] == 6
+    assert first["id"] != second_id
 
 
 def test_custom_channel_cover_upload_and_reset(tmp_path, monkeypatch):

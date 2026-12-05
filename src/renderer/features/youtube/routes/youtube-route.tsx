@@ -31,6 +31,8 @@ import { YoutubeVideoContextMenu, YoutubeChannelContextMenu, YoutubeChannelActio
 import { YoutubeTableActionsProvider } from '/@/renderer/features/youtube/youtube-table-context';
 import { YoutubeChannelList } from '/@/renderer/features/youtube/youtube-channel-list';
 import { YoutubeVideoList, youtubeSongForVideo } from '/@/renderer/features/youtube/youtube-video-list';
+import { YoutubeInfoModal } from '/@/renderer/features/youtube/youtube-info-modal';
+import { startYoutubeRefreshToast } from '/@/renderer/features/youtube/api/youtube-refresh-progress';
 import {
     YoutubeChannelListItem,
     YoutubeSong,
@@ -78,13 +80,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const VIDEO_PAGE_SIZE = 2000;
-
-const YoutubeInfoModal = ({ data }: { data: unknown }) => (
-    <pre style={{ fontFamily: 'monospace', fontSize: 12, maxHeight: '65vh', overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-        {JSON.stringify(data, null, 2)}
-    </pre>
-);
-
 
 async function fetchYoutubeVideos(subscriptionId: number | null, limit = VIDEO_PAGE_SIZE, offset = 0) {
     const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
@@ -441,9 +436,26 @@ const YouTubeRoute = () => {
                 method: 'POST',
                 body: JSON.stringify({ url }),
             });
-            reportProgress?.('Загружаю список публикаций и метаданные видео…');
-            setNotice('Загружаю список публикаций и обновляю даты, описания и статистику видео…');
-            const refresh = await request<{ added: number; updated?: number; shorts_skipped?: number }>(`/subscriptions/${result.subscription.id}/refresh`, { method: 'POST' });
+            const subscriptionId = result.subscription.id;
+            reportProgress?.('Канал найден. Получаю список публикаций…');
+            let polling = true;
+            const progressTimer = window.setInterval(() => {
+                if (!polling) return;
+                void request<{ message?: string; processed?: number; total?: number; done?: boolean }>(`/subscriptions/${subscriptionId}/progress`)
+                    .then((progress) => {
+                        if (!polling || !progress.message) return;
+                        const count = progress.total ? ` (${progress.processed ?? 0} из ${progress.total})` : '';
+                        reportProgress?.(`${progress.message}${count}`);
+                    })
+                    .catch(() => undefined);
+            }, 700);
+            let refresh: { added: number; updated?: number; shorts_skipped?: number };
+            try {
+                refresh = await request<{ added: number; updated?: number; shorts_skipped?: number }>(`/subscriptions/${subscriptionId}/refresh`, { method: 'POST' });
+            } finally {
+                polling = false;
+                window.clearInterval(progressTimer);
+            }
             await Promise.all([loadSubscriptions(), loadCacheSettings()]);
             notifyYoutubeSubscriptionsChanged();
             setNotice(`Канал подключён. Новых видео: ${refresh.added}; обновлено: ${refresh.updated ?? 0}; Shorts пропущено: ${refresh.shorts_skipped ?? 0}.`);
@@ -468,17 +480,22 @@ const YouTubeRoute = () => {
     const refreshAllChannels = useCallback(async () => {
         setLoading(true);
         setError('');
-        setNotice('Проверяю публикации каналов…');
+        const progressToast = startYoutubeRefreshToast('/subscriptions/refresh-all/progress', 'Обновляю все YouTube-каналы', true);
         try {
-            const result = await request<{ checked: number; results: Array<{ added?: number; error?: string }> }>('/subscriptions/refresh-all', { method: 'POST' });
+            const result = await request<{ checked: number; results: Array<{ added?: number; updated?: number; error?: string }> }>('/subscriptions/refresh-all', { method: 'POST' });
             const added = result.results.reduce((sum, item) => sum + (item.added || 0), 0);
+            const updated = result.results.reduce((sum, item) => sum + (item.updated || 0), 0);
             videoOffsetRef.current += added;
             const failed = result.results.filter((item) => item.error).length;
-            setNotice(`Проверено каналов: ${result.checked}. Новых видео: ${added}.${failed ? ` Ошибок: ${failed}.` : ''}`);
+            const summary = `Проверено каналов: ${result.checked}. Новых видео: ${added}. Обновлено: ${updated}.${failed ? ` Ошибок: ${failed}.` : ''}`;
+            setNotice(summary);
             await Promise.all([loadSubscriptions(), loadVideos()]);
             notifyYoutubeSubscriptionsChanged();
+            progressToast.finish(summary);
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Не удалось обновить каналы');
+            const message = e instanceof Error ? e.message : 'Не удалось обновить каналы';
+            setError(message);
+            progressToast.fail(message);
         } finally {
             setLoading(false);
         }
@@ -487,14 +504,19 @@ const YouTubeRoute = () => {
     const refreshChannel = useCallback(async (subscription: YoutubeSubscription) => {
         setLoading(true);
         setError('');
+        const progressToast = startYoutubeRefreshToast(`/subscriptions/${subscription.id}/progress`, `Обновляю «${subscription.title}»`);
         try {
-            const result = await request<{ added: number }>(`/subscriptions/${subscription.id}/refresh`, { method: 'POST' });
+            const result = await request<{ added: number; updated?: number; shorts_skipped?: number }>(`/subscriptions/${subscription.id}/refresh`, { method: 'POST' });
             videoOffsetRef.current += result.added;
-            setNotice(`«${subscription.title}»: новых видео — ${result.added}.`);
+            const summary = `«${subscription.title}»: новых видео — ${result.added}; обновлено — ${result.updated ?? 0}; Shorts пропущено — ${result.shorts_skipped ?? 0}.`;
+            setNotice(summary);
             await Promise.all([loadSubscriptions(), loadVideos()]);
             notifyYoutubeSubscriptionsChanged();
+            progressToast.finish(summary);
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Не удалось обновить канал');
+            const message = e instanceof Error ? e.message : 'Не удалось обновить канал';
+            setError(message);
+            progressToast.fail(message);
         } finally {
             setLoading(false);
         }
@@ -651,9 +673,21 @@ const YouTubeRoute = () => {
             case 'open':
                 if (item.youtubeSubscription) window.open(youtubeChannelUrl(item.youtubeSubscription), '_blank', 'noopener,noreferrer');
                 break;
-            case 'info':
-                openModal({ children: <YoutubeInfoModal data={{ ...item, subscription: item.youtubeSubscription || null }} />, size: 'lg', title: item.name });
+            case 'info': {
+                const subscription = item.youtubeSubscription || null;
+                const info = {
+                    id: item.id,
+                    name: item.name,
+                    description: item.description,
+                    imageUrl: item.imageUrl,
+                    songCount: item.songCount,
+                    owner: item.owner,
+                    youtubeAllVideos: Boolean(item.youtubeAllVideos),
+                    subscription,
+                };
+                openModal({ children: <YoutubeInfoModal data={info} />, size: 'lg', title: item.name });
                 break;
+            }
             case 'play':
                 void playChannelList(item, Play.NOW);
                 break;
@@ -667,7 +701,7 @@ const YouTubeRoute = () => {
                 void playChannelList(item, Play.SHUFFLE);
                 break;
         }
-    }, [navigate, playChannelList, refreshAllChannels, refreshChannel, removeChannel]);
+    }, [navigate, openModal, playChannelList, refreshAllChannels, refreshChannel, removeChannel]);
 
     const channelItems = useMemo(() => {
         const totalVideoCount = subscriptions.reduce((sum, item) => sum + (item.item_count ?? 0), 0);
@@ -879,7 +913,7 @@ const YouTubeRoute = () => {
                         <PageHeader>
                             <LibraryHeaderBar ignoreMaxWidth>
                                 <LibraryHeaderBar.PlayButton itemType={LibraryItem.SONG} songs={visibleSongs} />
-                                <LibraryHeaderBar.Title>{selectedSubscription ? <a href={youtubeChannelUrl(selectedSubscription)} rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }} target="_blank">{headerTitle}</a> : headerTitle}</LibraryHeaderBar.Title>
+                                <LibraryHeaderBar.Title><span style={{ display: 'block', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedSubscription ? <a href={youtubeChannelUrl(selectedSubscription)} rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }} target="_blank">{headerTitle}</a> : headerTitle}</span></LibraryHeaderBar.Title>
                                 {selectedSubscription?.subscriber_count != null && (
                                     <LibraryHeaderBar.Badge>
                                         {Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(selectedSubscription.subscriber_count)}

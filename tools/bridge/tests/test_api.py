@@ -86,6 +86,10 @@ def test_public_youtube_api_is_origin_restricted(tmp_path: Path, monkeypatch):
         assert subscriptions.status_code == 200
         assert subscriptions.json() == {"subscriptions": []}
 
+        progress = client.get("/public/youtube/subscriptions/999/progress", headers=origin)
+        assert progress.status_code == 200
+        assert progress.json()["status"] == "idle"
+
         settings = client.get("/public/youtube/cache/settings", headers=origin)
         assert settings.status_code == 200
         assert settings.json()["retention_days"] == 7

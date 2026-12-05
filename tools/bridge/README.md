@@ -132,6 +132,7 @@ Public renderer endpoints are limited to origins in `BRIDGE_ALLOWED_ORIGINS`. Th
 
 - `GET/POST/DELETE /public/youtube/subscriptions`
 - `POST /public/youtube/subscriptions/{id}/refresh`
+- `GET /public/youtube/subscriptions/{id}/progress` — current import/refresh stage and video counters
 - `GET /public/youtube/videos`
 - `GET/PUT /public/youtube/cache/settings`
 - `GET/POST/DELETE /public/youtube/cache`

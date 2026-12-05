@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
-import { CSSProperties, MouseEvent } from 'react';
+import { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { generatePath, Link } from 'react-router';
 import { shallow } from 'zustand/shallow';
@@ -129,8 +129,7 @@ export const LeftControls = () => {
                         <div className={styles.imageWrapper}>
                             <motion.div
                                 animate={{ opacity: 1, scale: 1, x: 0 }}
-                                className={clsx(styles.image, { [styles.youtubeCover]: Boolean((currentSong as (typeof currentSong & { youtubeData?: unknown }) | undefined)?.youtubeData) })}
-                                style={((currentSong as (typeof currentSong & { youtubeData?: unknown }) | undefined)?.youtubeData && currentSong?.imageUrl ? { '--youtube-cover-image': `url("${currentSong.imageUrl.replace(/"/g, '\\"')}")` } : undefined) as (CSSProperties & { '--youtube-cover-image'?: string }) | undefined}
+                                className={styles.image}
                                 exit={{ opacity: 0, x: -50 }}
                                 initial={{ opacity: 0, x: -50 }}
                                 key="playerbar-image"

@@ -1,6 +1,6 @@
-﻿import clsx from 'clsx';
+import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
-import { MouseEvent, useMemo } from 'react';
+import { CSSProperties, MouseEvent, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import styles from './sidebar.module.css';
@@ -50,7 +50,7 @@ import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
 import { Text } from '/@/shared/components/text/text';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { useImageHashUrl } from '/@/shared/hooks/use-image-hash-url';
-import { ExplicitStatus, LibraryItem } from '/@/shared/types/domain-types';
+import { LibraryItem } from '/@/shared/types/domain-types';
 import { Platform } from '/@/shared/types/types';
 
 const SidebarPlaylistSection = () => {
@@ -192,7 +192,6 @@ const SidebarImage = () => {
     const currentSong = usePlayerSong();
     const isRadioActive = useIsRadioActive();
     const { currentStationArt } = useRadioPlayer();
-    const { blurExplicitImages } = useGeneralSettings();
     const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
     const { expanded: isFullScreenPlayerExpanded } = useFullScreenPlayerStore();
     const expandFullScreenPlayer = () => setFullScreenPlayerStore({ expanded: !isFullScreenPlayerExpanded });
@@ -208,6 +207,7 @@ const SidebarImage = () => {
     const songHashUrl = useImageHashUrl(
         currentSong?.thumbHash,
         currentSong?.blurHash,
+        currentSong?.dominantColor,
         imagePlaceholderPriority,
     );
 
@@ -220,6 +220,10 @@ const SidebarImage = () => {
     });
 
     const isSongDefined = Boolean(currentSong?.id);
+    const isYoutubeTrack = currentSong?._serverId === 'youtube-bridge';
+    const youtubeCoverStyle = (isYoutubeTrack && imageUrl
+        ? { '--youtube-cover-image': `url(${JSON.stringify(imageUrl)})` }
+        : undefined) as CSSProperties | undefined;
 
     const handleToggleContextMenu = (e: MouseEvent<HTMLDivElement>) => {
         e.preventDefault();
@@ -240,23 +244,16 @@ const SidebarImage = () => {
     return (
         <motion.div
             animate={{ opacity: 1, y: 0 }}
-            className={styles.imageContainer}
+            className={clsx(styles.imageContainer, { [styles.youtubeCover]: isYoutubeTrack && Boolean(imageUrl) })}
             exit={{ opacity: 0, y: 200 }}
             initial={{ opacity: 0, y: 200 }}
             key="sidebar-image"
             onClick={expandFullScreenPlayer}
             onContextMenu={handleToggleContextMenu}
             role="button"
-            style={{ aspectRatio: 1, overflow: 'hidden' }}
+            style={{ aspectRatio: 1, ...youtubeCoverStyle }}
             transition={{ duration: 0.3, ease: 'easeInOut' }}
         >
-            {!isRadioActive && currentSong?._serverId === 'youtube-bridge' && imageUrl && (
-                <div
-                    aria-hidden="true"
-                    className={styles.blurredImageBackground}
-                    style={{ backgroundImage: `url("${imageUrl}")` }}
-                />
-            )}
             <Tooltip label={t('player.toggleFullscreenPlayer')}>
                 {isRadioActive && radioImageUrl ? (
                     <img className={styles.sidebarImage} loading="eager" src={radioImageUrl} />
@@ -274,11 +271,7 @@ const SidebarImage = () => {
                     </Center>
                 ) : imageUrl ? (
                     <img
-                        className={clsx(styles.sidebarImage, {
-                            [styles.censored]:
-                                currentSong?.explicitStatus === ExplicitStatus.EXPLICIT &&
-                                blurExplicitImages,
-                        })}
+                        className={styles.sidebarImage}
                         loading="eager"
                         src={imageUrl}
                         style={
@@ -309,7 +302,6 @@ const SidebarImage = () => {
                 style={{
                     cursor: 'default',
                     position: 'absolute',
-                    zIndex: 2,
                     right: '1rem',
                     top: '1rem',
                 }}

@@ -341,11 +341,23 @@ def youtube_subscription_delete(subscription_id: int, settings: Settings = Depen
     return {"deleted": True, "subscription_id": subscription_id}
 
 
+@youtube_public.get("/subscriptions/refresh-all/progress")
+def youtube_subscriptions_refresh_all_progress(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_library(settings).get_refresh_all_progress()
+
+
+@youtube_public.get("/subscriptions/{subscription_id}/progress")
+def youtube_subscription_progress(subscription_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_library(settings).get_refresh_progress(subscription_id)
+
+
 @youtube_public.post("/subscriptions/{subscription_id}/refresh")
 def youtube_subscription_refresh(subscription_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    library = _youtube_library(settings)
     try:
-        return _youtube_library(settings).refresh_subscription(subscription_id)
+        return library.refresh_subscription(subscription_id)
     except YouTubeLibraryError as exc:
+        library._set_refresh_progress(subscription_id, stage="error", message=str(exc), done=True, error=str(exc))
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
