@@ -9,7 +9,7 @@ import {
     YoutubeVideoData,
 } from '/@/renderer/features/youtube/youtube-types';
 
-export type YoutubeVideoAction = 'play' | 'next' | 'last' | 'shuffle' | 'cache' | 'watched' | 'open';
+export type YoutubeVideoAction = 'play' | 'next' | 'last' | 'shuffle' | 'cache' | 'open';
 export type YoutubeChannelAction =
     | 'play'
     | 'next'
@@ -79,9 +79,6 @@ export const YoutubeVideoContextMenu = createCallable<VideoMenuProps, void>(
                     <ContextMenu.Item leftIcon={video.cache.cached ? 'delete' : 'download'} onSelect={() => run('cache')}>
                         {video.cache.cached ? 'Удалить из кэша' : video.cache.status === 'queued' || video.cache.status === 'downloading' ? 'Загрузка в кэш…' : 'Загрузить в кэш'}
                     </ContextMenu.Item>
-                    <ContextMenu.Item leftIcon={video.watched ? 'check' : 'checkCircle'} onSelect={() => run('watched')}>
-                        {video.watched ? 'Снять отметку «Прослушано»' : 'Отметить как прослушанное'}
-                    </ContextMenu.Item>
                     <ContextMenu.Divider />
                     <ContextMenu.Item leftIcon="externalLink" onSelect={() => run('open')}>Открыть на YouTube</ContextMenu.Item>
                 </ContextMenu.Content>
@@ -98,7 +95,7 @@ export const YoutubeChannelContextMenuContent = ({ item, onAction }: YoutubeChan
 
     return (
         <ContextMenu.Content bottomStickyContent={<div style={{ padding: '8px 12px', maxWidth: 280 }}><strong>{item.name}</strong><div style={{ opacity: 0.7, fontSize: 12 }}>{item.songCount ?? 0} видео</div></div>}>
-            <ContextMenu.Item leftIcon="folderOpen" onSelect={() => run('open-videos')}>Открыть список видео</ContextMenu.Item>
+            <ContextMenu.Item leftIcon="folder" onSelect={() => run('open-videos')}>Открыть список видео</ContextMenu.Item>
             <ContextMenu.Submenu>
                 <ContextMenu.SubmenuTarget>
                     <ContextMenu.Item leftIcon="mediaPlay" rightIcon="arrowRightS">Добавить в очередь</ContextMenu.Item>

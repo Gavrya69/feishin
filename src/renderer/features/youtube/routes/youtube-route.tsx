@@ -55,6 +55,7 @@ import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { toast } from '/@/shared/components/toast/toast';
+import { watchYouTubeCache } from '/@/renderer/features/youtube/api/youtube-audio';
 import { FileButton } from '/@/shared/components/file-button/file-button';
 
 const API = 'http://127.0.0.1:8765/public/youtube';
@@ -63,7 +64,7 @@ const notifyYoutubeSubscriptionsChanged = () => {
     window.dispatchEvent(new CustomEvent('youtube:subscriptions-changed', { detail: { source: 'route' } }));
 };
 
-type CacheSettings = { retention_days: number; prefetch_count: number; max_cache_gb: number; cache_dir: string };
+type CacheSettings = { retention_days: number; prefetch_count: number; max_cache_gb: number; cache_dir: string; show_cache_notifications: boolean };
 type CacheInfo = { used_bytes: number; limit_bytes: number; items: Array<{ video_id: string; status: string }> };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -479,6 +480,7 @@ const YouTubeRoute = () => {
         setNotice(`Добавлено в очередь загрузки: ${video.title}`);
         try {
             await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: video.id }) });
+            void watchYouTubeCache(video.id, video.title);
             await Promise.all([loadVideos(), loadCacheSettings()]);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Не удалось поставить загрузку в очередь');
@@ -488,22 +490,13 @@ const YouTubeRoute = () => {
     const removeCachedVideo = useCallback(async (video: YoutubeVideoData) => {
         try {
             await request(`/cache/${video.id}`, { method: 'DELETE' });
+            if (cacheSettings?.show_cache_notifications) toast.success({ message: `Удалено из кэша: ${video.title}` });
             setNotice(`Удалено из кэша: ${video.title}`);
             await Promise.all([loadVideos(), loadCacheSettings()]);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Не удалось удалить файл кэша');
         }
-    }, [loadCacheSettings, loadVideos]);
-
-    const setWatched = useCallback(async (video: YoutubeVideoData, watched: boolean) => {
-        setVideos((items) => items.map((item) => item.id === video.id ? { ...item, watched, ...(watched ? { resume_seconds: 0 } : {}) } : item));
-        try {
-            await request(`/videos/${video.id}/state`, { method: 'PATCH', body: JSON.stringify({ watched, ...(watched ? { resume_seconds: 0 } : {}) }) });
-        } catch (e) {
-            setError(e instanceof Error ? e.message : 'Не удалось сохранить состояние');
-            await loadVideos().catch(() => undefined);
-        }
-    }, [loadVideos]);
+    }, [cacheSettings?.show_cache_notifications, loadCacheSettings, loadVideos]);
 
     const setFavorite = useCallback(async (video: YoutubeVideoData, favorite: boolean) => {
         setVideos((items) => items.map((item) => item.id === video.id ? { ...item, favorite } : item));
@@ -530,12 +523,14 @@ const YouTubeRoute = () => {
         try {
             if (playType !== Play.NOW) {
                 await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: video.id }) });
+                void watchYouTubeCache(video.id, video.title);
                 player.addToQueueByData([youtubeSongForVideo(video, BRIDGE_SERVER_ID)], playType, video.id, null, true);
                 setNotice(`Добавлено в очередь: ${video.title}`);
                 return;
             }
             if (!video.cache.cached) {
                 await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: video.id }) });
+                void watchYouTubeCache(video.id, video.title);
                 setNotice(`Загружаю «${video.title}». Воспроизведение начнётся после загрузки.`);
                 for (let attempt = 0; attempt < 300; attempt += 1) {
                     await new Promise((resolve) => window.setTimeout(resolve, 1000));
@@ -663,7 +658,7 @@ const YouTubeRoute = () => {
         return sortYoutubeVideos(list as YoutubeSong[], songSortBy, songSortOrder ?? SortOrder.DESC);
     }, [rootSongs, searchTerm, songSortBy, songSortOrder]);
 
-    const rowActions = useMemo(() => ({ cacheVideo, removeCachedVideo, setWatched, setFavorite, setRating }), [cacheVideo, removeCachedVideo, setWatched, setFavorite, setRating]);
+    const rowActions = useMemo(() => ({ cacheVideo, removeCachedVideo, setFavorite, setRating }), [cacheVideo, removeCachedVideo, setFavorite, setRating]);
 
     const handleVideoAction = useCallback((action: YoutubeVideoAction, video: YoutubeVideoData, playType?: Play) => {
         switch (action) {
@@ -674,14 +669,11 @@ const YouTubeRoute = () => {
                 if (video.cache.cached) void removeCachedVideo(video);
                 else void cacheVideo(video);
                 break;
-            case 'watched':
-                void setWatched(video, !video.watched);
-                break;
             case 'open':
                 window.open(video.url, '_blank', 'noopener,noreferrer');
                 break;
         }
-    }, [cacheVideo, playVideo, removeCachedVideo, setWatched]);
+    }, [cacheVideo, playVideo, removeCachedVideo]);
 
     const videoControls: Partial<ItemControls> = useMemo(() => ({
         onDoubleClick: ({ item }) => {
@@ -753,7 +745,7 @@ const YouTubeRoute = () => {
         YoutubeChannelContextMenu.call({ event, item: channelHeaderItem, onAction: handleChannelAction });
     };
 
-    const handleCacheSettingsChange = (key: keyof CacheSettings, value: number) => {
+    const handleCacheSettingsChange = (key: 'retention_days' | 'prefetch_count' | 'max_cache_gb', value: number) => {
         if (!cacheSettings) return;
         const next = { ...cacheSettings, [key]: value };
         setCacheSettings(next);
@@ -767,6 +759,18 @@ const YouTubeRoute = () => {
                 <label>Предзагрузка следующих элементов<input type="number" min={0} max={10} value={cacheSettings.prefetch_count} onChange={(e) => handleCacheSettingsChange('prefetch_count', Number(e.currentTarget.value))} onBlur={() => void saveCacheSettings({ prefetch_count: cacheSettings.prefetch_count })} /></label>
                 <label>Лимит кэша, ГБ<input type="number" min={1} max={1000} value={cacheSettings.max_cache_gb} onChange={(e) => handleCacheSettingsChange('max_cache_gb', Number(e.currentTarget.value))} onBlur={() => void saveCacheSettings({ max_cache_gb: cacheSettings.max_cache_gb })} /></label>
             </div>
+            <label className={styles.settingsToggle}>
+                <input
+                    checked={cacheSettings.show_cache_notifications}
+                    onChange={(event) => {
+                        const enabled = event.currentTarget.checked;
+                        setCacheSettings((current) => current ? { ...current, show_cache_notifications: enabled } : current);
+                        void saveCacheSettings({ show_cache_notifications: enabled });
+                    }}
+                    type="checkbox"
+                />
+                Показывать всплывающие уведомления о кэшировании аудио
+            </label>
             <p>Папка: <code>{cacheSettings.cache_dir}</code>. Не подключается к Navidrome.</p>
             <p>Занято: {((cacheInfo?.used_bytes || 0) / 1024 / 1024 / 1024).toFixed(2)} / {cacheSettings.max_cache_gb} ГБ</p>
             <button onClick={() => void clearCache()} type="button">Очистить кэш</button>

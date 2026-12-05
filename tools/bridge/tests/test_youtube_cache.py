@@ -32,9 +32,13 @@ def test_default_cache_settings_and_validation(tmp_path):
     assert settings["retention_days"] == 7
     assert settings["prefetch_count"] == 3
     assert settings["max_cache_gb"] == 10
-    updated = cache.update_settings({"prefetch_count": 4, "retention_days": 14})
+    assert settings["show_cache_notifications"] is True
+    updated = cache.update_settings({"prefetch_count": 4, "retention_days": 14, "show_cache_notifications": False})
     assert updated["prefetch_count"] == 4
     assert updated["retention_days"] == 14
+    assert updated["show_cache_notifications"] is False
+    assert cache.get_settings()["show_cache_notifications"] is False
+    assert cache.update_settings({"show_cache_notifications": True})["show_cache_notifications"] is True
     with pytest.raises(ValueError):
         cache.update_settings({"prefetch_count": 11})
 

@@ -27,10 +27,10 @@ import {
     useAppStore,
     useAppStoreActions,
     useFullScreenPlayerStore,
+    useSetFullScreenPlayerStore,
     useGeneralSettings,
     useImagePlaceholderPriority,
     usePlayerSong,
-    useSetFullScreenPlayerStore,
 } from '/@/renderer/store';
 import {
     SidebarItemType,
@@ -163,6 +163,7 @@ export const Sidebar = () => {
                         </Accordion.Panel>
                     </Accordion.Item>
                     <SidebarCollectionList />
+                    <SidebarYoutubeList />
                     {syncthingEnabled && (
                         <Accordion.Item value="syncthing">
                             <Accordion.Control>
@@ -175,7 +176,6 @@ export const Sidebar = () => {
                             </Accordion.Panel>
                         </Accordion.Item>
                     )}
-                    <SidebarYoutubeList />
                     {sidebarPlaylistList && <SidebarPlaylistSection />}
                 </Accordion>
             </ScrollArea>
@@ -193,9 +193,13 @@ const SidebarImage = () => {
     const isRadioActive = useIsRadioActive();
     const { currentStationArt } = useRadioPlayer();
     const { blurExplicitImages } = useGeneralSettings();
+    const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
+    const { expanded: isFullScreenPlayerExpanded } = useFullScreenPlayerStore();
+    const expandFullScreenPlayer = () => setFullScreenPlayerStore({ expanded: !isFullScreenPlayerExpanded });
 
     const imageUrl = useItemImageUrl({
         id: currentSong?.imageId || undefined,
+        imageUrl: currentSong?.imageUrl || undefined,
         itemType: LibraryItem.SONG,
         serverId: currentSong?._serverId,
         type: 'sidebar',
@@ -216,12 +220,6 @@ const SidebarImage = () => {
     });
 
     const isSongDefined = Boolean(currentSong?.id);
-
-    const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
-    const { expanded: isFullScreenPlayerExpanded } = useFullScreenPlayerStore();
-    const expandFullScreenPlayer = () => {
-        setFullScreenPlayerStore({ expanded: !isFullScreenPlayerExpanded });
-    };
 
     const handleToggleContextMenu = (e: MouseEvent<HTMLDivElement>) => {
         e.preventDefault();

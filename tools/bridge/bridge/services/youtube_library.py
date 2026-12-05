@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import re
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from bridge.services.youtube_cache import YouTubeCache, extract_video_id
+from bridge.services.youtube_cache import YouTubeCache
 
 
 class YouTubeLibraryError(ValueError):
@@ -170,9 +171,31 @@ def normalize_channel_url(value: str) -> str:
     return f"https://www.youtube.com{path}/videos"
 
 
-def _yt_dlp() -> list[str]:
-    executable = shutil.which("yt-dlp")
-    return [executable] if executable else [sys.executable, "-m", "yt_dlp"]
+def _is_youtube_short(video_id: str) -> bool | None:
+    """Определяет Shorts по серверному редиректу YouTube; None означает, что тип проверить не удалось."""
+    url = f"https://www.youtube.com/shorts/{video_id}"
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Range": "bytes=0-0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            final_url = response.geturl()
+    except urllib.error.HTTPError:
+        return None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None
+
+    path = urlparse(final_url).path.rstrip("/")
+    if path == f"/shorts/{video_id}" or path.startswith(f"/shorts/{video_id}/"):
+        return True
+    if path in {"/watch", "/live", "/embed"} or path.startswith("/watch/"):
+        return False
+    return None
 
 
 class YouTubeLibrary:
@@ -211,6 +234,11 @@ class YouTubeLibrary:
                 );
                 CREATE INDEX IF NOT EXISTS idx_external_items_published ON external_items(published_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_external_items_subscription ON external_items(subscription_id, published_at DESC);
+                CREATE TABLE IF NOT EXISTS youtube_video_flags (
+                    video_id TEXT PRIMARY KEY,
+                    is_short INTEGER NOT NULL CHECK(is_short IN (0, 1)),
+                    checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
             """)
             # Migration for databases created by earlier YouTube Bridge versions.
             subscription_columns = {row[1] for row in db.execute("PRAGMA table_info(external_subscriptions)").fetchall()}
@@ -472,7 +500,7 @@ class YouTubeLibrary:
             page_token = page.get("nextPageToken")
             if not page_token:
                 break
-        video_ids = []
+        video_ids: list[str] = []
         published_by_id: dict[str, str | None] = {}
         for item in playlist_items:
             content = item.get("contentDetails") or {}
@@ -481,16 +509,70 @@ class YouTubeLibrary:
             if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) and video_id not in published_by_id:
                 video_ids.append(video_id)
                 published_by_id[video_id] = _normalize_publication_date(content.get("videoPublishedAt") or snip.get("publishedAt"))
+
+        # Classify both current uploads and already-saved videos so previously imported Shorts
+        # disappear after updating this version. Unknown classifications fail closed: the item
+        # is not sent to videos.list or inserted until a later refresh can classify it.
+        with self._connect() as db:
+            existing_rows = db.execute(
+                "SELECT external_id,metadata_json FROM external_items WHERE provider='youtube' AND subscription_id=?", (subscription_id,)
+            ).fetchall()
+            existing_ids = [row["external_id"] for row in existing_rows]
+            cached_flags = {row["video_id"]: bool(row["is_short"]) for row in db.execute(
+                "SELECT video_id,is_short FROM youtube_video_flags"
+            ).fetchall()}
+
+            # Shorts могут длиться до 3 минут. Уже известные ролики длиннее 180 секунд
+            # гарантированно не являются Shorts, поэтому не тратим на них HTTP-запрос.
+            for row in existing_rows:
+                video_id = row["external_id"]
+                if video_id in cached_flags:
+                    continue
+                try:
+                    duration = json.loads(row["metadata_json"] or "{}").get("duration_seconds")
+                except (json.JSONDecodeError, TypeError):
+                    duration = None
+                if isinstance(duration, (int, float)) and duration > 180:
+                    cached_flags[video_id] = False
+                    db.execute(
+                        "INSERT OR REPLACE INTO youtube_video_flags(video_id,is_short,checked_at) VALUES(?,?,?)",
+                        (video_id, 0, _now()),
+                    )
+
+        probe_ids = list(dict.fromkeys(video_ids + [value for value in existing_ids if re.fullmatch(r"[A-Za-z0-9_-]{11}", value)]))
+        unclassified = [video_id for video_id in probe_ids if video_id not in cached_flags]
+        if unclassified:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(unclassified))) as pool:
+                results = list(pool.map(_is_youtube_short, unclassified))
+            with self._connect() as db:
+                for video_id, is_short in zip(unclassified, results):
+                    if is_short is not None:
+                        cached_flags[video_id] = is_short
+                        db.execute(
+                            "INSERT OR REPLACE INTO youtube_video_flags(video_id,is_short,checked_at) VALUES(?,?,?)",
+                            (video_id, int(is_short), _now()),
+                        )
+
+        shorts_skipped = sum(1 for video_id in video_ids if cached_flags.get(video_id) is True)
+        unclassified_skipped = sum(1 for video_id in video_ids if video_id not in cached_flags)
+        with self._connect() as db:
+            short_ids = [video_id for video_id, is_short in cached_flags.items() if is_short]
+            for offset in range(0, len(short_ids), 400):
+                batch = short_ids[offset:offset + 400]
+                placeholders = ",".join("?" for _ in batch)
+                db.execute(f"DELETE FROM external_items WHERE provider='youtube' AND external_id IN ({placeholders})", batch)
+
+        regular_video_ids = [video_id for video_id in video_ids if cached_flags.get(video_id) is False]
         videos: dict[str, dict[str, Any]] = {}
-        for offset in range(0, len(video_ids), 50):
-            ids = video_ids[offset:offset+50]
+        for offset in range(0, len(regular_video_ids), 50):
+            ids = regular_video_ids[offset:offset+50]
             response = _youtube_api("videos", {"part": "snippet,contentDetails,statistics", "id": ",".join(ids)})
             for video in response.get("items") or []:
                 videos[video["id"]] = video
         now = _now()
         added = updated = 0
         with self._connect() as db:
-            for video_id in video_ids:
+            for video_id in regular_video_ids:
                 video = videos.get(video_id)
                 if not video:
                     continue
@@ -528,7 +610,8 @@ class YouTubeLibrary:
                 (now, snippet.get("title") or subscription["title"], channel_thumb, _nonnegative_int(stats.get("subscriberCount")),
                  _nonnegative_int(stats.get("videoCount")), _nonnegative_int(stats.get("viewCount")), _normalize_publication_date(snippet.get("publishedAt")),
                  max((d for d in published_by_id.values() if d), default=None), subscription_id))
-        return {"subscription_id": subscription_id, "found": len(videos), "added": added, "updated": updated, "checked_at": now}
+        return {"subscription_id": subscription_id, "found": len(videos), "added": added, "updated": updated,
+                "shorts_skipped": shorts_skipped, "unclassified_skipped": unclassified_skipped, "checked_at": now}
 
     def refresh_all(self) -> dict[str, Any]:
         with self._connect() as db:

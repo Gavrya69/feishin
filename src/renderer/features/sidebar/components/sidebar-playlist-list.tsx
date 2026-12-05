@@ -163,6 +163,7 @@ export const PlaylistRowButton = memo(
                     // Allow reordering playlists when source is playlist and operation includes REORDER
                     // do not allow cross-scope reorders
                     const canReorder =
+                        !sourceIsYoutube &&
                         args.source.itemType === LibraryItem.PLAYLIST &&
                         args.source.type === DragTarget.PLAYLIST &&
                         (args.source.operation?.includes(DragOperation.REORDER) ?? false);

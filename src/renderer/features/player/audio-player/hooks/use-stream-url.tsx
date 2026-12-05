@@ -20,7 +20,7 @@ export function useSongUrl(
     const { data: queryStreamUrl } = useQuery({
         enabled: Boolean(song?._serverId) && !shouldReusePrior,
         queryFn: () => isYouTubeBridgeSong
-            ? ensureYouTubeAudio(song!.id)
+            ? ensureYouTubeAudio(song!.id, song!.name)
             : api.controller.getStreamUrl({
                 apiClientProps: { serverId: song!._serverId },
                 query: {
@@ -74,7 +74,7 @@ export const getSongUrl = async (
     startTime?: number,
 ) => {
     if (song._serverId === 'youtube-bridge') {
-        return ensureYouTubeAudio(song.id);
+        return ensureYouTubeAudio(song.id, song.name);
     }
 
     const url = await api.controller.getStreamUrl({

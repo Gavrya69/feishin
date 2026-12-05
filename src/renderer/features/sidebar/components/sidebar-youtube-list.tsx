@@ -2,8 +2,7 @@ import { useState, useCallback, useEffect, useMemo, memo, MouseEvent } from 'rea
 import { generatePath, Link, useLocation, useNavigate } from 'react-router';
 import { motion } from 'motion/react';
 import { useDragDrop } from '/@/renderer/hooks/use-drag-drop';
-import { DragOperation, DragTarget } from '/@/shared/types/drag-and-drop';
-
+import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
 import collapsedSidebarItemStyles from './collapsed-sidebar-item.module.css';
 import styles from './sidebar-playlist-list.module.css';
 
@@ -39,6 +38,7 @@ import { ModalButton } from '/@/shared/components/modal/model-shared';
 import { closeAllModals, openModal } from '/@/shared/components/modal/modal';
 import { toast } from '/@/shared/components/toast/toast';
 import { LibraryItem } from '/@/shared/types/domain-types';
+import { DragOperation, DragTarget } from '/@/shared/types/drag-and-drop';
 import { Play } from '/@/shared/types/types';
 
 const API = 'http://127.0.0.1:8765/public/youtube';
@@ -46,6 +46,7 @@ const BRIDGE_SERVER_ID = 'youtube-bridge';
 const SUBSCRIPTIONS_CHANGED_EVENT = 'youtube:subscriptions-changed';
 const MotionLink = motion.create(Link);
 const playlistRowDimVariants = animationVariants.combine(animationVariants.fadeIn, { hidden: { opacity: 0.5 } });
+const YOUTUBE_CHANNEL_ORDER_KEY = 'youtube_channel_order';
 
 type SubscriptionResponse = { subscriptions: YoutubeSubscription[] };
 type VideoResponse = { items: YoutubeVideoData[] };
@@ -238,23 +239,41 @@ const YoutubeSidebarRow = memo(({
     iconOnly = false,
     item,
     onAction,
+    onReorder,
 }: {
     iconOnly?: boolean;
     item: YoutubeChannelListItem;
     onAction: (action: YoutubeChannelAction, item: YoutubeChannelListItem) => void;
+    onReorder: (sourceIds: string[], targetId: string, edge: 'bottom' | 'top' | null) => void;
 }) => {
     const location = useLocation();
     const playButtonBehavior = usePlayButtonBehavior();
     const sidebarPlaylistMode = useSidebarPlaylistMode();
     const isCompact = sidebarPlaylistMode === 'compact';
     const [isHovered, setIsHovered] = useState(false);
-    const { isDragging, ref: dragRef } = useDragDrop<HTMLAnchorElement>({
+    const { isDraggedOver, isDragging, ref: dragRef } = useDragDrop<HTMLAnchorElement>({
         drag: {
             getId: () => [item.id],
             getItem: () => [item],
             itemType: LibraryItem.PLAYLIST,
-            operation: [DragOperation.ADD],
+            operation: [DragOperation.ADD, DragOperation.REORDER],
             target: DragTarget.PLAYLIST,
+        },
+        drop: {
+            canDrop: ({ source }) => {
+                const draggedItems = source.item as Array<{ id?: string }> | undefined;
+                return source.itemType === LibraryItem.PLAYLIST
+                    && source.type === DragTarget.PLAYLIST
+                    && (source.operation?.includes(DragOperation.REORDER) ?? false)
+                    && !!draggedItems?.length
+                    && draggedItems.every((draggedItem) => typeof draggedItem.id === 'string' && draggedItem.id.startsWith('youtube:'));
+            },
+            getData: () => ({ id: [item.id], item: [item], itemType: LibraryItem.PLAYLIST, type: DragTarget.PLAYLIST }),
+            onDrag: () => undefined,
+            onDragLeave: () => undefined,
+            onDrop: ({ edge, source }) => {
+                if (edge === 'top' || edge === 'bottom') onReorder(source.id, item.id, edge);
+            },
         },
         isEnabled: true,
     });
@@ -289,6 +308,7 @@ const YoutubeSidebarRow = memo(({
             animate={isDragging ? 'hidden' : 'show'}
             className={[
                 styles.row,
+                isDraggedOver ? styles.rowDraggedOver : '',
                 isCompact && !iconOnly ? styles.rowCompact : '',
                 isHovered && !iconOnly ? styles.rowHover : '',
                 iconOnly ? styles.rowIconOnly : '',
@@ -355,16 +375,51 @@ const YoutubeSidebarRow = memo(({
     );
 });
 
+const useYoutubeChannelOrder = (subscriptions: YoutubeSubscription[]) => {
+    const [savedOrder, setSavedOrder] = useLocalStorage<string[]>({
+        defaultValue: [],
+        key: YOUTUBE_CHANNEL_ORDER_KEY,
+    });
+
+    const channelItems = useMemo(() => {
+        const items = subscriptions.map((subscription) => youtubeChannelToListItem(subscription));
+        const byId = new Map(items.map((item) => [item.id, item]));
+        const ordered = savedOrder.map((id) => byId.get(id)).filter((item): item is YoutubeChannelListItem => !!item);
+        const orderedIds = new Set(ordered.map((item) => item.id));
+        return [...ordered, ...items.filter((item) => !orderedIds.has(item.id))];
+    }, [savedOrder, subscriptions]);
+
+    const handleReorder = useCallback((sourceIds: string[], targetId: string, edge: 'bottom' | 'top' | null) => {
+        if (!edge) return;
+        const currentIds = channelItems.map((item) => item.id);
+        const validSourceIds = sourceIds.filter((id) => currentIds.includes(id));
+        const targetIndex = currentIds.indexOf(targetId);
+        if (!validSourceIds.length || targetIndex < 0 || validSourceIds.includes(targetId)) return;
+
+        const idsWithoutSources = currentIds.filter((id) => !validSourceIds.includes(id));
+        const targetIndexWithoutSources = idsWithoutSources.indexOf(targetId);
+        if (targetIndexWithoutSources < 0) return;
+        const insertIndex = Math.max(0, Math.min(
+            edge === 'top' ? targetIndexWithoutSources : targetIndexWithoutSources + 1,
+            idsWithoutSources.length,
+        ));
+        setSavedOrder([
+            ...idsWithoutSources.slice(0, insertIndex),
+            ...validSourceIds,
+            ...idsWithoutSources.slice(insertIndex),
+        ]);
+    }, [channelItems, setSavedOrder]);
+
+    return { channelItems, handleReorder };
+};
+
 export const SidebarYoutubeList = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const player = usePlayer();
     const data = useYoutubeSidebarData();
 
-    const channelItems = useMemo(
-        () => data.subscriptions.map((subscription) => youtubeChannelToListItem(subscription)),
-        [data.subscriptions],
-    );
+    const { channelItems, handleReorder } = useYoutubeChannelOrder(data.subscriptions);
 
     const playChannel = useCallback(async (item: YoutubeChannelListItem, playType: Play) => {
         try {
@@ -461,7 +516,7 @@ export const SidebarYoutubeList = () => {
                     {data.loading ? <Text isMuted size="sm">Загрузка каналов…</Text> : null}
                     {data.loadError && <Text c="red" size="sm">Не удалось загрузить каналы: {data.loadError}</Text>}
                     {channelItems.map((item) => (
-                        <YoutubeSidebarRow item={item} key={item.id} onAction={handleAction} />
+                        <YoutubeSidebarRow item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />
                     ))}
                     {!data.loading && !data.loadError && channelItems.length === 0 && (
                         <Text isMuted size="sm">Каналы не подключены. Нажми «+», чтобы добавить канал.</Text>
@@ -480,10 +535,7 @@ export const CollapsedSidebarYoutubeList = () => {
     const location = useLocation();
     const player = usePlayer();
     const data = useYoutubeSidebarData();
-    const channelItems = useMemo(
-        () => data.subscriptions.map((subscription) => youtubeChannelToListItem(subscription)),
-        [data.subscriptions],
-    );
+    const { channelItems, handleReorder } = useYoutubeChannelOrder(data.subscriptions);
 
     const playChannel = useCallback(async (item: YoutubeChannelListItem, playType: Play) => {
         try {
@@ -541,7 +593,7 @@ export const CollapsedSidebarYoutubeList = () => {
                 <ActionIcon component={Link} icon="list" to={AppRoute.YOUTUBE} size="xs" tooltip={{ label: 'Просмотреть каналы' }} variant="subtle" />
             </Group>
             {isOpen && channelItems.map((item) => (
-                <YoutubeSidebarRow iconOnly item={item} key={item.id} onAction={handleAction} />
+                <YoutubeSidebarRow iconOnly item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />
             ))}
         </div>
     );

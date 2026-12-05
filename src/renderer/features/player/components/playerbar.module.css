@@ -39,34 +39,3 @@
     overflow: hidden;
 }
 
-.clickable {
-    cursor: pointer;
-
-    &:hover {
-        filter: none;
-    }
-}
-
-.opening {
-    animation: playerbar-open-press 220ms ease-out;
-}
-
-@keyframes playerbar-open-press {
-    0% {
-        transform: scale(1);
-    }
-
-    35% {
-        transform: scale(0.995);
-    }
-
-    100% {
-        transform: scale(1);
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .opening {
-        animation: none;
-    }
-}

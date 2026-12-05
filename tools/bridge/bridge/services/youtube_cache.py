@@ -20,6 +20,7 @@ DEFAULTS: dict[str, Any] = {
     "retention_days": 7,
     "prefetch_count": 3,
     "max_cache_gb": 10,
+    "show_cache_notifications": True,
 }
 
 
@@ -118,6 +119,8 @@ class YouTubeCache:
             raise ValueError("prefetch_count должен быть от 0 до 10")
         if not isinstance(current["max_cache_gb"], (int, float)) or not 1 <= current["max_cache_gb"] <= 1000:
             raise ValueError("max_cache_gb должен быть от 1 до 1000 ГБ")
+        if not isinstance(current["show_cache_notifications"], bool):
+            raise ValueError("show_cache_notifications должен быть булевым значением")
         # Keep cache within Bridge's data directory; avoid arbitrary path deletion.
         cache_dir = str(current["cache_dir"]).replace("\\", "/").strip(" /")
         if cache_dir != "tools/bridge/data/cache/youtube":

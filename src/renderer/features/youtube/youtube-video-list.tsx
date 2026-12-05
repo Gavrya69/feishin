@@ -103,7 +103,9 @@ const YoutubeCustomTableColumn = ({ column, ...props }: SharedColumnProps & { co
             />
         );
     } else if (column === TableColumn.YOUTUBE_WATCHED) {
-        content = <input aria-label={`Listened: ${video.title}`} checked={!!video.watched} onChange={(event) => actions?.setWatched(video, event.currentTarget.checked)} onClick={(event) => event.stopPropagation()} type="checkbox" />;
+        content = video.watched
+            ? <span aria-label={`Прослушано: ${video.title}`} title="Прослушано"><Icon color="primary" icon="check" /></span>
+            : <span aria-label={`Не прослушано: ${video.title}`} title="Не прослушано">—</span>;
     } else if (column === TableColumn.YOUTUBE_RESUME) {
         content = video.watched ? formatDuration(0) : video.resume_seconds ? formatDuration(video.resume_seconds) : '';
     } else if (column === TableColumn.YOUTUBE_CACHE) {

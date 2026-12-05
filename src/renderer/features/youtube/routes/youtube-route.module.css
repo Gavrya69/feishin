@@ -85,3 +85,6 @@
 .empty {
   margin: 1rem;
 }
+
+.settingsToggle { display: flex; align-items: center; gap: .6rem; margin-top: .8rem; color: var(--theme-colors-text-secondary); font-size: .85rem; }
+.settingsToggle input[type='checkbox'] { width: 1rem; height: 1rem; padding: 0; accent-color: var(--theme-colors-primary); }
