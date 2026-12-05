@@ -140,3 +140,8 @@ Public renderer endpoints are limited to origins in `BRIDGE_ALLOWED_ORIGINS`. Th
 - `GET /public/youtube/cache/{video_id}/audio`
 
 Channel metadata discovery and audio extraction use the third-party `yt-dlp` extractor rather than the official YouTube Data API. YouTube can change its delivery mechanisms, so extraction may occasionally need an updated yt-dlp release. Only cache content you are permitted to download and retain. The cache is not indexed by Navidrome.
+
+
+## YouTube Data API v3
+
+Добавь `YOUTUBE_API_TOKEN=...` в `tools/bridge/.env`. Ключ используется только локальным Bridge; не добавляй его во frontend-код или публичный репозиторий. Получение сведений о каналах и видео выполняется через YouTube Data API v3. `yt-dlp` остаётся только для получения/кэширования аудио. Ссылки `/c/...` не разрешаются автоматически через API; используй актуальный `/@handle` или `/channel/ID`.

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
-import shutil
 import sqlite3
-import subprocess
-import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -71,12 +72,86 @@ def _normalize_publication_date(value: Any) -> str | None:
     return parsed.isoformat()
 
 
+
+def _parse_iso_duration(value: Any) -> int | None:
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", value)
+    if not match:
+        return None
+    hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return hours * 3600 + minutes * 60 + seconds
+
+
 def _timestamp_from_info(info: dict[str, Any]) -> str | None:
     for key in ("release_timestamp", "timestamp", "published_at", "upload_date", "release_date", "date"):
         result = _normalize_publication_date(info.get(key))
         if result:
             return result
     return None
+
+
+
+def _youtube_api_key() -> str:
+    key = os.getenv("YOUTUBE_API_TOKEN", "").strip()
+    if key:
+        return key
+    # Resolve .env relative to tools/bridge, independent of the process working directory.
+    env_path = Path(__file__).resolve().parents[2] / ".env"
+    try:
+        for line in env_path.read_text(encoding="utf-8-sig").splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.strip() == "YOUTUBE_API_TOKEN":
+                return value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    raise YouTubeLibraryError("Не задан YOUTUBE_API_TOKEN в tools/bridge/.env")
+
+def _youtube_api(resource: str, params: dict[str, Any]) -> dict[str, Any]:
+    query = {**params, "key": _youtube_api_key()}
+    url = f"https://www.googleapis.com/youtube/v3/{resource}?{urllib.parse.urlencode(query)}"
+    request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Feishin-YouTube-Bridge/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode("utf-8")).get("error", {}).get("message", str(exc))
+        except Exception:
+            detail = str(exc)
+        raise YouTubeLibraryError(f"YouTube Data API ({exc.code}): {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise YouTubeLibraryError(f"Не удалось обратиться к YouTube Data API: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise YouTubeLibraryError("YouTube Data API вернул некорректный ответ")
+    return payload
+
+def _api_channel_from_url(url: str) -> dict[str, Any]:
+    path = urlparse(url).path.strip("/")
+    if path.endswith("/videos"):
+        path = path[:-7].strip("/")
+    if path.startswith("channel/"):
+        params = {"id": path.split("/", 1)[1]}
+    elif path.startswith("@"):
+        params = {"forHandle": path[1:]}
+    elif path.startswith("user/"):
+        params = {"forUsername": path.split("/", 1)[1]}
+    else:
+        raise YouTubeLibraryError("Для API YouTube поддерживаются ссылки /@handle, /channel/ID и /user/username. Ссылку /c/ замени на актуальную ссылку канала.")
+    payload = _youtube_api("channels", {"part": "snippet,contentDetails,statistics", **params})
+    items = payload.get("items") or []
+    if not items:
+        raise YouTubeLibraryError("YouTube API не нашёл канал. Проверь ссылку и доступность канала.")
+    channel = items[0]
+    snippet = channel.get("snippet") or {}
+    stats = channel.get("statistics") or {}
+    details = channel.get("contentDetails") or {}
+    thumbs = snippet.get("thumbnails") or {}
+    thumb = next((thumbs[k].get("url") for k in ("maxres", "high", "medium", "default") if isinstance(thumbs.get(k), dict) and thumbs[k].get("url")), None)
+    return {"id": channel.get("id"), "title": snippet.get("title") or channel.get("id"), "description": snippet.get("description", ""),
+            "avatar_url": thumb, "subscriber_count": _nonnegative_int(stats.get("subscriberCount")),
+            "video_count": _nonnegative_int(stats.get("videoCount")), "view_count": _nonnegative_int(stats.get("viewCount")),
+            "created_at": snippet.get("publishedAt"), "uploads_playlist": (details.get("relatedPlaylists") or {}).get("uploads")}
 
 
 def normalize_channel_url(value: str) -> str:
@@ -339,39 +414,21 @@ class YouTubeLibrary:
 
     def add_subscription(self, url: str) -> dict[str, Any]:
         normalized = normalize_channel_url(url)
-        # Resolve the canonical channel ID and title before writing a subscription.
-        command = _yt_dlp() + ["--flat-playlist", "--playlist-end", "1", "--dump-single-json", "--no-warnings", normalized]
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, check=False)
-        if result.returncode != 0:
-            raise YouTubeLibraryError((result.stderr or "Не удалось прочитать канал через yt-dlp")[-1200:])
-        try:
-            info = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise YouTubeLibraryError("yt-dlp вернул некорректные данные канала") from exc
-        resolved_id = str(info.get("channel_id") or info.get("id") or "").strip()
-        title = str(info.get("channel") or info.get("uploader") or info.get("title") or resolved_id).strip()
-        if resolved_id.startswith("UC"):
-            channel_id = resolved_id
-        else:
-            # Some yt-dlp channel extractors only return a handle/slug; keep the validated URL path.
-            channel_id = urlparse(normalized).path.removesuffix("/videos").strip("/")
+        info = _api_channel_from_url(normalized)
+        channel_id = str(info.get("id") or "").strip()
         if not channel_id:
-            raise YouTubeLibraryError("Не удалось определить ID канала")
+            raise YouTubeLibraryError("YouTube API не вернул ID канала")
         with self._connect() as db:
             db.execute("""INSERT INTO external_subscriptions(
                     provider,external_id,title,avatar_url,subscriber_count,public_video_count,channel_view_count,channel_created_at,enabled,last_checked_at
                 ) VALUES('youtube',?,?,?,?,?,?,?,1,NULL)
-                ON CONFLICT(provider,external_id) DO UPDATE SET
-                    title=excluded.title,
+                ON CONFLICT(provider,external_id) DO UPDATE SET title=excluded.title,
                     avatar_url=COALESCE(excluded.avatar_url,external_subscriptions.avatar_url),
                     subscriber_count=COALESCE(excluded.subscriber_count,external_subscriptions.subscriber_count),
                     public_video_count=COALESCE(excluded.public_video_count,external_subscriptions.public_video_count),
                     channel_view_count=COALESCE(excluded.channel_view_count,external_subscriptions.channel_view_count),
-                    channel_created_at=COALESCE(excluded.channel_created_at,external_subscriptions.channel_created_at),
-                    enabled=1""",
-                (channel_id, title, self._channel_avatar(info), self._channel_subscriber_count(info),
-                 _nonnegative_int(info.get("channel_video_count") or info.get("playlist_count")),
-                 _nonnegative_int(info.get("channel_view_count")), _channel_created_timestamp(info)))
+                    channel_created_at=COALESCE(excluded.channel_created_at,external_subscriptions.channel_created_at), enabled=1""",
+                (channel_id, info["title"], info["avatar_url"], info["subscriber_count"], info["video_count"], info["view_count"], info["created_at"]))
             row = db.execute("SELECT * FROM external_subscriptions WHERE provider='youtube' AND external_id=?", (channel_id,)).fetchone()
         return self._public_subscription(row)
 
@@ -390,51 +447,69 @@ class YouTubeLibrary:
         if not subscription:
             raise YouTubeLibraryError("Канал не найден")
         channel_id = subscription["external_id"]
-        # The channel URL is stable for canonical channel IDs and avoids requiring an API key.
-        channel_path = f"channel/{channel_id}" if channel_id.startswith("UC") else channel_id
-        url = f"https://www.youtube.com/{channel_path}/videos"
-        # Do not use --flat-playlist here: flat entries often omit upload_date/timestamp,
-        # so a channel can be added successfully while its Date/Year columns stay empty.
-        # This resolves public metadata for each video but does not download any audio.
-        command = _yt_dlp() + ["--playlist-end", str(max_items), "--dump-single-json", "--no-warnings", url]
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, check=False)
-        if result.returncode != 0:
-            raise YouTubeLibraryError((result.stderr or "Не удалось обновить список видео")[-1200:])
-        try:
-            info = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise YouTubeLibraryError("yt-dlp вернул некорректный список видео") from exc
-        entries = info.get("entries") or []
+        channel_payload = _youtube_api("channels", {"part": "snippet,contentDetails,statistics", "id": channel_id})
+        channels = channel_payload.get("items") or []
+        if not channels:
+            raise YouTubeLibraryError("YouTube API не вернул данные канала")
+        channel = channels[0]
+        snippet = channel.get("snippet") or {}
+        stats = channel.get("statistics") or {}
+        details = channel.get("contentDetails") or {}
+        uploads_id = (details.get("relatedPlaylists") or {}).get("uploads")
+        if not uploads_id:
+            raise YouTubeLibraryError("YouTube API не вернул плейлист загрузок канала")
+        playlist_items: list[dict[str, Any]] = []
+        page_token = None
+        while len(playlist_items) < max_items:
+            params: dict[str, Any] = {"part": "snippet,contentDetails", "playlistId": uploads_id, "maxResults": min(50, max_items-len(playlist_items))}
+            if page_token:
+                params["pageToken"] = page_token
+            page = _youtube_api("playlistItems", params)
+            batch = page.get("items") or []
+            if not batch:
+                break
+            playlist_items.extend(batch)
+            page_token = page.get("nextPageToken")
+            if not page_token:
+                break
+        video_ids = []
+        published_by_id: dict[str, str | None] = {}
+        for item in playlist_items:
+            content = item.get("contentDetails") or {}
+            snip = item.get("snippet") or {}
+            video_id = str(content.get("videoId") or (snip.get("resourceId") or {}).get("videoId") or "")
+            if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) and video_id not in published_by_id:
+                video_ids.append(video_id)
+                published_by_id[video_id] = _normalize_publication_date(content.get("videoPublishedAt") or snip.get("publishedAt"))
+        videos: dict[str, dict[str, Any]] = {}
+        for offset in range(0, len(video_ids), 50):
+            ids = video_ids[offset:offset+50]
+            response = _youtube_api("videos", {"part": "snippet,contentDetails,statistics", "id": ",".join(ids)})
+            for video in response.get("items") or []:
+                videos[video["id"]] = video
         now = _now()
-        added = 0
-        updated = 0
+        added = updated = 0
         with self._connect() as db:
-            for entry in entries:
-                if not isinstance(entry, dict):
+            for video_id in video_ids:
+                video = videos.get(video_id)
+                if not video:
                     continue
-                video_id = str(entry.get("id") or "")
-                if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
-                    continue
-                title = str(entry.get("title") or video_id)
-                published_at = _timestamp_from_info(entry)
-                metadata = {
-                    "thumbnail": entry.get("thumbnail") or ((entry.get("thumbnails") or [{}])[-1].get("url")),
-                    "duration_seconds": entry.get("duration") if isinstance(entry.get("duration"), (int, float)) else None,
-                    "channel_title": entry.get("channel") or entry.get("uploader") or subscription["title"],
-                    "description": entry.get("description") or "",
-                    "view_count": _nonnegative_int(entry.get("view_count")),
-                    "published_at": published_at,
-                    "tags": entry.get("tags") or [], "categories": entry.get("categories") or [],
-                    "language": entry.get("language") or entry.get("availability"),
-                }
-                before = db.execute("SELECT id FROM external_items WHERE provider='youtube' AND external_id=?", (video_id,)).fetchone()
+                vs = video.get("snippet") or {}
+                vc = video.get("contentDetails") or {}
+                vst = video.get("statistics") or {}
+                published_at = _normalize_publication_date(vs.get("publishedAt")) or published_by_id.get(video_id)
+                thumbnails = vs.get("thumbnails") or {}
+                thumbnail = next((thumbnails[k].get("url") for k in ("maxres", "standard", "high", "medium", "default") if isinstance(thumbnails.get(k), dict) and thumbnails[k].get("url")), None)
+                duration = _parse_iso_duration(vc.get("duration"))
+                metadata = {"thumbnail": thumbnail, "duration_seconds": duration, "channel_title": vs.get("channelTitle") or snippet.get("title") or subscription["title"],
+                    "description": vs.get("description") or "", "view_count": _nonnegative_int(vst.get("viewCount")), "published_at": published_at,
+                    "tags": vs.get("tags") or [], "categories": [vs["categoryId"]] if vs.get("categoryId") else [], "language": vs.get("defaultAudioLanguage") or vs.get("defaultLanguage")}
+                before = db.execute("SELECT metadata_json FROM external_items WHERE provider='youtube' AND external_id=?", (video_id,)).fetchone()
                 if before:
-                    old = db.execute("SELECT metadata_json FROM external_items WHERE provider='youtube' AND external_id=?", (video_id,)).fetchone()
                     try:
-                        old_metadata = json.loads(old["metadata_json"] or "{}")
+                        old_metadata = json.loads(before["metadata_json"] or "{}")
                     except (json.JSONDecodeError, TypeError):
                         old_metadata = {}
-                    # Обновляем публичные поля, не затирая локальное состояние пользователя.
                     for key in ("watched", "resume_seconds", "favorite", "rating", "play_count", "last_played_at", "audio_codec", "audio_bitrate", "sample_rate", "audio_bit_depth", "audio_channels", "bpm"):
                         if key in old_metadata:
                             metadata[key] = old_metadata[key]
@@ -442,31 +517,18 @@ class YouTubeLibrary:
                     VALUES('youtube',?,?,?,?,?) ON CONFLICT(provider,external_id) DO UPDATE SET
                     subscription_id=excluded.subscription_id,title=excluded.title,metadata_json=excluded.metadata_json,
                     published_at=COALESCE(excluded.published_at,external_items.published_at)""",
-                    (video_id, subscription_id, title, json.dumps(metadata, ensure_ascii=False), published_at))
-                if before:
-                    updated += 1
-                else:
-                    added += 1
-            db.execute("""UPDATE external_subscriptions SET
-                    last_checked_at=?, title=?,
-                    avatar_url=COALESCE(?, avatar_url),
-                    subscriber_count=COALESCE(?, subscriber_count),
-                    public_video_count=COALESCE(?, public_video_count),
-                    channel_view_count=COALESCE(?, channel_view_count),
-                    channel_created_at=COALESCE(?, channel_created_at),
-                    last_video_published_at=COALESCE(?, last_video_published_at)
-                WHERE id=?""", (
-                    now,
-                    str(info.get("channel") or info.get("uploader") or subscription["title"]),
-                    self._channel_avatar(info),
-                    self._channel_subscriber_count(info),
-                    _nonnegative_int(info.get("channel_video_count") or info.get("playlist_count")),
-                    _nonnegative_int(info.get("channel_view_count")),
-                    _channel_created_timestamp(info),
-                    max((entry_date for entry_date in (_timestamp_from_info(e) for e in entries if isinstance(e, dict)) if entry_date), default=None),
-                    subscription_id,
-                ))
-        return {"subscription_id": subscription_id, "found": len(entries), "added": added, "updated": updated, "checked_at": now}
+                    (video_id, subscription_id, str(vs.get("title") or video_id), json.dumps(metadata, ensure_ascii=False), published_at))
+                if before: updated += 1
+                else: added += 1
+            channel_thumb = ((snippet.get("thumbnails") or {}).get("high") or (snippet.get("thumbnails") or {}).get("default") or {}).get("url")
+            db.execute("""UPDATE external_subscriptions SET last_checked_at=?,title=?,avatar_url=COALESCE(?,avatar_url),
+                subscriber_count=COALESCE(?,subscriber_count),public_video_count=COALESCE(?,public_video_count),
+                channel_view_count=COALESCE(?,channel_view_count),channel_created_at=COALESCE(?,channel_created_at),
+                last_video_published_at=COALESCE(?,last_video_published_at) WHERE id=?""",
+                (now, snippet.get("title") or subscription["title"], channel_thumb, _nonnegative_int(stats.get("subscriberCount")),
+                 _nonnegative_int(stats.get("videoCount")), _nonnegative_int(stats.get("viewCount")), _normalize_publication_date(snippet.get("publishedAt")),
+                 max((d for d in published_by_id.values() if d), default=None), subscription_id))
+        return {"subscription_id": subscription_id, "found": len(videos), "added": added, "updated": updated, "checked_at": now}
 
     def refresh_all(self) -> dict[str, Any]:
         with self._connect() as db:
