@@ -9,7 +9,7 @@ import {
     YoutubeVideoData,
 } from '/@/renderer/features/youtube/youtube-types';
 
-export type YoutubeVideoAction = 'play' | 'next' | 'last' | 'shuffle' | 'cache' | 'open';
+export type YoutubeVideoAction = 'play' | 'next' | 'last' | 'shuffle' | 'cache' | 'open' | 'info';
 export type YoutubeChannelAction =
     | 'play'
     | 'next'
@@ -19,7 +19,8 @@ export type YoutubeChannelAction =
     | 'refresh-all'
     | 'remove'
     | 'open'
-    | 'open-videos';
+    | 'open-videos'
+    | 'info';
 
 type VideoMenuProps = {
     event: React.MouseEvent<unknown>;
@@ -80,6 +81,7 @@ export const YoutubeVideoContextMenu = createCallable<VideoMenuProps, void>(
                         {video.cache.cached ? 'Удалить из кэша' : video.cache.status === 'queued' || video.cache.status === 'downloading' ? 'Загрузка в кэш…' : 'Загрузить в кэш'}
                     </ContextMenu.Item>
                     <ContextMenu.Divider />
+                    <ContextMenu.Item leftIcon="info" onSelect={() => run('info')}>Информация</ContextMenu.Item>
                     <ContextMenu.Item leftIcon="externalLink" onSelect={() => run('open')}>Открыть на YouTube</ContextMenu.Item>
                 </ContextMenu.Content>
             </ContextMenu>
@@ -110,6 +112,7 @@ export const YoutubeChannelContextMenuContent = ({ item, onAction }: YoutubeChan
             <ContextMenu.Item leftIcon="refresh" onSelect={() => run(allVideos ? 'refresh-all' : 'refresh')}>
                 {allVideos ? 'Проверить все каналы' : 'Обновить публикации'}
             </ContextMenu.Item>
+            <ContextMenu.Item leftIcon="info" onSelect={() => run('info')}>Информация</ContextMenu.Item>
             {!allVideos && <ContextMenu.Item leftIcon="externalLink" onSelect={() => run('open')}>Открыть канал на YouTube</ContextMenu.Item>}
             {!allVideos && <ContextMenu.Divider />}
             {!allVideos && <ContextMenu.Item leftIcon="delete" onSelect={() => run('remove')}>Отключить канал</ContextMenu.Item>}

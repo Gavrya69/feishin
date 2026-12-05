@@ -21,6 +21,7 @@ DEFAULTS: dict[str, Any] = {
     "prefetch_count": 3,
     "max_cache_gb": 10,
     "show_cache_notifications": True,
+    "import_video_limit": 500,
 }
 
 
@@ -121,6 +122,8 @@ class YouTubeCache:
             raise ValueError("max_cache_gb должен быть от 1 до 1000 ГБ")
         if not isinstance(current["show_cache_notifications"], bool):
             raise ValueError("show_cache_notifications должен быть булевым значением")
+        if not isinstance(current["import_video_limit"], int) or not 0 <= current["import_video_limit"] <= 10000:
+            raise ValueError("import_video_limit должен быть от 0 до 10000; 0 означает все видео")
         # Keep cache within Bridge's data directory; avoid arbitrary path deletion.
         cache_dir = str(current["cache_dir"]).replace("\\", "/").strip(" /")
         if cache_dir != "tools/bridge/data/cache/youtube":
@@ -178,14 +181,26 @@ class YouTubeCache:
             with self._connect() as db:
                 db.execute("UPDATE youtube_cache SET status='downloading',error=NULL WHERE video_id=?", (video_id,))
             executable = shutil.which("yt-dlp")
-            command = ([executable] if executable else [sys.executable, "-m", "yt_dlp"]) + [
+            command = ([executable] if executable else [sys.executable, "-m", "yt_dlp"])
+            cookies_path = Path(__file__).resolve().parents[2] / "cookies.txt"
+            if cookies_path.is_file():
+                command += ["--cookies", str(cookies_path)]
+            command += [
                 "--no-playlist", "--no-warnings",
                 "--format", "bestaudio[ext=webm]/bestaudio/best",
                 "--output", output_template, "--print-json", url,
             ]
             result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60 * 60, check=False)
             if result.returncode != 0:
-                raise CacheError((result.stderr or "yt-dlp завершился с ошибкой")[-2000:])
+                stderr = (result.stderr or "yt-dlp завершился с ошибкой")[-2000:]
+                lowered = stderr.casefold()
+                if any(marker in lowered for marker in (
+                    "sign in to confirm", "use --cookies", "cookies are no longer valid",
+                    "confirm you’re not a bot", "confirm you're not a bot", "login required",
+                    "members-only content", "private video",
+                )):
+                    raise CacheError("Для этого видео нужны cookies. Положите экспортированный файл cookies.txt рядом с .env в tools/bridge и повторите загрузку.")
+                raise CacheError(stderr)
             info = None
             for line in result.stdout.splitlines():
                 try:

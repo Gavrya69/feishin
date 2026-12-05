@@ -297,7 +297,7 @@ class YouTubeLibrary:
             "first_seen_at": row["first_seen_at"], "thumbnail": metadata.get("thumbnail"),
             "duration_seconds": metadata.get("duration_seconds") or cached.get(row["external_id"], {}).get("duration_seconds"), "channel_title": metadata.get("channel_title", ""),
             "description": metadata.get("description", ""), "view_count": metadata.get("view_count"),
-            "watched": bool(metadata.get("watched", False)), "resume_seconds": float(metadata.get("resume_seconds", 0) or 0),
+            "watched": bool(metadata.get("watched", False)), "resume_seconds": metadata.get("resume_seconds"),
             "favorite": bool(metadata.get("favorite", False)), "rating": metadata.get("rating"),
             "play_count": int(metadata.get("play_count", 0) or 0), "last_played_at": metadata.get("last_played_at"),
             "audio_codec": metadata.get("audio_codec") or cached.get(row["external_id"], {}).get("audio_codec"),
@@ -469,7 +469,9 @@ class YouTubeLibrary:
             db.execute("DELETE FROM external_subscriptions WHERE id=?", (subscription_id,))
         return True
 
-    def refresh_subscription(self, subscription_id: int, max_items: int = 500) -> dict[str, Any]:
+    def refresh_subscription(self, subscription_id: int, max_items: int | None = None) -> dict[str, Any]:
+        if max_items is None:
+            max_items = int(self.cache.get_settings().get("import_video_limit", 500))
         with self._connect() as db:
             subscription = db.execute("SELECT * FROM external_subscriptions WHERE id=? AND provider='youtube'", (subscription_id,)).fetchone()
         if not subscription:
@@ -488,8 +490,9 @@ class YouTubeLibrary:
             raise YouTubeLibraryError("YouTube API не вернул плейлист загрузок канала")
         playlist_items: list[dict[str, Any]] = []
         page_token = None
-        while len(playlist_items) < max_items:
-            params: dict[str, Any] = {"part": "snippet,contentDetails", "playlistId": uploads_id, "maxResults": min(50, max_items-len(playlist_items))}
+        while max_items == 0 or len(playlist_items) < max_items:
+            remaining = 50 if max_items == 0 else min(50, max_items - len(playlist_items))
+            params: dict[str, Any] = {"part": "snippet,contentDetails", "playlistId": uploads_id, "maxResults": remaining}
             if page_token:
                 params["pageToken"] = page_token
             page = _youtube_api("playlistItems", params)
@@ -595,6 +598,12 @@ class YouTubeLibrary:
                     for key in ("watched", "resume_seconds", "favorite", "rating", "play_count", "last_played_at", "audio_codec", "audio_bitrate", "sample_rate", "audio_bit_depth", "audio_channels", "bpm"):
                         if key in old_metadata:
                             metadata[key] = old_metadata[key]
+                    for key in ("thumbnail", "duration_seconds", "channel_title", "description", "view_count", "published_at", "tags", "categories", "language"):
+                        if not metadata.get(key) and old_metadata.get(key):
+                            metadata[key] = old_metadata[key]
+                    if not published_at:
+                        published_at = _normalize_publication_date(old_metadata.get("published_at"))
+                        metadata["published_at"] = published_at
                 db.execute("""INSERT INTO external_items(provider,external_id,subscription_id,title,metadata_json,published_at)
                     VALUES('youtube',?,?,?,?,?) ON CONFLICT(provider,external_id) DO UPDATE SET
                     subscription_id=excluded.subscription_id,title=excluded.title,metadata_json=excluded.metadata_json,
@@ -663,10 +672,11 @@ class YouTubeLibrary:
                 metadata = {}
             if watched is not None:
                 metadata["watched"] = bool(watched)
-            if resume_seconds is not None:
+            if watched is True and resume_seconds == 0:
+                metadata.pop("resume_seconds", None)
+                metadata["watched"] = True
+            elif resume_seconds is not None:
                 metadata["resume_seconds"] = max(0.0, min(float(resume_seconds), 86400.0))
-                if metadata["resume_seconds"] == 0 and watched is True:
-                    metadata["watched"] = True
             if favorite is not None:
                 metadata["favorite"] = bool(favorite)
             if rating is not None:
@@ -676,7 +686,7 @@ class YouTubeLibrary:
             if last_played_at is not None:
                 metadata["last_played_at"] = last_played_at
             db.execute("UPDATE external_items SET metadata_json=? WHERE provider='youtube' AND external_id=?", (json.dumps(metadata, ensure_ascii=False), video_id))
-        return {"id": video_id, "watched": bool(metadata.get("watched", False)), "resume_seconds": float(metadata.get("resume_seconds", 0) or 0), "favorite": bool(metadata.get("favorite", False)), "rating": metadata.get("rating"), "play_count": int(metadata.get("play_count", 0) or 0), "last_played_at": metadata.get("last_played_at")}
+        return {"id": video_id, "watched": bool(metadata.get("watched", False)), "resume_seconds": metadata.get("resume_seconds"), "favorite": bool(metadata.get("favorite", False)), "rating": metadata.get("rating"), "play_count": int(metadata.get("play_count", 0) or 0), "last_played_at": metadata.get("last_played_at")}
 
     def cache_video(self, video_id: str) -> dict[str, Any]:
         try:

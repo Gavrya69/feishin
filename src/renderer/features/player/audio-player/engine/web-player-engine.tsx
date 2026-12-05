@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+﻿import type { RefObject } from 'react';
 import type ReactPlayer from 'react-player';
 
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
@@ -87,6 +87,10 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
     const networkRetryCount2 = useRef(0);
     const [ReactPlayerComponent, setReactPlayerComponent] = useState<any>(null);
     const [isLoading, setIsLoading] = useState(true);
+    // Не меняем URL до готовности внутреннего HTMLAudioElement: ReactPlayer иначе
+    // выводит warning о deferred load, хотя сам откладывает загрузку корректно.
+    const [player1Ready, setPlayer1Ready] = useState(false);
+    const [player2Ready, setPlayer2Ready] = useState(false);
 
     useEffect(() => {
         let isMounted = true;
@@ -302,6 +306,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
             if (internal && internal instanceof HTMLAudioElement) {
                 internal.preservesPitch = preservesPitch;
             }
+            setPlayer1Ready(true);
             onStartedPlayer1(player);
         },
         [onStartedPlayer1, preservesPitch],
@@ -313,6 +318,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
             if (internal && internal instanceof HTMLAudioElement) {
                 internal.preservesPitch = preservesPitch;
             }
+            setPlayer2Ready(true);
             onStartedPlayer2(player);
         },
         [onStartedPlayer2, preservesPitch],
@@ -346,7 +352,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 playing={playerNum === 1 && playerStatus === PlayerStatus.PLAYING}
                 progressInterval={isTransitioning ? 10 : 250}
                 ref={player1Ref}
-                url={src1 || EMPTY_SOURCE}
+                url={player1Ready ? (src1 || EMPTY_SOURCE) : EMPTY_SOURCE}
                 volume={volume1}
                 width={0}
             />
@@ -372,7 +378,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 playing={playerNum === 2 && playerStatus === PlayerStatus.PLAYING}
                 progressInterval={isTransitioning ? 10 : 250}
                 ref={player2Ref}
-                url={src2 || EMPTY_SOURCE}
+                url={player2Ready ? (src2 || EMPTY_SOURCE) : EMPTY_SOURCE}
                 volume={volume2}
                 width={0}
             />

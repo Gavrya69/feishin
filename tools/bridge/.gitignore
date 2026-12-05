@@ -5,3 +5,6 @@ __pycache__/
 *.py[cod]
 data/
 *.log
+
+# Optional yt-dlp cookies (keep private)
+cookies.txt

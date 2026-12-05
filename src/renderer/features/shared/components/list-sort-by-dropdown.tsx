@@ -22,10 +22,10 @@ import { ItemListKey } from '/@/shared/types/types';
 interface ListSortByDropdownProps {
     defaultSortByValue: string;
     disabled?: boolean;
+    englishLabels?: boolean;
     includeId?: boolean;
     itemType: LibraryItem;
     listKey: ItemListKey;
-    filters?: Array<{ defaultOrder: SortOrder; name: string; value: string }>;
     onChange?: (value: string) => void;
     target?: React.ReactNode;
 }
@@ -33,9 +33,9 @@ interface ListSortByDropdownProps {
 export const ListSortByDropdown = ({
     defaultSortByValue,
     disabled,
+    englishLabels = false,
     itemType,
     listKey,
-    filters: customFilters,
     onChange,
     target,
 }: ListSortByDropdownProps) => {
@@ -43,8 +43,19 @@ export const ListSortByDropdown = ({
 
     const { setSortBy, sortBy } = useSortByFilter(defaultSortByValue, listKey);
 
-    const filters = customFilters ?? (itemType ? FILTERS[itemType][server.type] : []);
-    const sortByLabel = filters.find((f) => f.value === sortBy)?.name || '—';
+    const englishSortLabels: Record<string, string> = {
+        id: 'ID', name: 'Title', sortName: 'Sort Name', album: 'Album', albumArtist: 'Album Artist',
+        artist: 'Artist', duration: 'Duration', releaseDate: 'Date', releaseYear: 'Release Year', year: 'Year',
+        recentlyAdded: 'Date Added', recentlyPlayed: 'Last Played', playCount: 'Play Count', rating: 'Rating',
+        favorited: 'Favorite', comment: 'Note', genre: 'Genre', bpm: 'BPM', channels: 'Channels',
+        explicitStatus: 'Explicit Status', random: 'Random', songCount: 'Video Count', owner: 'Owner',
+        public: 'Public', updatedAt: 'Last Updated',
+    };
+    const availableFilters = FILTERS[itemType][server.type].map((filter) => ({
+        ...filter,
+        name: englishLabels ? (filter.value === 'name' && itemType === LibraryItem.PLAYLIST ? 'Name' : englishSortLabels[filter.value] || filter.value) : filter.name,
+    }));
+    const sortByLabel = availableFilters.find((filter) => filter.value === sortBy)?.name || '—';
 
     const handleSortByChange = (sortBy: string) => {
         setSortBy(sortBy);
@@ -63,7 +74,7 @@ export const ListSortByDropdown = ({
                 )}
             </DropdownMenu.Target>
             <DropdownMenu.Dropdown>
-                {filters.map((f) => (
+                {availableFilters.map((f) => (
                     <DropdownMenu.Item
                         isSelected={f.value === sortBy}
                         key={`filter-${f.name}`}

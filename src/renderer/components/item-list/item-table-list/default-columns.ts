@@ -1,4 +1,4 @@
-import i18n from '/@/i18n/i18n';
+﻿import i18n from '/@/i18n/i18n';
 import { ItemGridListRowConfig, ItemTableListColumnConfig } from '/@/renderer/store';
 import { TableColumn } from '/@/shared/types/types';
 
@@ -233,7 +233,7 @@ export const SONG_TABLE_COLUMNS: DefaultTableColumn[] = [
         align: 'start',
         autoSize: false,
         isEnabled: false,
-        label: i18n.t('table.config.label.note'),
+        label: 'Note',
         pinned: null,
         value: TableColumn.COMMENT,
         width: 300,

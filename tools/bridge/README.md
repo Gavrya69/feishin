@@ -1,4 +1,4 @@
-# Feishin Bridge
+﻿# Feishin Bridge
 
 Локальный backend-сервис для расширения Feishin. Первая версия включает базовый API, мониторинг Syncthing и безопасное чтение/изменение тегов аудиофайлов.
 
@@ -122,7 +122,7 @@ Invoke-RestMethod http://127.0.0.1:8765/api/v1/status -Headers $headers
 
 ## YouTube integration and cache
 
-The YouTube page is available from the Feishin sidebar. It uses `yt-dlp` to resolve channel uploads and download selected audio into a local cache; no YouTube Data API key is required. Add a channel URL such as `https://www.youtube.com/@channel`, refresh it, then use **Играть**, **В очередь**, or **Кэш** on a video.
+The YouTube page is available from the Feishin sidebar. Channel/video metadata uses YouTube Data API v3; audio is still downloaded into the local cache with `yt-dlp`. Add `YOUTUBE_API_TOKEN` to `tools/bridge/.env`. Add a channel URL such as `https://www.youtube.com/@channel`, refresh it, then use playback or cache controls on a video.
 
 Default cache directory: `tools/bridge/data/cache/youtube` (kept separate from the Navidrome library). Defaults: 7 days since last use, prefetch 3 upcoming YouTube queue entries, and a 10 GiB size limit. Expired and least-recently-used entries are removed automatically. Downloads preserve the selected source audio format and do not transcode by default.
 
@@ -139,9 +139,14 @@ Public renderer endpoints are limited to origins in `BRIDGE_ALLOWED_ORIGINS`. Th
 - `POST /public/youtube/cache/cleanup`
 - `GET /public/youtube/cache/{video_id}/audio`
 
-Channel metadata discovery and audio extraction use the third-party `yt-dlp` extractor rather than the official YouTube Data API. YouTube can change its delivery mechanisms, so extraction may occasionally need an updated yt-dlp release. Only cache content you are permitted to download and retain. The cache is not indexed by Navidrome.
+Metadata discovery uses YouTube Data API v3. Audio extraction uses `yt-dlp`, which may occasionally need an update when YouTube changes its delivery mechanisms. If a video requires sign-in cookies, export a Netscape-format `cookies.txt` and place it next to `.env` in `tools/bridge`. Bridge automatically passes it to `yt-dlp` when present. The file is ignored by Git; do not share it. Only cache content you are permitted to download and retain. The cache is not indexed by Navidrome.
 
 
 ## YouTube Data API v3
 
 Добавь `YOUTUBE_API_TOKEN=...` в `tools/bridge/.env`. Ключ используется только локальным Bridge; не добавляй его во frontend-код или публичный репозиторий. Получение сведений о каналах и видео выполняется через YouTube Data API v3. `yt-dlp` остаётся только для получения/кэширования аудио. Ссылки `/c/...` не разрешаются автоматически через API; используй актуальный `/@handle` или `/channel/ID`.
+
+
+### YouTube import depth and missing dates
+
+In the YouTube **Кэш** settings, `Видео при обновлении (0 = все)` controls how many uploads are fetched from each channel per refresh. The default is 500 to limit API usage. Set it to `0` to fetch every upload and populate metadata such as publication dates for older entries; then refresh the relevant channel(s). Full-channel imports consume more YouTube Data API quota.

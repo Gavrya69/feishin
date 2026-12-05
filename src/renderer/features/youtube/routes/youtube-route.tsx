@@ -64,7 +64,7 @@ const notifyYoutubeSubscriptionsChanged = () => {
     window.dispatchEvent(new CustomEvent('youtube:subscriptions-changed', { detail: { source: 'route' } }));
 };
 
-type CacheSettings = { retention_days: number; prefetch_count: number; max_cache_gb: number; cache_dir: string; show_cache_notifications: boolean };
+type CacheSettings = { retention_days: number; prefetch_count: number; max_cache_gb: number; cache_dir: string; show_cache_notifications: boolean; import_video_limit: number };
 type CacheInfo = { used_bytes: number; limit_bytes: number; items: Array<{ video_id: string; status: string }> };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -77,7 +77,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return body as T;
 }
 
-const VIDEO_PAGE_SIZE = 200;
+const VIDEO_PAGE_SIZE = 2000;
+
+const YoutubeInfoModal = ({ data }: { data: unknown }) => (
+    <pre style={{ fontFamily: 'monospace', fontSize: 12, maxHeight: '65vh', overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        {JSON.stringify(data, null, 2)}
+    </pre>
+);
+
 
 async function fetchYoutubeVideos(subscriptionId: number | null, limit = VIDEO_PAGE_SIZE, offset = 0) {
     const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
@@ -137,8 +144,20 @@ const YOUTUBE_CHANNEL_SORT_FILTERS = [
     { defaultOrder: SortOrder.DESC, name: 'Last refreshed', value: PlaylistListSort.UPDATED_AT },
 ];
 
+const YOUTUBE_SORT_LABELS: Record<string, string> = {
+    id: 'ID', album: 'Album', albumArtist: 'Album Artist', artist: 'Artist', bpm: 'BPM',
+    channels: 'Channels', comment: 'Note', duration: 'Duration', favorited: 'Favorite',
+    genre: 'Genre', name: 'Title', random: 'Random', sortName: 'Sort Name',
+    playCount: 'Play Count', rating: 'Rating', recentlyPlayed: 'Last Played',
+    recentlyAdded: 'Date Added', releaseDate: 'Date', releaseYear: 'Release Year', year: 'Year',
+};
+
 const YOUTUBE_VIDEO_SORT_FILTERS = [
-    ...CLIENT_SIDE_SONG_FILTERS,
+    ...CLIENT_SIDE_SONG_FILTERS.map((filter) => ({
+        ...filter,
+        name: YOUTUBE_SORT_LABELS[String(filter.value)] || String(filter.value),
+    })),
+    { defaultOrder: SortOrder.DESC, name: 'Date', value: SongListSort.RELEASE_DATE },
     { defaultOrder: SortOrder.DESC, name: 'Views', value: 'youtubeViews' },
     { defaultOrder: SortOrder.DESC, name: 'Listened', value: 'youtubeWatched' },
     { defaultOrder: SortOrder.DESC, name: 'Stopped at', value: 'youtubeResume' },
@@ -203,10 +222,11 @@ const YoutubeChannelForm = ({
     onSubmit,
 }: {
     onCancel: () => void;
-    onSubmit: (url: string) => Promise<boolean>;
+    onSubmit: (url: string, onProgress?: (message: string) => void) => Promise<boolean>;
 }) => {
     const [url, setUrl] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [progress, setProgress] = useState('');
     const [formError, setFormError] = useState('');
 
     return (
@@ -214,9 +234,10 @@ const YoutubeChannelForm = ({
             event.preventDefault();
             if (!url.trim()) return;
             setSubmitting(true);
+            setProgress('Подключаю канал и собираю метаданные публикаций…');
             setFormError('');
             try {
-                const succeeded = await onSubmit(url.trim());
+                const succeeded = await onSubmit(url.trim(), setProgress);
                 if (succeeded) onCancel();
                 else setFormError('Не удалось подключить канал. Проверь ссылку и доступность YouTube.');
             } finally {
@@ -232,6 +253,7 @@ const YoutubeChannelForm = ({
                     required
                     value={url}
                 />
+                {submitting && <Text size="sm">{progress || 'Загрузка информации о канале…'}</Text>}
                 {formError && <Text c="red" size="sm">{formError}</Text>}
                 <Group justify="flex-end">
                     <ModalButton onClick={onCancel} type="button" variant="subtle">Отмена</ModalButton>
@@ -409,19 +431,22 @@ const YouTubeRoute = () => {
         return () => window.clearInterval(timer);
     }, [loadVideos]);
 
-    const addChannel = useCallback(async (url: string): Promise<boolean> => {
+    const addChannel = useCallback(async (url: string, reportProgress?: (message: string) => void): Promise<boolean> => {
         setLoading(true);
         setError('');
-        setNotice('');
+        reportProgress?.('Получаю информацию о канале через YouTube Data API…');
+        setNotice('Получаю информацию о канале через YouTube Data API…');
         try {
             const result = await request<{ subscription: YoutubeSubscription }>('/subscriptions', {
                 method: 'POST',
                 body: JSON.stringify({ url }),
             });
-            const refresh = await request<{ added: number }>(`/subscriptions/${result.subscription.id}/refresh`, { method: 'POST' });
+            reportProgress?.('Загружаю список публикаций и метаданные видео…');
+            setNotice('Загружаю список публикаций и обновляю даты, описания и статистику видео…');
+            const refresh = await request<{ added: number; updated?: number; shorts_skipped?: number }>(`/subscriptions/${result.subscription.id}/refresh`, { method: 'POST' });
             await Promise.all([loadSubscriptions(), loadCacheSettings()]);
             notifyYoutubeSubscriptionsChanged();
-            setNotice(`Канал подключён. Новых видео: ${refresh.added}.`);
+            setNotice(`Канал подключён. Новых видео: ${refresh.added}; обновлено: ${refresh.updated ?? 0}; Shorts пропущено: ${refresh.shorts_skipped ?? 0}.`);
             navigate(generatePath(AppRoute.YOUTUBE_DETAIL, { subscriptionId: String(result.subscription.id) }));
             return true;
         } catch (e) {
@@ -626,6 +651,9 @@ const YouTubeRoute = () => {
             case 'open':
                 if (item.youtubeSubscription) window.open(youtubeChannelUrl(item.youtubeSubscription), '_blank', 'noopener,noreferrer');
                 break;
+            case 'info':
+                openModal({ children: <YoutubeInfoModal data={{ ...item, subscription: item.youtubeSubscription || null }} />, size: 'lg', title: item.name });
+                break;
             case 'play':
                 void playChannelList(item, Play.NOW);
                 break;
@@ -671,6 +699,9 @@ const YouTubeRoute = () => {
                 break;
             case 'open':
                 window.open(video.url, '_blank', 'noopener,noreferrer');
+                break;
+            case 'info':
+                openModal({ children: <YoutubeInfoModal data={{ ...video, cachedAudio: video.cache }} />, size: 'lg', title: video.title });
                 break;
         }
     }, [cacheVideo, playVideo, removeCachedVideo]);
@@ -745,7 +776,7 @@ const YouTubeRoute = () => {
         YoutubeChannelContextMenu.call({ event, item: channelHeaderItem, onAction: handleChannelAction });
     };
 
-    const handleCacheSettingsChange = (key: 'retention_days' | 'prefetch_count' | 'max_cache_gb', value: number) => {
+    const handleCacheSettingsChange = (key: 'retention_days' | 'prefetch_count' | 'max_cache_gb' | 'import_video_limit', value: number) => {
         if (!cacheSettings) return;
         const next = { ...cacheSettings, [key]: value };
         setCacheSettings(next);
@@ -755,6 +786,7 @@ const YouTubeRoute = () => {
         <section className={styles.settings}>
             <h2>Кэш аудио</h2>
             <div className={styles.settingsGrid}>
+                <label>Видео при обновлении (0 = все)<input type="number" min={0} max={10000} value={cacheSettings.import_video_limit} onChange={(e) => handleCacheSettingsChange('import_video_limit', Number(e.currentTarget.value))} onBlur={() => void saveCacheSettings({ import_video_limit: cacheSettings.import_video_limit })} /></label>
                 <label>Срок хранения, дней<input type="number" min={1} max={365} value={cacheSettings.retention_days} onChange={(e) => handleCacheSettingsChange('retention_days', Number(e.currentTarget.value))} onBlur={() => void saveCacheSettings({ retention_days: cacheSettings.retention_days })} /></label>
                 <label>Предзагрузка следующих элементов<input type="number" min={0} max={10} value={cacheSettings.prefetch_count} onChange={(e) => handleCacheSettingsChange('prefetch_count', Number(e.currentTarget.value))} onBlur={() => void saveCacheSettings({ prefetch_count: cacheSettings.prefetch_count })} /></label>
                 <label>Лимит кэша, ГБ<input type="number" min={1} max={1000} value={cacheSettings.max_cache_gb} onChange={(e) => handleCacheSettingsChange('max_cache_gb', Number(e.currentTarget.value))} onBlur={() => void saveCacheSettings({ max_cache_gb: cacheSettings.max_cache_gb })} /></label>
@@ -771,6 +803,7 @@ const YouTubeRoute = () => {
                 />
                 Показывать всплывающие уведомления о кэшировании аудио
             </label>
+            <p>Лимит 500 по умолчанию. Установи 0, чтобы загружать все публикации канала; это расходует больше квоты YouTube API. После изменения обнови каналы, чтобы заполнить даты у ранее добавленных видео.</p>
             <p>Папка: <code>{cacheSettings.cache_dir}</code>. Не подключается к Navidrome.</p>
             <p>Занято: {((cacheInfo?.used_bytes || 0) / 1024 / 1024 / 1024).toFixed(2)} / {cacheSettings.max_cache_gb} ГБ</p>
             <button onClick={() => void clearCache()} type="button">Очистить кэш</button>
@@ -927,7 +960,7 @@ const YouTubeRoute = () => {
                             <div className={styles.empty}>{isAllVideosRoute ? 'Пока нет видео. Обнови каналы, чтобы получить публикации.' : 'В этом канале пока нет видео. Обнови канал, чтобы получить публикации.'}</div>
                         ) : (
                             <YoutubeTableActionsProvider value={rowActions}>
-                                <YoutubeVideoList controls={videoControls} onLoadMore={loadMoreVideos} songs={visibleSongs} />
+                                <YoutubeVideoList controls={videoControls} hasMore={hasMoreVideos} loadingMore={loadingMoreVideos} onLoadMore={loadMoreVideos} songs={visibleSongs} />
                             </YoutubeTableActionsProvider>
                         )}
                     </div>

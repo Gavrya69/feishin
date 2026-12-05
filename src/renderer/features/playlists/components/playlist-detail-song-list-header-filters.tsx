@@ -189,6 +189,7 @@ export const PlaylistDetailSongListHeaderFilters = ({
                 <ListSortByDropdown
                     defaultSortByValue={SongListSort.ID}
                     disabled={isEditMode}
+                    englishLabels
                     itemType={LibraryItem.PLAYLIST_SONG}
                     listKey={ItemListKey.PLAYLIST_SONG}
                 />

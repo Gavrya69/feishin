@@ -1,4 +1,4 @@
-import clsx from 'clsx';
+﻿import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
 import { MouseEvent, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -247,9 +247,16 @@ const SidebarImage = () => {
             onClick={expandFullScreenPlayer}
             onContextMenu={handleToggleContextMenu}
             role="button"
-            style={{ aspectRatio: 1 }}
+            style={{ aspectRatio: 1, overflow: 'hidden' }}
             transition={{ duration: 0.3, ease: 'easeInOut' }}
         >
+            {!isRadioActive && currentSong?._serverId === 'youtube-bridge' && imageUrl && (
+                <div
+                    aria-hidden="true"
+                    className={styles.blurredImageBackground}
+                    style={{ backgroundImage: `url("${imageUrl}")` }}
+                />
+            )}
             <Tooltip label={t('player.toggleFullscreenPlayer')}>
                 {isRadioActive && radioImageUrl ? (
                     <img className={styles.sidebarImage} loading="eager" src={radioImageUrl} />
@@ -302,6 +309,7 @@ const SidebarImage = () => {
                 style={{
                     cursor: 'default',
                     position: 'absolute',
+                    zIndex: 2,
                     right: '1rem',
                     top: '1rem',
                 }}

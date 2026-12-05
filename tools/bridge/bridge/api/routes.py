@@ -152,6 +152,7 @@ class YouTubeCacheSettingsRequest(BaseModel):
     prefetch_count: int | None = Field(default=None, ge=0, le=10)
     max_cache_gb: int | None = Field(default=None, ge=1, le=1000)
     show_cache_notifications: bool | None = None
+    import_video_limit: int | None = Field(default=None, ge=0, le=10000)
 
 
 class YouTubeCacheRequest(BaseModel):

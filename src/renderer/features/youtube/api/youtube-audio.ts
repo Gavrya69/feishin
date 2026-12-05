@@ -1,3 +1,7 @@
+﻿import { openModal } from '@mantine/modals';
+import { createElement } from 'react';
+
+import { YoutubeInfoModal } from '/@/renderer/features/youtube/youtube-info-modal';
 import { toast } from '/@/shared/components/toast/toast';
 
 const API = 'http://127.0.0.1:8765/public/youtube';
@@ -27,21 +31,22 @@ export async function watchYouTubeCache(videoId: string, title?: string): Promis
     activeCacheWatchers.add(id);
 
     let toastId: string | null = null;
+    let showNotifications = true;
     try {
         const settings = await request<CacheSettings>('/cache/settings').catch(() => null);
-        if (!settings?.show_cache_notifications) return;
+        showNotifications = Boolean(settings?.show_cache_notifications);
 
         let status = await request<CacheStatus>(`/cache/status/${encodeURIComponent(id)}`);
         if (status.status === 'ready' && status.cached) return;
 
-        toastId = toast.info({ autoClose: false, message: `Кэширование аудио: ${title || status.title || id}` });
+        if (showNotifications) toastId = toast.info({ autoClose: false, message: `Кэширование аудио: ${title || status.title || id}` });
         for (let attempt = 0; attempt < 3600; attempt += 1) {
             await new Promise((resolve) => window.setTimeout(resolve, 1000));
             status = await request<CacheStatus>(`/cache/status/${encodeURIComponent(id)}`);
             if (status.status === 'ready' && status.cached) {
                 if (toastId) toast.hide(toastId);
                 toastId = null;
-                toast.success({ message: `Аудио закэшировано: ${title || status.title || id}` });
+                if (showNotifications) toast.success({ message: `Аудио закэшировано: ${title || status.title || id}` });
                 return;
             }
             if (status.status === 'error') {
@@ -53,11 +58,20 @@ export async function watchYouTubeCache(videoId: string, title?: string): Promis
         }
         if (toastId) toast.hide(toastId);
         toastId = null;
-        toast.info({ message: `Загрузка аудио всё ещё выполняется: ${title || id}` });
+        if (showNotifications) toast.info({ message: `Загрузка аудио всё ещё выполняется: ${title || id}` });
     } catch (error) {
         if (toastId) toast.hide(toastId);
         const message = error instanceof Error ? error.message : `Не удалось закэшировать ${title || id}`;
-        toast.error({ message });
+        if (message.includes('YOUTUBE_COOKIES_REQUIRED')) {
+            openModal({
+                children: createElement(YoutubeInfoModal, { rows: [
+                    { label: 'Причина', value: 'YouTube не разрешает загрузить это видео без авторизации.' },
+                    { label: 'Что сделать', value: 'Экспортируйте cookies в формате Netscape в файл tools/bridge/cookies.txt. Он должен лежать рядом с .env. Затем повторите загрузку.' },
+                ] }),
+                size: 'md',
+                title: 'Вам нужны cookies YouTube',
+            });
+        } else if (showNotifications) toast.error({ message });
     } finally {
         activeCacheWatchers.delete(id);
     }

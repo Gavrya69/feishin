@@ -6,6 +6,8 @@ import { useItemListColumnResize } from '/@/renderer/components/item-list/helper
 import { useItemListScrollPersist } from '/@/renderer/components/item-list/helpers/use-item-list-scroll-persist';
 import { ItemGridList } from '/@/renderer/components/item-list/item-grid-list/item-grid-list';
 import { ItemTableList } from '/@/renderer/components/item-list/item-table-list/item-table-list';
+import { ItemListWithPagination } from '/@/renderer/components/item-list/item-list-pagination/item-list-pagination';
+import { useItemListPagination } from '/@/renderer/components/item-list/item-list-pagination/use-item-list-pagination';
 import {
     ItemTableListColumn as SharedTableColumn,
     TableColumnTextContainer,
@@ -14,11 +16,12 @@ import { useGridRows } from '/@/renderer/components/item-list/helpers/use-grid-r
 import { ItemControls } from '/@/renderer/components/item-list/types';
 import { useGeneralSettings, useListSettings } from '/@/renderer/store';
 import { LibraryItem } from '/@/shared/types/domain-types';
-import { ItemListKey, ListDisplayType, TableColumn } from '/@/shared/types/types';
+import { ItemListKey, ListDisplayType, ListPaginationType, TableColumn } from '/@/shared/types/types';
 import { useYoutubeTableActions } from '/@/renderer/features/youtube/youtube-table-context';
 import { Icon } from '/@/shared/components/icon/icon';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Rating } from '/@/shared/components/rating/rating';
+import { openModal } from '/@/shared/components/modal/modal';
 import { YoutubeSong, YoutubeVideoData } from '/@/renderer/features/youtube/youtube-types';
 import { YOUTUBE_SONG_TABLE_COLUMNS } from '/@/renderer/components/item-list/item-table-list/default-columns';
 import { useItemDragDropState } from '/@/renderer/components/item-list/item-table-list/hooks/use-item-drag-drop-state';
@@ -48,6 +51,7 @@ const CUSTOM_COLUMNS = new Set<TableColumn>([
     TableColumn.USER_RATING,
     TableColumn.BIT_RATE,
     TableColumn.SIZE,
+    TableColumn.COMMENT,
 ]);
 
 type SharedColumnProps = ComponentProps<typeof SharedTableColumn>;
@@ -71,7 +75,7 @@ const YoutubeCustomTableColumn = ({ column, ...props }: SharedColumnProps & { co
     const video = row?.youtubeData;
     if (!row || !video) return <SharedTableColumn {...props} columnType={column} />;
 
-    let content: ReactNode = '—';
+    let content: ReactNode = [TableColumn.COMMENT, TableColumn.YOUTUBE_WATCHED, TableColumn.YOUTUBE_RESUME].includes(column) ? null : '—';
     if (column === TableColumn.USER_FAVORITE) {
         content = (
             <ActionIcon
@@ -104,10 +108,20 @@ const YoutubeCustomTableColumn = ({ column, ...props }: SharedColumnProps & { co
         );
     } else if (column === TableColumn.YOUTUBE_WATCHED) {
         content = video.watched
-            ? <span aria-label={`Прослушано: ${video.title}`} title="Прослушано"><Icon color="primary" icon="check" /></span>
-            : <span aria-label={`Не прослушано: ${video.title}`} title="Не прослушано">—</span>;
+            ? <span aria-label={`Прослушано: ${video.title}`} title="Прослушано"><Icon color="primary" icon="check" size="lg" /></span>
+            : null;
     } else if (column === TableColumn.YOUTUBE_RESUME) {
-        content = video.watched ? formatDuration(0) : video.resume_seconds ? formatDuration(video.resume_seconds) : '';
+        content = video.watched ? '' : video.resume_seconds ? formatDuration(video.resume_seconds) : '';
+    } else if (column === TableColumn.COMMENT) {
+        const description = video.description || '';
+        content = description ? <button onClick={(event) => {
+            event.stopPropagation();
+            openModal({
+                children: <div style={{ maxHeight: '65vh', overflow: 'auto', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{description}</div>,
+                size: 'lg',
+                title: `${row.name} — Note`,
+            });
+        }} style={{ background: 'transparent', border: 0, color: 'inherit', cursor: 'pointer', maxWidth: 180, overflow: 'hidden', padding: 0, textAlign: 'left', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title="Раскрыть описание" type="button">{description}</button> : null;
     } else if (column === TableColumn.YOUTUBE_CACHE) {
         const busy = video.cache.status === 'queued' || video.cache.status === 'downloading';
         content = <button aria-label={video.cache.cached ? `Remove cache: ${video.title}` : `Cache: ${video.title}`} disabled={busy} onClick={(event) => { event.stopPropagation(); if (video.cache.cached) actions?.removeCachedVideo(video); else actions?.cacheVideo(video); }} style={{ background: 'transparent', border: 0, color: 'inherit', cursor: busy ? 'wait' : 'pointer', padding: '2px 6px' }} type="button">{busy ? '…' : <Icon icon={video.cache.cached ? 'delete' : 'download'} />}</button>;
@@ -136,11 +150,22 @@ const YoutubeTableColumn = (props: SharedColumnProps) => {
 interface YoutubeVideoListProps {
     controls: Partial<ItemControls>;
     onLoadMore?: () => void;
+    hasMore?: boolean;
+    loadingMore?: boolean;
     songs: YoutubeSong[];
 }
 
-export const YoutubeVideoList = ({ controls, onLoadMore, songs }: YoutubeVideoListProps) => {
+export const YoutubeVideoList = ({ controls, onLoadMore, hasMore = false, loadingMore = false, songs }: YoutubeVideoListProps) => {
     const settings = useListSettings(ItemListKey.YOUTUBE_SONG);
+    const { currentPage, onChange: onPageChange } = useItemListPagination();
+    const isPaginated = settings.pagination === ListPaginationType.PAGINATED;
+    const pageCount = Math.max(1, Math.ceil(songs.length / settings.itemsPerPage));
+    const pageIndex = Math.min(currentPage, pageCount - 1);
+    const handlePageChange = (page: number) => {
+        onPageChange(page);
+        if (hasMore && !loadingMore && page >= Math.floor(Math.max(0, songs.length - 1) / settings.itemsPerPage)) onLoadMore?.();
+    };
+    const dataToRender = useMemo(() => isPaginated ? songs.slice(pageIndex * settings.itemsPerPage, (pageIndex + 1) * settings.itemsPerPage) : songs, [pageIndex, isPaginated, settings.itemsPerPage, songs]);
     const rows = useGridRows(LibraryItem.SONG, ItemListKey.YOUTUBE_SONG, settings.grid.size);
     const { enableGridMultiSelect } = useGeneralSettings();
     const { handleColumnReordered } = useItemListColumnReorder({ itemListKey: ItemListKey.YOUTUBE_SONG });
@@ -157,9 +182,9 @@ export const YoutubeVideoList = ({ controls, onLoadMore, songs }: YoutubeVideoLi
     }, [settings.table.columns]);
 
     if (settings.display === ListDisplayType.GRID) {
-        return (
+        const grid = (
             <ItemGridList
-                data={songs}
+                data={dataToRender}
                 enableMultiSelect={enableGridMultiSelect}
                 gap={settings.grid.itemGap}
                 initialTop={{ to: scrollOffset ?? 0, type: 'offset' }}
@@ -167,21 +192,23 @@ export const YoutubeVideoList = ({ controls, onLoadMore, songs }: YoutubeVideoLi
                 itemType={LibraryItem.PLAYLIST_SONG}
                 onScrollEnd={(offset, direction) => {
                     handleOnScrollEnd(offset);
-                    if (direction === 'down') onLoadMore?.();
+                    if (!isPaginated && direction === 'down') onLoadMore?.();
                 }}
                 overrideControls={controls}
                 rows={rows}
                 size={settings.grid.size}
             />
         );
+        return isPaginated ? <ItemListWithPagination currentPage={pageIndex} itemsPerPage={settings.itemsPerPage} onChange={handlePageChange} pageCount={pageCount} totalItemCount={songs.length}>{grid}</ItemListWithPagination> : grid;
     }
 
-    return (
+    const table = (
         <ItemTableList
             autoFitColumns={settings.table.autoFitColumns}
             CellComponent={YoutubeTableColumn}
             columns={columns}
-            data={songs}
+            data={dataToRender}
+            startRowIndex={isPaginated ? pageIndex * settings.itemsPerPage : undefined}
             enableAlternateRowColors={settings.table.enableAlternateRowColors}
             enableHeader={settings.table.enableHeader}
             enableHorizontalBorders={settings.table.enableHorizontalBorders}
@@ -195,12 +222,13 @@ export const YoutubeVideoList = ({ controls, onLoadMore, songs }: YoutubeVideoLi
             onColumnResized={handleColumnResized}
             onScrollEnd={(offset) => {
                 handleOnScrollEnd(offset);
-                onLoadMore?.();
+                if (!isPaginated) onLoadMore?.();
             }}
             overrideControls={controls}
             size={settings.table.size}
         />
     );
+    return isPaginated ? <ItemListWithPagination currentPage={pageIndex} itemsPerPage={settings.itemsPerPage} onChange={handlePageChange} pageCount={pageCount} totalItemCount={songs.length}>{table}</ItemListWithPagination> : table;
 };
 
 export const youtubeSongForVideo = (video: YoutubeVideoData, serverId: string): YoutubeSong => {

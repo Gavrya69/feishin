@@ -103,3 +103,27 @@
         }
     }
 }
+
+/* YouTube thumbnails are 16:9; blur a duplicate only behind that player's cover. */
+.youtube-cover {
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: var(--theme-radius-sm);
+}
+
+.youtube-cover::before {
+    content: '';
+    position: absolute;
+    inset: -8px;
+    z-index: 0;
+    background-image: var(--youtube-cover-image);
+    background-position: center;
+    background-size: cover;
+    filter: blur(8px);
+    opacity: .9;
+}
+
+.youtube-cover .playerbarImage {
+    position: relative;
+    z-index: 1;
+}

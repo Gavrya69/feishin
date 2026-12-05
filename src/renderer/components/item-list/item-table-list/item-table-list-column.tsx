@@ -1373,7 +1373,7 @@ export const columnLabelMap: Record<TableColumn, ReactNode | string> = {
     [TableColumn.BPM]: i18n.t('table.column.bpm', { postProcess: 'upperCase' }) as string,
     [TableColumn.CHANNELS]: i18n.t('table.column.channels', { postProcess: 'upperCase' }) as string,
     [TableColumn.CODEC]: i18n.t('table.column.codec', { postProcess: 'upperCase' }) as string,
-    [TableColumn.COMMENT]: i18n.t('table.column.comment', { postProcess: 'upperCase' }) as string,
+    [TableColumn.COMMENT]: i18n.t('table.config.label.note', { postProcess: 'upperCase' }) as string,
     [TableColumn.COMPOSER]: i18n.t('table.config.label.composer', {
         postProcess: 'upperCase',
     }) as string,

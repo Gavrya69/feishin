@@ -30,6 +30,7 @@ export const PlaylistListHeaderFilters = () => {
             <Group gap="sm" w="100%">
                 <ListSortByDropdown
                     defaultSortByValue={PlaylistListSort.NAME}
+                    englishLabels
                     itemType={LibraryItem.PLAYLIST}
                     listKey={ItemListKey.PLAYLIST}
                 />
