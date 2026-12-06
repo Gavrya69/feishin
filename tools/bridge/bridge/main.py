@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 import asyncio
 import logging
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,38 +14,21 @@ from bridge.auth import get_or_create_api_token
 from bridge.api.routes import api, syncthing_public, tags_public, youtube_public, youtube_audio_public, _youtube_library, _youtube_cache
 from bridge.config import get_settings
 from bridge.database import create_database
+from bridge.logging_config import configure_bridge_logging
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    log_dir = settings.data_dir / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    bridge_logger = logging.getLogger("bridge")
-    log_path = str((log_dir / "bridge.log").resolve())
-    matching_handler = next(
-        (handler for handler in bridge_logger.handlers
-         if isinstance(handler, RotatingFileHandler) and str(Path(handler.baseFilename).resolve()) == log_path),
-        None,
-    )
-    if matching_handler is None:
-        for old_handler in list(bridge_logger.handlers):
-            if isinstance(old_handler, RotatingFileHandler):
-                bridge_logger.removeHandler(old_handler)
-                old_handler.close()
-        handler = RotatingFileHandler(
-            log_path, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8"
-        )
-        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-        bridge_logger.addHandler(handler)
-    bridge_logger.setLevel(logging.INFO)
-    bridge_logger.propagate = False
+    bridge_logger = configure_bridge_logging(settings.data_dir)
 
     logger = logging.getLogger(__name__)
     logger.info("Starting Feishin Bridge %s; data directory: %s", __version__, settings.data_dir.resolve())
     create_database(settings.data_dir).initialize()
     cache = _youtube_cache(settings)
+    # Apply persisted diagnostics settings after the cache settings have been loaded.
+    configure_bridge_logging(settings.data_dir, cache.get_settings())
     library = _youtube_library(settings)
     try:
         cache.cleanup()

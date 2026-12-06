@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
-from bridge.database import connect_sqlite
+from bridge.database import Database, connect_sqlite
 from bridge.services.youtube_cache import YouTubeCache
 
 logger = logging.getLogger("bridge.youtube_library")
@@ -321,63 +321,8 @@ class YouTubeLibrary:
             'current_subscription_id': None, 'current_title': None,
             'current_message': '', 'current_processed': 0, 'current_total': 0,
         }
-        with self._connect() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS external_subscriptions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    provider TEXT NOT NULL,
-                    external_id TEXT NOT NULL,
-                    title TEXT NOT NULL DEFAULT '',
-                    avatar_url TEXT,
-                    subscriber_count INTEGER,
-                    public_video_count INTEGER,
-                    channel_view_count INTEGER,
-                    channel_created_at TEXT,
-                    last_video_published_at TEXT,
-                    custom_cover_path TEXT,
-                    enabled INTEGER NOT NULL DEFAULT 1,
-                    added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    last_checked_at TEXT,
-                    UNIQUE(provider, external_id)
-                );
-                CREATE TABLE IF NOT EXISTS external_items (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    provider TEXT NOT NULL,
-                    external_id TEXT NOT NULL,
-                    subscription_id INTEGER REFERENCES external_subscriptions(id) ON DELETE SET NULL,
-                    title TEXT NOT NULL DEFAULT '',
-                    metadata_json TEXT NOT NULL DEFAULT '{}',
-                    published_at TEXT,
-                    first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    UNIQUE(provider, external_id)
-                );
-                CREATE INDEX IF NOT EXISTS idx_external_items_published ON external_items(published_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_external_items_subscription ON external_items(subscription_id, published_at DESC);
-                CREATE TABLE IF NOT EXISTS youtube_video_flags (
-                    video_id TEXT PRIMARY KEY,
-                    is_short INTEGER NOT NULL CHECK(is_short IN (0, 1)),
-                    checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-                CREATE TABLE IF NOT EXISTS youtube_categories (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                    sort_order INTEGER NOT NULL DEFAULT 0,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-            """)
-            # Migration for databases created by earlier YouTube Bridge versions.
-            subscription_columns = {row[1] for row in db.execute("PRAGMA table_info(external_subscriptions)").fetchall()}
-            if "avatar_url" not in subscription_columns:
-                db.execute("ALTER TABLE external_subscriptions ADD COLUMN avatar_url TEXT")
-            if "subscriber_count" not in subscription_columns:
-                db.execute("ALTER TABLE external_subscriptions ADD COLUMN subscriber_count INTEGER")
-            if "custom_cover_path" not in subscription_columns:
-                db.execute("ALTER TABLE external_subscriptions ADD COLUMN custom_cover_path TEXT")
-            if "category_id" not in subscription_columns:
-                db.execute("ALTER TABLE external_subscriptions ADD COLUMN category_id INTEGER REFERENCES youtube_categories(id) ON DELETE SET NULL")
-            for name, sql_type in (("public_video_count", "INTEGER"), ("channel_view_count", "INTEGER"), ("channel_created_at", "TEXT"), ("last_video_published_at", "TEXT")):
-                if name not in subscription_columns:
-                    db.execute(f"ALTER TABLE external_subscriptions ADD COLUMN {name} {sql_type}")
+        # Keep schema ownership in the single versioned migration system.
+        Database(self.database_path).initialize()
 
     def _connect(self) -> sqlite3.Connection:
         db = connect_sqlite(self.database_path, timeout=15)

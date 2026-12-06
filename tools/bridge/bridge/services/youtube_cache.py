@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlparse, parse_qs
 
 from bridge.config import Settings
-from bridge.database import connect_sqlite
+from bridge.database import Database, connect_sqlite
 
 logger = logging.getLogger("bridge.youtube_cache")
 
@@ -32,6 +32,9 @@ DEFAULTS: dict[str, Any] = {
     "auto_refresh_enabled": True,
     "auto_refresh_interval_hours": 6,
     "auto_refresh_startup_delay_seconds": 30,
+    "log_level": "INFO",
+    "log_max_mb": 2,
+    "log_retention_days": 7,
 }
 
 
@@ -90,24 +93,9 @@ class YouTubeCache:
         self._shutdown_event = threading.Event()
         self._worker_thread: threading.Thread | None = None
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS youtube_cache (
-                video_id TEXT PRIMARY KEY,
-                title TEXT NOT NULL DEFAULT '',
-                channel_title TEXT NOT NULL DEFAULT '',
-                duration_seconds INTEGER,
-                status TEXT NOT NULL DEFAULT 'missing',
-                file_path TEXT,
-                file_size INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT,
-                last_used_at TEXT,
-                error TEXT,
-                metadata_json TEXT NOT NULL DEFAULT '{}'
-            )""")
-            cache_columns = {row[1] for row in db.execute("PRAGMA table_info(youtube_cache)").fetchall()}
-            if "metadata_json" not in cache_columns:
-                db.execute("ALTER TABLE youtube_cache ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_youtube_cache_last_used ON youtube_cache(last_used_at)")
+        # Schema creation and legacy upgrades belong to the versioned migration
+        # layer rather than being repeated ad hoc in service constructors.
+        Database(self.database_path).initialize()
         self._recover_interrupted_jobs()
 
     def _connect(self) -> sqlite3.Connection:
@@ -157,6 +145,12 @@ class YouTubeCache:
                 raise ValueError("auto_refresh_interval_hours должен быть от 1 до 168 часов")
             if not isinstance(current["auto_refresh_startup_delay_seconds"], int) or not 0 <= current["auto_refresh_startup_delay_seconds"] <= 3600:
                 raise ValueError("auto_refresh_startup_delay_seconds должен быть от 0 до 3600 секунд")
+            if current["log_level"] not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
+                raise ValueError("log_level должен быть DEBUG, INFO, WARNING или ERROR")
+            if type(current["log_max_mb"]) is not int or not 1 <= current["log_max_mb"] <= 10:
+                raise ValueError("log_max_mb должен быть от 1 до 10 МБ")
+            if type(current["log_retention_days"]) is not int or not 1 <= current["log_retention_days"] <= 90:
+                raise ValueError("log_retention_days должен быть от 1 до 90 дней")
             # Keep cache within Bridge's data directory; avoid arbitrary path deletion.
             cache_dir = str(current["cache_dir"]).replace("\\", "/").strip(" /")
             if cache_dir != "tools/bridge/data/cache/youtube":

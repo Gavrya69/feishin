@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-import logging
 from pydantic import BaseModel, Field
 
 from bridge.auth import require_api_token, require_feishin_origin, require_feishin_origin_if_present
 from bridge.runtime import request_shutdown
+from bridge.logging_config import configure_bridge_logging
 from bridge.config import Settings, get_settings
 from bridge.services.library import list_music_roots, resolve_music_file, resolve_music_file_path
 from bridge.services.syncthing import SyncthingClient
@@ -168,6 +170,9 @@ class YouTubeCacheSettingsRequest(BaseModel):
     auto_refresh_enabled: bool | None = None
     auto_refresh_interval_hours: int | None = Field(default=None, ge=1, le=168)
     auto_refresh_startup_delay_seconds: int | None = Field(default=None, ge=0, le=3600)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] | None = None
+    log_max_mb: int | None = Field(default=None, ge=1, le=10)
+    log_retention_days: int | None = Field(default=None, ge=1, le=90)
 
 
 class YouTubeCacheRequest(BaseModel):
@@ -206,6 +211,9 @@ def youtube_cache_settings_update(request: Request, payload: YouTubeCacheSetting
         result = _youtube_cache(settings).update_settings(values)
         if set(values).intersection({"auto_refresh_enabled", "auto_refresh_interval_hours", "auto_refresh_startup_delay_seconds"}):
             _notify_youtube_scheduler_settings_changed(request)
+        if set(values).intersection({"log_level", "log_max_mb", "log_retention_days"}):
+            configure_bridge_logging(settings.data_dir, result)
+            logging.getLogger("bridge").info("Bridge logging settings updated")
         return result
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -595,6 +603,9 @@ def youtube_cache_public_settings_update(request: Request, payload: YouTubeCache
         result = _youtube_cache(settings).update_settings(values)
         if set(values).intersection({"auto_refresh_enabled", "auto_refresh_interval_hours", "auto_refresh_startup_delay_seconds"}):
             _notify_youtube_scheduler_settings_changed(request)
+        if set(values).intersection({"log_level", "log_max_mb", "log_retention_days"}):
+            configure_bridge_logging(settings.data_dir, result)
+            logging.getLogger("bridge").info("Bridge logging settings updated")
         return result
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

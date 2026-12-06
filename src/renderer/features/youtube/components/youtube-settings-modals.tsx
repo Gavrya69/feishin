@@ -27,6 +27,9 @@ export type YoutubeCacheSettings = {
     auto_refresh_enabled: boolean;
     auto_refresh_interval_hours: number;
     auto_refresh_startup_delay_seconds: number;
+    log_level: 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR';
+    log_max_mb: number;
+    log_retention_days: number;
 };
 
 export type YoutubeCacheInfo = { used_bytes: number; limit_bytes: number; items: Array<{ video_id: string; status: string }> };
@@ -62,6 +65,8 @@ const YoutubeCacheSettingsForm = ({
         max_cache_gb: String(settings.max_cache_gb),
         auto_refresh_interval_hours: String(settings.auto_refresh_interval_hours),
         auto_refresh_startup_delay_seconds: String(settings.auto_refresh_startup_delay_seconds),
+        log_max_mb: String(settings.log_max_mb),
+        log_retention_days: String(settings.log_retention_days),
     });
     const [clearing, setClearing] = useState(false);
     const [pending, setPending] = useState<Set<string>>(new Set());
@@ -74,7 +79,9 @@ const YoutubeCacheSettingsForm = ({
         | 'prefetch_count'
         | 'max_cache_gb'
         | 'auto_refresh_interval_hours'
-        | 'auto_refresh_startup_delay_seconds';
+        | 'auto_refresh_startup_delay_seconds'
+        | 'log_max_mb'
+        | 'log_retention_days';
     const fields: Array<{ key: NumericSettingKey; label: string; min: number; max: number; disabled?: boolean }> = [
         { key: 'quick_refresh_limit', label: 'Видео при мелком обновлении', min: 1, max: 10000 },
         { key: 'import_video_limit', label: 'Видео при добавлении (0 = все)', min: 0, max: 10000 },
@@ -85,6 +92,10 @@ const YoutubeCacheSettingsForm = ({
     const autoRefreshFields: Array<{ key: 'auto_refresh_interval_hours' | 'auto_refresh_startup_delay_seconds'; label: string; min: number; max: number }> = [
         { key: 'auto_refresh_interval_hours', label: 'Интервал проверки, часов', min: 1, max: 168 },
         { key: 'auto_refresh_startup_delay_seconds', label: 'Задержка после запуска Bridge, секунд', min: 0, max: 3600 },
+    ];
+    const logFields: Array<{ key: 'log_max_mb' | 'log_retention_days'; label: string; min: number; max: number }> = [
+        { key: 'log_max_mb', label: 'Максимальный размер файла, МБ', min: 1, max: 10 },
+        { key: 'log_retention_days', label: 'Хранить архивы, дней', min: 1, max: 90 },
     ];
 
     const saveField = (key: keyof YoutubeCacheSettings, value: YoutubeCacheSettings[keyof YoutubeCacheSettings]) => {
@@ -196,6 +207,54 @@ const YoutubeCacheSettingsForm = ({
                     ))}
                 </div>
                 <Text isMuted size="xs">Проверка запускается через указанное время после старта Bridge, затем повторяется с заданным интервалом. Для отключения регулярной проверки выключи переключатель выше.</Text>
+            </Stack>
+            <Stack gap="sm" style={{ border: '1px solid var(--theme-colors-border)', borderRadius: 'var(--theme-radius-md)', padding: '.9rem' }}>
+                <Text fw={600} size="sm">Настройки журнала Bridge</Text>
+                <label style={{ display: 'grid', gap: '.4rem', minWidth: 0, fontSize: '.875rem', color: 'var(--theme-colors-text-secondary)' }}>
+                    Уровень детализации
+                    <select
+                        onChange={(event) => {
+                            const value = event.currentTarget.value as YoutubeCacheSettings['log_level'];
+                            setDraft((current) => ({ ...current, log_level: value }));
+                            void saveField('log_level', value);
+                        }}
+                        style={inputStyle}
+                        value={draft.log_level}
+                    >
+                        <option value="DEBUG">DEBUG — подробный журнал</option>
+                        <option value="INFO">INFO — обычный режим</option>
+                        <option value="WARNING">WARNING — предупреждения и ошибки</option>
+                        <option value="ERROR">ERROR — только ошибки</option>
+                    </select>
+                    {pending.has('log_level') && <Text isMuted size="xs">Сохранение…</Text>}
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '1rem' }}>
+                    {logFields.map((field) => (
+                        <label key={field.key} style={{ display: 'grid', gap: '.4rem', minWidth: 0, fontSize: '.875rem', color: 'var(--theme-colors-text-secondary)' }}>
+                            {field.label}
+                            <input
+                                max={field.max}
+                                min={field.min}
+                                onBlur={() => setRawDraft((current) => ({ ...current, [field.key]: String(draft[field.key]) }))}
+                                onChange={(event) => {
+                                    const rawValue = event.currentTarget.value;
+                                    setRawDraft((current) => ({ ...current, [field.key]: rawValue }));
+                                    if (!rawValue.trim()) return;
+                                    const parsed = Number(rawValue);
+                                    if (!Number.isFinite(parsed)) return;
+                                    const value = Math.max(field.min, Math.min(field.max, Math.round(parsed)));
+                                    setDraft((current) => ({ ...current, [field.key]: value }));
+                                    void saveField(field.key, value);
+                                }}
+                                style={inputStyle}
+                                type="number"
+                                value={rawDraft[field.key]}
+                            />
+                            {pending.has(field.key) && <Text isMuted size="xs">Сохранение…</Text>}
+                        </label>
+                    ))}
+                </div>
+                <Text isMuted size="xs">Настройки применяются сразу. Журнал пишется в tools/bridge/data/logs/bridge.log; архивы размером ограничиваются выбранным лимитом и удаляются по сроку хранения (не более 50 архивных файлов).</Text>
             </Stack>
             <Text isMuted size="sm">Папка кэша: <code>{settings.cache_dir}</code></Text>
             <Text isMuted size="sm">Занято: {((cacheInfo?.used_bytes || 0) / 1024 / 1024 / 1024).toFixed(2)} / {draft.max_cache_gb} ГБ. Кэш не подключается к Navidrome.</Text>

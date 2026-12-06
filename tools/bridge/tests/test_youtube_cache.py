@@ -33,14 +33,27 @@ def test_default_cache_settings_and_validation(tmp_path):
     assert settings["prefetch_count"] == 3
     assert settings["max_cache_gb"] == 10
     assert settings["show_cache_notifications"] is True
-    updated = cache.update_settings({"prefetch_count": 4, "retention_days": 14, "show_cache_notifications": False})
+    assert settings["log_level"] == "INFO"
+    assert settings["log_max_mb"] == 2
+    assert settings["log_retention_days"] == 7
+    updated = cache.update_settings({"prefetch_count": 4, "retention_days": 14, "show_cache_notifications": False,
+                                     "log_level": "DEBUG", "log_max_mb": 5, "log_retention_days": 21})
     assert updated["prefetch_count"] == 4
     assert updated["retention_days"] == 14
     assert updated["show_cache_notifications"] is False
+    assert updated["log_level"] == "DEBUG"
+    assert updated["log_max_mb"] == 5
+    assert updated["log_retention_days"] == 21
     assert cache.get_settings()["show_cache_notifications"] is False
     assert cache.update_settings({"show_cache_notifications": True})["show_cache_notifications"] is True
     with pytest.raises(ValueError):
         cache.update_settings({"prefetch_count": 11})
+    with pytest.raises(ValueError, match="log_level"):
+        cache.update_settings({"log_level": "TRACE"})
+    with pytest.raises(ValueError, match="log_max_mb"):
+        cache.update_settings({"log_max_mb": 11})
+    with pytest.raises(ValueError, match="log_retention_days"):
+        cache.update_settings({"log_retention_days": 0})
 
 
 def test_cache_listing_empty(tmp_path):

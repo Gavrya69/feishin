@@ -91,6 +91,16 @@ def test_public_youtube_api_is_origin_restricted(tmp_path: Path, monkeypatch):
         assert settings.json()["retention_days"] == 7
         assert settings.json()["prefetch_count"] == 3
         assert settings.json()["max_cache_gb"] == 10
+        assert settings.json()["log_level"] == "INFO"
+        changed_log_settings = client.put(
+            "/public/youtube/cache/settings",
+            headers=origin,
+            json={"log_level": "WARNING", "log_max_mb": 3, "log_retention_days": 14},
+        )
+        assert changed_log_settings.status_code == 200
+        assert changed_log_settings.json()["log_level"] == "WARNING"
+        assert changed_log_settings.json()["log_max_mb"] == 3
+        assert changed_log_settings.json()["log_retention_days"] == 14
 
         cache_status = client.get("/public/youtube/cache/status/abcdefghijk", headers=origin)
         assert cache_status.status_code == 200
