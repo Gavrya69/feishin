@@ -31,27 +31,102 @@ if (-not $Python) {
     throw 'Сначала заполни tools\bridge\.env, затем повтори установку службы.'
 }
 
-# WinSW берём из уже установленной службы Caddy/FeishinWeb. Если она не найдена,
-# пользователь может указать путь к тому же WinSW 2.x явно.
-if (-not $WinSWPath) {
-    $FeishinWeb = Get-CimInstance Win32_Service -Filter "Name='FeishinWeb'" -ErrorAction SilentlyContinue
-    if ($FeishinWeb) {
-        $WinSWPath = Get-FeishinBridgeServiceExecutableFromPath -PathName $FeishinWeb.PathName
-    }
+# Caddy.exe — веб-сервер, не Windows Service Wrapper. Для Bridge используется
+# отдельный WinSW. Сначала пробуем явно переданный путь или подтверждённый WinSW
+# из FeishinWeb; если его нет (обычный сценарий при прямом запуске caddy.exe),
+# скачиваем закреплённый релиз и проверяем SHA-256 перед использованием.
+$WinSWPathExplicit = -not [string]::IsNullOrWhiteSpace($WinSWPath)
+$DownloadedWinSWPath = $null
+$WinSWVersion = '2.14.2'
+$WinSWDownloadUrl = 'https://github.com/winsw/winsw/releases/download/v2.14.2/WinSW-x64.exe'
+$WinSWSha256 = '77BC980A0AD882ADA588D7682AD4281FCDF4A540E6DD599E35D3A28D1F622448'
+
+function Test-IsWinSWExecutable {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    if ($info.ProductName -and $info.ProductName -notmatch '(?i)WinSW|Windows Service Wrapper') { return $false }
+    if ($info.FileMajorPart -gt 0 -and $info.FileMajorPart -ne 2) { return $false }
+    return [bool]($info.ProductName -match '(?i)WinSW|Windows Service Wrapper' -or $info.FileMajorPart -eq 2)
 }
 
-if (-not $WinSWPath -or -not (Test-Path -LiteralPath $WinSWPath -PathType Leaf)) {
-    throw @"
-Не удалось автоматически найти WinSW у службы FeishinWeb.
-Проверь, что CaddyService.exe из набора Feishin установлен, или передай путь явно:
-  .\tools\bridge\scripts\install-service.ps1 -WinSWPath 'C:\MY\Services\Caddy\CaddyService.exe'
-Ожидается WinSW 2.x, совместимый с существующей службой Caddy.
-"@
+function Get-VerifiedWinSW {
+    param(
+        [Parameter(Mandatory = $true)][string]$Url,
+        [Parameter(Mandatory = $true)][string]$ExpectedSha256,
+        [Parameter(Mandatory = $true)][string]$Version
+    )
+
+    $downloadDirectory = Join-Path ([System.IO.Path]::GetTempPath()) 'FeishinBridge-setup'
+    $downloadPath = Join-Path $downloadDirectory "WinSW-x64-v$Version.exe"
+    New-Item -ItemType Directory -Force -Path $downloadDirectory | Out-Null
+
+    if (Test-Path -LiteralPath $downloadPath -PathType Leaf) {
+        $cachedHash = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash
+        if ($cachedHash -eq $ExpectedSha256) {
+            try { Unblock-File -LiteralPath $downloadPath -ErrorAction SilentlyContinue } catch { }
+            return $downloadPath
+        }
+        Remove-Item -LiteralPath $downloadPath -Force
+    }
+
+    Write-Host "WinSW 2.x не найден. Загружаю официальный WinSW v$Version..." -ForegroundColor Cyan
+    $oldProtocol = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = $oldProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $Url -OutFile $downloadPath -UseBasicParsing -TimeoutSec 120
+    }
+    catch {
+        Remove-Item -LiteralPath $downloadPath -Force -ErrorAction SilentlyContinue
+        throw "Не удалось скачать WinSW с официального релиза. Проверь интернет или скачай WinSW-x64.exe вручную и передай -WinSWPath. Подробности: $($_.Exception.Message)"
+    }
+    finally {
+        [Net.ServicePointManager]::SecurityProtocol = $oldProtocol
+    }
+
+    $actualHash = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash
+    if ($actualHash -ne $ExpectedSha256) {
+        Remove-Item -LiteralPath $downloadPath -Force -ErrorAction SilentlyContinue
+        throw "SHA-256 скачанного WinSW не совпал. Ожидался $ExpectedSha256, получен $actualHash. Файл удалён; установка отменена."
+    }
+
+    # Проверили точный официальный SHA-256 — удаляем Internet Zone marker, если он добавлен Windows.
+    try { Unblock-File -LiteralPath $downloadPath -ErrorAction SilentlyContinue } catch { }
+    return $downloadPath
+}
+
+if ($WinSWPathExplicit) {
+    if (-not (Test-Path -LiteralPath $WinSWPath -PathType Leaf)) {
+        throw "Указанный WinSW не найден: $WinSWPath"
+    }
+    $WinSWPath = (Resolve-Path -LiteralPath $WinSWPath).Path
+    if (-not (Test-IsWinSWExecutable -Path $WinSWPath)) {
+        throw "Файл '$WinSWPath' не распознан как WinSW 2.x. caddy.exe — это веб-сервер, его нельзя передавать в -WinSWPath."
+    }
+}
+else {
+    $candidatePath = $null
+    $FeishinWeb = Get-CimInstance Win32_Service -Filter "Name='FeishinWeb'" -ErrorAction SilentlyContinue
+    if ($FeishinWeb) {
+        $candidatePath = Get-FeishinBridgeServiceExecutableFromPath -PathName $FeishinWeb.PathName
+        if ($candidatePath -and (Test-IsWinSWExecutable -Path $candidatePath)) {
+            $WinSWPath = (Resolve-Path -LiteralPath $candidatePath).Path
+            Write-Host "Использую существующий WinSW: $WinSWPath" -ForegroundColor Cyan
+        }
+        elseif ($candidatePath) {
+            Write-Host "Служба FeishinWeb указывает на '$candidatePath', но это не WinSW. Не изменяю Caddy; загружу отдельный wrapper для Bridge." -ForegroundColor Yellow
+        }
+    }
+
+    if (-not $WinSWPath) {
+        $DownloadedWinSWPath = Get-VerifiedWinSW -Url $WinSWDownloadUrl -ExpectedSha256 $WinSWSha256 -Version $WinSWVersion
+        $WinSWPath = $DownloadedWinSWPath
+    }
 }
 
 $WinSWPath = (Resolve-Path -LiteralPath $WinSWPath).Path
 if ([string]::Equals($WinSWPath, $ServiceExe, [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw 'WinSWPath указывает на целевой FeishinBridge.exe. Укажи исходный CaddyService.exe.'
+    throw 'WinSWPath указывает на целевой FeishinBridge.exe. Укажи отдельный исходный WinSW 2.x.'
 }
 
 $sourceInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($WinSWPath)
@@ -61,8 +136,8 @@ if ($sourceInfo.ProductName -and $sourceInfo.ProductName -notmatch '(?i)WinSW|Wi
 if ($sourceInfo.FileMajorPart -gt 0 -and $sourceInfo.FileMajorPart -ne 2) {
     throw "Нужен WinSW 2.x, а у '$WinSWPath' обнаружена версия $($sourceInfo.FileVersion)."
 }
-if ($sourceInfo.FileMajorPart -eq 0) {
-    Write-Warning 'Не удалось определить версию WinSW по метаданным файла. Будет использован указанный wrapper.'
+if ($sourceInfo.FileMajorPart -eq 0 -and -not $DownloadedWinSWPath) {
+    Write-Warning 'Не удалось определить версию WinSW по метаданным файла; путь был явно указан пользователем.'
 }
 
 $ExistingCimService = Get-CimInstance Win32_Service -Filter "Name='$ServiceName'" -ErrorAction SilentlyContinue
@@ -149,6 +224,7 @@ try {
 
     New-Item -ItemType Directory -Force -Path (Join-Path $BridgeRoot 'data\logs\service') | Out-Null
     Copy-Item -LiteralPath $WinSWPath -Destination $ServiceExe -Force
+    if ($DownloadedWinSWPath) { Write-Host "Используется отдельный WinSW v$WinSWVersion; Caddy не изменяется." -ForegroundColor Cyan }
 
     $installedInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ServiceExe)
     Write-Host "WinSW wrapper: $ServiceExe ($($installedInfo.FileVersion))" -ForegroundColor Cyan

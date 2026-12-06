@@ -45,17 +45,13 @@ YOUTUBE_API_TOKEN=твой_ключ_YouTube_Data_API
 
 ## Windows Service (рекомендуемый способ)
 
-Bridge регистрируется настоящей службой Windows через WinSW 2.x, по той же модели, что FeishinWeb/Caddy. Открой PowerShell **от имени администратора** в корне проекта:
+Bridge регистрируется отдельной службой Windows через WinSW 2.x. Caddy (`tools\caddy\caddy.exe`) остаётся веб-сервером Feishin и не используется как service-wrapper. Открой PowerShell **от имени администратора** в корне проекта:
 
 ```powershell
 .\tools\bridge\scripts\install-service.ps1
 ```
 
-Если служба `FeishinWeb` не позволяет автоматически найти WinSW:
-
-```powershell
-.\tools\bridge\scripts\install-service.ps1 -WinSWPath 'C:\MY\Services\Caddy\CaddyService.exe'
-```
+Если подходящий WinSW не обнаружен среди существующих служб, установщик автоматически скачает официальный WinSW v2.14.2 x64 с GitHub Releases и проверит SHA-256 перед использованием. Поэтому отдельный `CaddyService.exe` не требуется. При ручном/офлайн-установочном сценарии можно передать путь к скачанному WinSW: `-WinSWPath 'C:\path\to\WinSW-x64.exe'`. Не передавай в этот параметр `tools\caddy\caddy.exe`.
 
 Служба называется `FeishinBridge` (отображаемое имя — `Feishin Bridge`). Для управления остаются те же команды `start.ps1`, `stop.ps1` и `status.ps1`; они определяют, установлен ли сервис. Удаление службы, при котором база, настройки и кэш сохраняются:
 

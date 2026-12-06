@@ -37,3 +37,15 @@ def test_service_installer_refuses_a_busy_bridge_port():
     assert "function Test-BridgePortAvailable" in script
     assert "TcpListener" in script
     assert "не буду регистрировать службу" in script.lower()
+
+
+def test_service_installer_downloads_verified_winsw_without_requiring_caddy_wrapper():
+    bridge_root = Path(__file__).resolve().parents[1]
+    script = (bridge_root / "scripts" / "install-service.ps1").read_text(encoding="utf-8-sig")
+
+    assert "https://github.com/winsw/winsw/releases/download/v2.14.2/WinSW-x64.exe" in script
+    assert "77BC980A0AD882ADA588D7682AD4281FCDF4A540E6DD599E35D3A28D1F622448" in script
+    assert "function Get-VerifiedWinSW" in script
+    assert "Get-FileHash" in script
+    assert "caddy.exe — это веб-сервер" in script
+    assert "Не удалось автоматически найти WinSW у службы FeishinWeb" not in script
