@@ -34,6 +34,8 @@ import { YoutubeChannelList } from '/@/renderer/features/youtube/youtube-channel
 import { YoutubeVideoList, youtubeSongForVideo } from '/@/renderer/features/youtube/youtube-video-list';
 import { YoutubeInfoModal } from '/@/renderer/features/youtube/youtube-info-modal';
 import { startYoutubeRefreshToast } from '/@/renderer/features/youtube/api/youtube-refresh-progress';
+import { connectYoutubeChannel, fetchAllYoutubeVideos, fetchYoutubeVideoPage, isYoutubeConnectCancelled, refreshAllYoutubeChannels, refreshYoutubeChannel, YOUTUBE_VIDEO_PAGE_SIZE, youtubeRequest as request, youtubeRequestRaw } from '/@/renderer/features/youtube/api/youtube-client';
+import { openYoutubeConnectChannelModal } from '/@/renderer/features/youtube/components/youtube-connect-channel-modal';
 import { useYoutubeCategories, YOUTUBE_DISABLED_CATEGORY_IDS_KEY, YOUTUBE_GROUP_BY_CATEGORY_KEY } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
 import { openYoutubeCacheSettingsModal, YoutubeGroupingConfigPanel } from '/@/renderer/features/youtube/components/youtube-settings-modals';
 import type { YoutubeCacheInfo, YoutubeCacheSettings } from '/@/renderer/features/youtube/components/youtube-settings-modals';
@@ -48,9 +50,7 @@ import {
 import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
 import { useElementSize } from '/@/shared/hooks/use-element-size';
 import { useListSettings } from '/@/renderer/store/settings.store';
-import { closeAllModals as closeSharedModals, openModal } from '/@/shared/components/modal/modal';
-import { ModalButton } from '/@/shared/components/modal/model-shared';
-import { TextInput } from '/@/shared/components/text-input/text-input';
+import { openModal } from '/@/shared/components/modal/modal';
 import { LibraryItem, PlaylistListSort, SongListSort, SortOrder, Song } from '/@/shared/types/domain-types';
 import { AppRoute } from '/@/renderer/router/routes';
 import { ItemListKey, ListDisplayType, Play } from '/@/shared/types/types';
@@ -66,30 +66,10 @@ import { toast } from '/@/shared/components/toast/toast';
 import { watchYouTubeCache } from '/@/renderer/features/youtube/api/youtube-audio';
 import { FileButton } from '/@/shared/components/file-button/file-button';
 
-const API = 'http://127.0.0.1:8765/public/youtube';
 const BRIDGE_SERVER_ID = 'youtube-bridge';
 const notifyYoutubeSubscriptionsChanged = () => {
     window.dispatchEvent(new CustomEvent('youtube:subscriptions-changed', { detail: { source: 'route' } }));
 };
-
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${API}${path}`, {
-        ...init,
-        headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.detail || `Bridge вернул HTTP ${response.status}`);
-    return body as T;
-}
-
-const VIDEO_PAGE_SIZE = 2000;
-
-async function fetchYoutubeVideos(subscriptionId: number | null, limit = VIDEO_PAGE_SIZE, offset = 0) {
-    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-    if (subscriptionId !== null) params.set('subscription_id', String(subscriptionId));
-    return request<{ items: YoutubeVideoData[] }>(`/videos?${params.toString()}`);
-}
 
 function youtubeChannelUrl(subscription: YoutubeSubscription) {
     return subscription.external_id.startsWith('UC')
@@ -216,56 +196,6 @@ function sortYoutubeVideos(items: YoutubeSong[], sortBy: string, sortOrder: Sort
 }
 
 
-const YoutubeChannelForm = ({
-    onCancel,
-    onSubmit,
-}: {
-    onCancel: () => void;
-    onSubmit: (url: string, onProgress?: (message: string) => void) => Promise<boolean | string>;
-}) => {
-    const [url, setUrl] = useState('');
-    const [submitting, setSubmitting] = useState(false);
-    const [progress, setProgress] = useState('');
-    const [formError, setFormError] = useState('');
-
-    return (
-        <form onSubmit={async (event) => {
-            event.preventDefault();
-            if (!url.trim()) return;
-            setSubmitting(true);
-            setProgress('Ищу канал и подключаюсь к YouTube Data API…');
-            setFormError('');
-            try {
-                const result = await onSubmit(url.trim(), setProgress);
-                if (result === true) onCancel();
-                else if (typeof result === 'string') setFormError(result);
-                else setFormError('Не удалось подключить канал. Проверь ссылку и доступность YouTube.');
-            } finally {
-                setSubmitting(false);
-            }
-        }}>
-            <Stack>
-                <TextInput
-                    autoFocus
-                    label="Ссылка на канал YouTube или @handle"
-                    onChange={(event) => setUrl(event.currentTarget.value)}
-                    placeholder="https://www.youtube.com/@channel"
-                    required
-                    value={url}
-                />
-                {submitting && <Text size="sm">{progress || 'Ищу канал и подключаюсь к YouTube Data API…'}</Text>}
-                {formError && <Text c="red" size="sm">{formError}</Text>}
-                <Group justify="flex-end">
-                    <ModalButton onClick={onCancel} type="button" variant="subtle">Отмена</ModalButton>
-                    <ModalButton disabled={!url.trim() || submitting} loading={submitting} type="submit">
-                        Подключить канал
-                    </ModalButton>
-                </Group>
-            </Stack>
-        </form>
-    );
-};
-
 const YouTubeRoute = () => {
     const { subscriptionId: routeSubscriptionId } = useParams();
     const navigate = useNavigate();
@@ -286,7 +216,6 @@ const YouTubeRoute = () => {
     const [cacheSettings, setCacheSettings] = useState<YoutubeCacheSettings | null>(null);
     const cacheSettingsRef = useRef<YoutubeCacheSettings | null>(null);
     const cacheSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
-    const activeAddOperationRef = useRef<{ cancelRequested: boolean; subscriptionId?: number; created: boolean } | null>(null);
     const [cacheInfo, setCacheInfo] = useState<YoutubeCacheInfo | null>(null);
     const [collapsedChannelGroups, setCollapsedChannelGroups] = useState<Set<string>>(() => new Set());
     const { ref: categoryGroupsRef, width: categoryGroupsWidth } = useElementSize();
@@ -329,13 +258,11 @@ const YouTubeRoute = () => {
             return;
         }
         const path = isAllVideosRoute ? '/all-cover' : `/subscriptions/${selectedSubscription!.id}/cover`;
-        const response = await fetch(`${API}${path}`, {
+        await youtubeRequestRaw(path, {
             method: 'PUT',
             headers: { 'Content-Type': file.type },
             body: file,
         });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.detail || 'Не удалось загрузить обложку');
         if (isAllVideosRoute) await loadAllVideosCover();
         else await loadSubscriptions();
         notifyYoutubeSubscriptionsChanged();
@@ -345,9 +272,7 @@ const YouTubeRoute = () => {
     const resetChannelCover = useCallback(async () => {
         if (!selectedSubscription && !isAllVideosRoute) return;
         const path = isAllVideosRoute ? '/all-cover' : `/subscriptions/${selectedSubscription!.id}/cover`;
-        const response = await fetch(`${API}${path}`, { method: 'DELETE' });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.detail || 'Не удалось сбросить обложку');
+        await youtubeRequestRaw(path, { method: 'DELETE' });
         if (isAllVideosRoute) {
             setAllVideosCover(null);
             const thumbnails = videos.map((video) => video.thumbnail).filter((value): value is string => !!value);
@@ -364,19 +289,30 @@ const YouTubeRoute = () => {
         if (videoScopeRef.current !== scope) {
             videoScopeRef.current = scope;
             videoOffsetRef.current = 0;
+            // Clear the previous route's rows immediately so a late render can
+            // never momentarily mix the last channel with the newly selected one.
+            setVideos([]);
+            setHasMoreVideos(false);
         }
-        const previousOffset = videoOffsetRef.current;
-        const limit = Math.max(VIDEO_PAGE_SIZE, Math.min(previousOffset || VIDEO_PAGE_SIZE, 2000));
-        const result = await fetchYoutubeVideos(selectedSubscriptionId, limit, 0);
+        // Refresh only the pages that are already loaded. A background refresh must
+        // never fetch an arbitrary 2,000-row list just to update the visible table.
+        const targetCount = Math.max(YOUTUBE_VIDEO_PAGE_SIZE, videoOffsetRef.current);
+        const refreshed: YoutubeVideoData[] = [];
+        let offset = 0;
+        let lastPageSize = 0;
+        while (offset < targetCount) {
+            const page = await fetchYoutubeVideoPage(selectedSubscriptionId, YOUTUBE_VIDEO_PAGE_SIZE, offset);
+            if (activeVideoScopeRef.current !== scope) return;
+            refreshed.push(...page);
+            lastPageSize = page.length;
+            offset += page.length;
+            if (page.length < YOUTUBE_VIDEO_PAGE_SIZE) break;
+        }
         if (activeVideoScopeRef.current !== scope) return;
-        setVideos((current) => {
-            if (previousOffset <= limit) return result.items;
-            const refreshedIds = new Set(result.items.map((video) => video.id));
-            return [...result.items, ...current.filter((video) => !refreshedIds.has(video.id))];
-        });
-        videoOffsetRef.current = Math.max(previousOffset, result.items.length);
-        setHasMoreVideos(result.items.length === limit || previousOffset > limit);
-        setAllVideosRandomCover((current) => current || result.items.map((video) => video.thumbnail).filter((value): value is string => !!value)[0] || null);
+        setVideos(refreshed);
+        videoOffsetRef.current = refreshed.length;
+        setHasMoreVideos(lastPageSize === YOUTUBE_VIDEO_PAGE_SIZE);
+        setAllVideosRandomCover((current) => current || refreshed.find((video) => video.thumbnail)?.thumbnail || null);
     }, [routeSubscriptionId, selectedSubscriptionId]);
 
     const loadMoreVideos = useCallback(async () => {
@@ -384,14 +320,14 @@ const YouTubeRoute = () => {
         setLoadingMoreVideos(true);
         try {
             const scope = routeSubscriptionId ?? 'root';
-            const result = await fetchYoutubeVideos(selectedSubscriptionId, VIDEO_PAGE_SIZE, videoOffsetRef.current);
+            const page = await fetchYoutubeVideoPage(selectedSubscriptionId, YOUTUBE_VIDEO_PAGE_SIZE, videoOffsetRef.current);
             if (activeVideoScopeRef.current !== scope) return;
             setVideos((current) => {
                 const existing = new Set(current.map((video) => video.id));
-                return [...current, ...result.items.filter((video) => !existing.has(video.id))];
+                return [...current, ...page.filter((video) => !existing.has(video.id))];
             });
-            videoOffsetRef.current += result.items.length;
-            setHasMoreVideos(result.items.length === VIDEO_PAGE_SIZE);
+            videoOffsetRef.current += page.length;
+            setHasMoreVideos(page.length === YOUTUBE_VIDEO_PAGE_SIZE);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Не удалось загрузить следующую страницу видео');
             setHasMoreVideos(false);
@@ -440,107 +376,58 @@ const YouTubeRoute = () => {
         return () => window.removeEventListener('youtube:state-updated', handleStateUpdate);
     }, []);
     useEffect(() => {
-        const timer = window.setInterval(() => { void loadVideos().catch(() => undefined); }, 8000);
-        return () => window.clearInterval(timer);
-    }, [loadVideos]);
-
-    const addChannel = useCallback(async (url: string, reportProgress?: (message: string) => void): Promise<boolean | string> => {
+        const handleCacheStateUpdate = (event: Event) => {
+            const detail = (event as CustomEvent<{ video_id?: string; status?: string; cached?: boolean; file_size?: number; error?: string | null }>).detail;
+            if (!detail?.video_id) return;
+            setVideos((items) => items.map((item) => item.id === detail.video_id
+                ? { ...item, cache: { ...item.cache, status: detail.status ?? item.cache.status, cached: detail.cached ?? detail.status === 'ready', file_size: detail.file_size ?? item.cache.file_size, error: detail.error ?? null } }
+                : item));
+        };
+        window.addEventListener('youtube:cache-status-updated', handleCacheStateUpdate);
+        return () => window.removeEventListener('youtube:cache-status-updated', handleCacheStateUpdate);
+    }, []);
+    const addChannel = useCallback(async (
+        url: string,
+        reportProgress?: (message: string) => void,
+        signal?: AbortSignal,
+    ): Promise<boolean | string> => {
         setLoading(true);
         setError('');
-        const operation = { cancelRequested: false, created: false, subscriptionId: undefined as number | undefined };
-        activeAddOperationRef.current = operation;
-        reportProgress?.('Ищу канал и подключаюсь к YouTube Data API…');
         try {
-            const result = await request<{ subscription: YoutubeSubscription; already_exists?: boolean }>('/subscriptions', {
-                method: 'POST',
-                body: JSON.stringify({ url }),
-            });
-            if (result.already_exists) {
+            const result = await connectYoutubeChannel(url, { signal, onProgress: reportProgress });
+            if (result.alreadyExists) {
                 const message = `Канал «${result.subscription.title}» уже есть в списке подключённых.`;
                 reportProgress?.(message);
                 return message;
             }
-            const subscriptionId = result.subscription.id;
-            operation.subscriptionId = subscriptionId;
-            operation.created = true;
-            if (operation.cancelRequested) {
-                await request(`/subscriptions/${subscriptionId}`, { method: 'DELETE' }).catch(() => undefined);
-                await loadSubscriptions();
-                reportProgress?.('Подключение отменено.');
-                return false;
-            }
-            reportProgress?.('Канал найден. Получаю список публикаций…');
-            let polling = true;
-            const progressTimer = window.setInterval(() => {
-                if (!polling) return;
-                void request<{ message?: string; processed?: number; total?: number; done?: boolean }>(`/subscriptions/${subscriptionId}/progress`)
-                    .then((progress) => {
-                        if (!polling || !progress.message) return;
-                        const hasCount = /\d+\s*(?:из|\/)\s*\d+/i.test(progress.message);
-                        const count = progress.total && !hasCount ? ` (${progress.processed ?? 0}/${progress.total})` : '';
-                        reportProgress?.(`${progress.message}${count}`);
-                    })
-                    .catch(() => undefined);
-            }, 500);
-            let refresh: { added: number; updated?: number; shorts_skipped?: number; cancelled?: boolean };
-            try {
-                refresh = await request<{ added: number; updated?: number; shorts_skipped?: number; cancelled?: boolean }>(`/subscriptions/${subscriptionId}/refresh?all_videos=true`, { method: 'POST' });
-            } finally {
-                polling = false;
-                window.clearInterval(progressTimer);
-            }
-            if (operation.cancelRequested || refresh.cancelled) {
-                await request(`/subscriptions/${subscriptionId}`, { method: 'DELETE' }).catch(() => undefined);
-                await Promise.all([loadSubscriptions(), loadVideos()]);
-                reportProgress?.('Подключение отменено.');
-                return false;
-            }
-            await Promise.all([loadSubscriptions(), loadCacheSettings()]);
+            await Promise.all([loadSubscriptions(), loadCacheSettings(), loadVideos()]);
             notifyYoutubeSubscriptionsChanged();
             navigate(generatePath(AppRoute.YOUTUBE_DETAIL, { subscriptionId: String(result.subscription.id) }));
+            toast.success({ message: `Канал «${result.subscription.title}» подключён. Новых видео: ${result.refresh?.added ?? 0}.` });
             return true;
         } catch (e) {
-            if (operation.cancelRequested) {
-                if (operation.created && operation.subscriptionId) {
-                    await request(`/subscriptions/${operation.subscriptionId}`, { method: 'DELETE' }).catch(() => undefined);
-                    await loadSubscriptions().catch(() => undefined);
-                }
+            if (isYoutubeConnectCancelled(e)) {
+                reportProgress?.('Подключение отменено.');
                 return false;
             }
             const message = e instanceof Error ? e.message : 'Не удалось подключить канал';
             setError(message);
             return message;
         } finally {
-            if (activeAddOperationRef.current === operation) activeAddOperationRef.current = null;
             setLoading(false);
         }
     }, [loadCacheSettings, loadSubscriptions, loadVideos, navigate]);
 
-    const cancelAddChannel = useCallback(() => {
-        const operation = activeAddOperationRef.current;
-        if (operation) {
-            operation.cancelRequested = true;
-            if (operation.subscriptionId && operation.created) {
-                void request(`/subscriptions/${operation.subscriptionId}/cancel`, { method: 'POST' }).catch(() => undefined);
-            }
-        }
-        closeSharedModals();
-    }, []);
-
     const openAddChannelModal = useCallback(() => {
-        openModal({
-            children: <YoutubeChannelForm onCancel={cancelAddChannel} onSubmit={addChannel} />,
-            size: 'sm',
-            title: 'Подключить YouTube-канал',
-        });
-    }, [addChannel, cancelAddChannel]);
+        openYoutubeConnectChannelModal(addChannel);
+    }, [addChannel]);
 
     const refreshAllChannels = useCallback(async (full = false) => {
         setLoading(true);
         setError('');
         const progressToast = startYoutubeRefreshToast('/subscriptions/refresh-all/progress', full ? 'Полностью обновляю все YouTube-каналы' : 'Быстро обновляю YouTube-каналы', true);
         try {
-            const result = await request<{ checked: number; cancelled?: boolean; results: Array<{ added?: number; updated?: number; error?: string; cancelled?: boolean }> }>(`/subscriptions/refresh-all${full ? '?all_videos=true' : ''}`, { method: 'POST' });
+            const result = await refreshAllYoutubeChannels(full);
             const added = result.results.reduce((sum, item) => sum + (item.added || 0), 0);
             const updated = result.results.reduce((sum, item) => sum + (item.updated || 0), 0);
             videoOffsetRef.current += added;
@@ -567,7 +454,7 @@ const YouTubeRoute = () => {
         setError('');
         const progressToast = startYoutubeRefreshToast(`/subscriptions/${subscription.id}/progress`, `${full ? 'Полностью обновляю' : 'Быстро обновляю'} «${subscription.title}»`);
         try {
-            const result = await request<{ added: number; updated?: number; shorts_skipped?: number; cancelled?: boolean }>(`/subscriptions/${subscription.id}/refresh${full ? '?all_videos=true' : ''}`, { method: 'POST' });
+            const result = await refreshYoutubeChannel(subscription.id, full);
             videoOffsetRef.current += result.added;
             const summary = result.cancelled ? `Обновление «${subscription.title}» остановлено пользователем. Новых видео до остановки: ${result.added}; обновлено: ${result.updated ?? 0}.` : `«${subscription.title}»: новых видео — ${result.added}; обновлено — ${result.updated ?? 0}; Shorts пропущено — ${result.shorts_skipped ?? 0}.`;
             await Promise.all([loadSubscriptions(), loadVideos()]);
@@ -710,8 +597,7 @@ const YouTubeRoute = () => {
 
     const getChannelVideos = useCallback(async (item: YoutubeChannelListItem) => {
         const subscriptionId = item.youtubeSubscription?.id ?? null;
-        const result = await fetchYoutubeVideos(subscriptionId, 2000);
-        return result.items;
+        return fetchAllYoutubeVideos(subscriptionId);
     }, []);
 
     const playChannelList = useCallback(async (item: YoutubeChannelListItem, playType: Play = Play.NOW) => {

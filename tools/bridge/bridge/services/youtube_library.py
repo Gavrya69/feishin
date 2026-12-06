@@ -1166,7 +1166,18 @@ class YouTubeLibrary:
                 rows = db.execute("SELECT * FROM external_items WHERE provider='youtube' ORDER BY CASE WHEN published_at IS NULL THEN 1 ELSE 0 END, published_at DESC, first_seen_at DESC, external_id ASC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
             else:
                 rows = db.execute("SELECT * FROM external_items WHERE provider='youtube' AND subscription_id=? ORDER BY CASE WHEN published_at IS NULL THEN 1 ELSE 0 END, published_at DESC, first_seen_at DESC, external_id ASC LIMIT ? OFFSET ?", (subscription_id, limit, offset)).fetchall()
-            cache_rows = db.execute("SELECT video_id,status,file_size,error,file_path,metadata_json,duration_seconds,created_at FROM youtube_cache").fetchall()
+            item_ids = [str(row["external_id"]) for row in rows]
+            cache_rows = []
+            # SQLite builds commonly cap bound parameters at 999. Read cache
+            # metadata only for this page, not for every cached YouTube video.
+            for start in range(0, len(item_ids), 500):
+                batch = item_ids[start:start + 500]
+                placeholders = ",".join("?" for _ in batch)
+                if batch:
+                    cache_rows.extend(db.execute(
+                        f"SELECT video_id,status,file_size,error,file_path,metadata_json,duration_seconds,created_at FROM youtube_cache WHERE video_id IN ({placeholders})",
+                        batch,
+                    ).fetchall())
         cached = {}
         for cache_row in cache_rows:
             try:

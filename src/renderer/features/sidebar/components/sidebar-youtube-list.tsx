@@ -17,10 +17,11 @@ import { youtubeSongForVideo } from '/@/renderer/features/youtube/youtube-video-
 import { YoutubeInfoModal } from '/@/renderer/features/youtube/youtube-info-modal';
 import { useYoutubeCategories, YoutubeCategory, YOUTUBE_DISABLED_CATEGORY_IDS_KEY, YOUTUBE_GROUP_BY_CATEGORY_KEY } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
 import { startYoutubeRefreshToast } from '/@/renderer/features/youtube/api/youtube-refresh-progress';
+import { connectYoutubeChannel, fetchAllYoutubeVideos, isYoutubeConnectCancelled, refreshAllYoutubeChannels, refreshYoutubeChannel, youtubeRequest as request } from '/@/renderer/features/youtube/api/youtube-client';
+import { openYoutubeConnectChannelModal } from '/@/renderer/features/youtube/components/youtube-connect-channel-modal';
 import {
     YoutubeChannelListItem,
     YoutubeSubscription,
-    YoutubeVideoData,
     youtubeChannelToListItem,
 } from '/@/renderer/features/youtube/youtube-types';
 import { AppRoute } from '/@/renderer/router/routes';
@@ -35,16 +36,13 @@ import { Group } from '/@/shared/components/group/group';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
-import { TextInput } from '/@/shared/components/text-input/text-input';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
-import { ModalButton } from '/@/shared/components/modal/model-shared';
-import { closeAllModals, openModal } from '/@/shared/components/modal/modal';
+import { openModal } from '/@/shared/components/modal/modal';
 import { toast } from '/@/shared/components/toast/toast';
 import { LibraryItem } from '/@/shared/types/domain-types';
 import { DragOperation, DragTarget } from '/@/shared/types/drag-and-drop';
 import { Play } from '/@/shared/types/types';
 
-const API = 'http://127.0.0.1:8765/public/youtube';
 const BRIDGE_SERVER_ID = 'youtube-bridge';
 const SUBSCRIPTIONS_CHANGED_EVENT = 'youtube:subscriptions-changed';
 const MotionLink = motion.create(Link);
@@ -54,92 +52,11 @@ const YOUTUBE_SIDEBAR_COLLAPSED_GROUPS_KEY = 'youtube_sidebar_collapsed_category
 const YOUTUBE_GROUP_TRANSITION = { duration: 0.22, ease: 'easeInOut' } as const;
 
 type SubscriptionResponse = { subscriptions: YoutubeSubscription[] };
-type VideoResponse = { items: YoutubeVideoData[] };
-type RefreshAllResponse = {
-    checked: number;
-    cancelled?: boolean;
-    results: Array<{ added?: number; updated?: number; error?: string; cancelled?: boolean }>;
-};
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${API}${path}`, {
-        ...init,
-        headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-        throw new Error(body.detail || `Bridge вернул HTTP ${response.status}`);
-    }
-    return body as T;
-}
-
 const notifySubscriptionsChanged = () => {
     window.dispatchEvent(new CustomEvent(SUBSCRIPTIONS_CHANGED_EVENT, { detail: { source: 'sidebar' } }));
 };
 
-const loadVideoList = async (subscriptionId: number) => {
-    const params = new URLSearchParams({ limit: '2000', subscription_id: String(subscriptionId) });
-    const result = await request<VideoResponse>(`/videos?${params.toString()}`);
-    return result.items;
-};
-
-const YoutubeChannelForm = ({
-    onCancel,
-    onSubmit,
-}: {
-    onCancel: () => void;
-    onSubmit: (url: string, reportProgress?: (message: string) => void) => Promise<boolean>;
-}) => {
-    const [url, setUrl] = useState('');
-    const [submitting, setSubmitting] = useState(false);
-    const [formError, setFormError] = useState('');
-    const [progress, setProgress] = useState('');
-
-    return (
-        <form
-            onSubmit={async (event) => {
-                event.preventDefault();
-                if (!url.trim() || submitting) return;
-                setSubmitting(true);
-                setFormError('');
-                try {
-                    const succeeded = await onSubmit(url.trim(), setProgress);
-                    if (succeeded) onCancel();
-                    else setFormError('Не удалось подключить канал. Проверь ссылку и доступность YouTube.');
-                } finally {
-                    setSubmitting(false);
-                }
-            }}
-        >
-            <Stack>
-                <TextInput
-                    autoFocus
-                    label="Ссылка на канал YouTube или @handle"
-                    onChange={(event) => setUrl(event.currentTarget.value)}
-                    placeholder="https://www.youtube.com/@channel"
-                    required
-                    value={url}
-                />
-                {progress && <Text isMuted size="sm">{progress}</Text>}
-                {formError && <Text c="red" size="sm">{formError}</Text>}
-                <Group justify="flex-end">
-                    <ModalButton onClick={onCancel} type="button" variant="subtle">Отмена</ModalButton>
-                    <ModalButton disabled={!url.trim() || submitting} loading={submitting} type="submit">
-                        Подключить канал
-                    </ModalButton>
-                </Group>
-            </Stack>
-        </form>
-    );
-};
-
-const openConnectChannelModal = (onSubmit: (url: string, reportProgress?: (message: string) => void) => Promise<boolean>) => {
-    openModal({
-        children: <YoutubeChannelForm onCancel={() => closeAllModals()} onSubmit={onSubmit} />,
-        size: 'sm',
-        title: 'Подключить YouTube-канал',
-    });
-};
+const loadVideoList = (subscriptionId: number) => fetchAllYoutubeVideos(subscriptionId);
 
 const useYoutubeSidebarData = () => {
     const [subscriptions, setSubscriptions] = useState<YoutubeSubscription[]>([]);
@@ -175,7 +92,7 @@ const useYoutubeSidebarData = () => {
         setRefreshing(true);
         const progressToast = startYoutubeRefreshToast('/subscriptions/refresh-all/progress', full ? 'Полностью обновляю все YouTube-каналы' : 'Быстро обновляю YouTube-каналы', true);
         try {
-            const result = await request<RefreshAllResponse>(`/subscriptions/refresh-all${full ? '?all_videos=true' : ''}`, { method: 'POST' });
+            const result = await refreshAllYoutubeChannels(full);
             const added = result.results.reduce((sum, item) => sum + (item.added || 0), 0);
             const updated = result.results.reduce((sum, item) => sum + (item.updated || 0), 0);
             const failed = result.results.filter((item) => item.error).length;
@@ -192,41 +109,28 @@ const useYoutubeSidebarData = () => {
         }
     }, [reload]);
 
-    const connectChannel = useCallback(async (url: string, reportProgress?: (message: string) => void): Promise<boolean> => {
+    const connectChannel = useCallback(async (
+        url: string,
+        reportProgress?: (message: string) => void,
+        signal?: AbortSignal,
+    ): Promise<boolean | string> => {
         setLoading(true);
         try {
-            const result = await request<{ subscription: YoutubeSubscription }>('/subscriptions', {
-                method: 'POST',
-                body: JSON.stringify({ url }),
-            });
-            const subscriptionId = result.subscription.id;
-            reportProgress?.('Канал найден. Получаю список публикаций…');
-            let polling = true;
-            const progressTimer = window.setInterval(() => {
-                if (!polling) return;
-                void request<{ message?: string; processed?: number; total?: number }>(`/subscriptions/${subscriptionId}/progress`)
-                    .then((progress) => {
-                        if (!polling || !progress.message) return;
-                        const count = progress.total ? ` (${progress.processed ?? 0}/${progress.total})` : '';
-                        reportProgress?.(`${progress.message}${count}`);
-                    })
-                    .catch(() => undefined);
-            }, 700);
-            let refreshed: { added: number; updated?: number; shorts_skipped?: number };
-            try {
-                refreshed = await request<{ added: number; updated?: number; shorts_skipped?: number }>(`/subscriptions/${subscriptionId}/refresh?all_videos=true`, { method: 'POST' });
-            } finally {
-                polling = false;
-                window.clearInterval(progressTimer);
+            const result = await connectYoutubeChannel(url, { signal, onProgress: reportProgress });
+            if (result.alreadyExists) {
+                const message = `Канал «${result.subscription.title}» уже есть в списке подключённых.`;
+                reportProgress?.(message);
+                return message;
             }
-            reportProgress?.(`Готово. Новых видео: ${refreshed.added}; обновлено: ${refreshed.updated ?? 0}; Shorts пропущено: ${refreshed.shorts_skipped ?? 0}.`);
             await reload();
             notifySubscriptionsChanged();
-            toast.success({ message: `Канал «${result.subscription.title}» подключён. Новых видео: ${refreshed.added}.` });
+            toast.success({ message: `Канал «${result.subscription.title}» подключён. Новых видео: ${result.refresh?.added ?? 0}.` });
             return true;
         } catch (error) {
-            toast.error({ message: error instanceof Error ? error.message : 'Не удалось подключить канал' });
-            return false;
+            if (isYoutubeConnectCancelled(error)) return false;
+            const message = error instanceof Error ? error.message : 'Не удалось подключить канал';
+            toast.error({ message });
+            return message;
         } finally {
             setLoading(false);
         }
@@ -236,7 +140,7 @@ const useYoutubeSidebarData = () => {
         setRefreshing(true);
         const progressToast = startYoutubeRefreshToast(`/subscriptions/${subscription.id}/progress`, `${full ? 'Полностью обновляю' : 'Быстро обновляю'} «${subscription.title}»`);
         try {
-            const result = await request<{ added: number; updated?: number; shorts_skipped?: number }>(`/subscriptions/${subscription.id}/refresh${full ? '?all_videos=true' : ''}`, { method: 'POST' });
+            const result = await refreshYoutubeChannel(subscription.id, full);
             await reload();
             notifySubscriptionsChanged();
             progressToast.finish(`«${subscription.title}»: новых видео — ${result.added}; обновлено — ${result.updated ?? 0}; Shorts пропущено — ${result.shorts_skipped ?? 0}.`);
@@ -585,7 +489,7 @@ export const SidebarYoutubeList = () => {
         }
     }, [data, location.pathname, navigate, playChannel]);
 
-    const openConnectModal = () => openConnectChannelModal(data.connectChannel);
+    const openConnectModal = () => openYoutubeConnectChannelModal(data.connectChannel);
 
     return (
         <>
@@ -746,7 +650,7 @@ export const CollapsedSidebarYoutubeList = () => {
                     variant="subtle"
                 />
                 <YoutubeRefreshButton loading={data.refreshing} onQuickRefresh={() => void data.refreshAll(false)} onFullRefresh={() => void data.refreshAll(true)} size="xs" />
-                <ActionIcon icon="add" onClick={() => openConnectChannelModal(data.connectChannel)} size="xs" tooltip={{ label: 'Подключить канал' }} variant="subtle" />
+                <ActionIcon icon="add" onClick={() => openYoutubeConnectChannelModal(data.connectChannel)} size="xs" tooltip={{ label: 'Подключить канал' }} variant="subtle" />
                 <ActionIcon component={Link} icon="list" to={AppRoute.YOUTUBE} size="xs" tooltip={{ label: 'Просмотреть каналы' }} variant="subtle" />
             </Group>
             {isOpen && (groupByCategory ? (

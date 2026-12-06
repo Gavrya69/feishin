@@ -1,84 +1,162 @@
 import { toast } from '/@/shared/components/toast/toast';
-
-const API = 'http://127.0.0.1:8765/public/youtube';
-const activeCacheWatchers = new Set<string>();
+import { YOUTUBE_API_BASE, youtubeRequest as request } from '/@/renderer/features/youtube/api/youtube-client';
 
 type CacheStatus = {
+    video_id?: string;
     status: 'missing' | 'queued' | 'downloading' | 'ready' | 'error';
     cached?: boolean;
     title?: string;
+    file_size?: number;
     error?: string | null;
 };
 type CacheSettings = { show_cache_notifications?: boolean };
+type CacheStatusMap = { items: Record<string, CacheStatus> };
+type CacheWatch = {
+    promise: Promise<CacheStatus>;
+    resolve: (status: CacheStatus) => void;
+    reject: (error: Error) => void;
+    title?: string;
+    toastId: string | null;
+    showNotifications: boolean;
+    lastPublishedState: string;
+    startedAt: number;
+    startedDownload: boolean;
+};
 
-async function request<T extends object = CacheStatus>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${API}${path}`, {
-        ...init,
-        headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.detail || `Feishin Bridge вернул HTTP ${response.status}`);
-    return body as T;
+const activeCacheWatchers = new Map<string, CacheWatch>();
+let pollerPromise: Promise<void> | null = null;
+let cacheNotificationsEnabled = false;
+let lastSettingsCheck = 0;
+const wait = (milliseconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
+
+function publishStatus(videoId: string, status: CacheStatus) {
+    window.dispatchEvent(new CustomEvent('youtube:cache-status-updated', {
+        detail: {
+            video_id: videoId,
+            status: status.status,
+            cached: status.cached ?? status.status === 'ready',
+            file_size: status.file_size,
+            error: status.error ?? null,
+        },
+    }));
 }
 
-export async function watchYouTubeCache(videoId: string, title?: string): Promise<void> {
-    const id = videoId.replace(/^youtube-/, '');
-    if (activeCacheWatchers.has(id)) return;
-    activeCacheWatchers.add(id);
+function settleWatcher(videoId: string, entry: CacheWatch, status?: CacheStatus, error?: Error) {
+    if (activeCacheWatchers.get(videoId) !== entry) return;
+    activeCacheWatchers.delete(videoId);
+    if (entry.toastId) toast.hide(entry.toastId);
+    entry.toastId = null;
+    if (error) {
+        if (entry.showNotifications) toast.error({ message: error.message });
+        entry.reject(error);
+    } else if (status) {
+        if (entry.showNotifications && entry.startedDownload) toast.success({ message: `Аудио закэшировано: ${entry.title || status.title || videoId}` });
+        entry.resolve(status);
+    }
+}
 
-    let toastId: string | null = null;
-    try {
-        const settings = await request<CacheSettings>('/cache/settings').catch(() => null);
-        if (!settings?.show_cache_notifications) return;
+async function refreshCacheNotificationPreference(force = false) {
+    if (!force && Date.now() - lastSettingsCheck < 30_000) return;
+    lastSettingsCheck = Date.now();
+    const settings = await request<CacheSettings>('/cache/settings').catch(() => null);
+    if (settings) cacheNotificationsEnabled = !!settings.show_cache_notifications;
+    for (const entry of activeCacheWatchers.values()) entry.showNotifications = cacheNotificationsEnabled;
+}
 
-        let status = await request<CacheStatus>(`/cache/status/${encodeURIComponent(id)}`);
-        if (status.status === 'ready' && status.cached) return;
+async function runCacheStatusPoller() {
+    await refreshCacheNotificationPreference(true);
 
-        toastId = toast.info({ autoClose: false, message: `Кэширование аудио: ${title || status.title || id}` });
-        for (let attempt = 0; attempt < 3600; attempt += 1) {
-            await new Promise((resolve) => window.setTimeout(resolve, 1000));
-            status = await request<CacheStatus>(`/cache/status/${encodeURIComponent(id)}`);
-            if (status.status === 'ready' && status.cached) {
-                if (toastId) toast.hide(toastId);
-                toastId = null;
-                toast.success({ message: `Аудио закэшировано: ${title || status.title || id}` });
-                return;
-            }
-            if (status.status === 'error') {
-                throw new Error(status.error || `Не удалось загрузить ${title || id}`);
-            }
-            if (status.status === 'missing') {
-                throw new Error(`Загрузка не была запущена для ${title || id}`);
+    while (activeCacheWatchers.size > 0) {
+        await refreshCacheNotificationPreference();
+        // Scan every active watcher in bounded batches. Taking only the first
+        // 200 on every pass would starve later entries if a large batch were queued.
+        const ids = [...activeCacheWatchers.keys()];
+        for (let start = 0; start < ids.length; start += 200) {
+            const batchIds = ids.slice(start, start + 200);
+            try {
+                const params = new URLSearchParams({ video_ids: batchIds.join(',') });
+                const result = await request<CacheStatusMap>(`/cache/statuses?${params.toString()}`);
+                for (const id of batchIds) {
+                    const entry = activeCacheWatchers.get(id);
+                    if (!entry) continue;
+                    const status = result.items?.[id] ?? { video_id: id, status: 'missing' as const, cached: false };
+                    const signature = `${status.status}:${status.cached === true}:${status.file_size ?? 0}:${status.error ?? ''}`;
+                    if (signature !== entry.lastPublishedState) {
+                        entry.lastPublishedState = signature;
+                        publishStatus(id, status);
+                    }
+                    if (status.status === 'queued' || status.status === 'downloading') {
+                        entry.startedDownload = true;
+                        if (entry.showNotifications && !entry.toastId) {
+                            entry.toastId = toast.info({ autoClose: false, message: `Кэширование аудио: ${entry.title || status.title || id}` });
+                        }
+                    }
+                    if (status.status === 'ready' && status.cached) {
+                        settleWatcher(id, entry, status);
+                    } else if (status.status === 'error' || status.status === 'missing') {
+                        settleWatcher(id, entry, undefined, new Error(status.error || (status.status === 'missing'
+                            ? `Загрузка не была запущена для ${entry.title || id}`
+                            : `Не удалось загрузить ${entry.title || id}`)));
+                    } else if (Date.now() - entry.startedAt > 2 * 60 * 60 * 1000) {
+                        settleWatcher(id, entry, undefined, new Error(`Истекло время ожидания кэша: ${entry.title || id}`));
+                    }
+                }
+            } catch {
+                // Bridge may restart. Keep watchers alive and retry without flooding the log/UI.
             }
         }
-        if (toastId) toast.hide(toastId);
-        toastId = null;
-        toast.info({ message: `Загрузка аудио всё ещё выполняется: ${title || id}` });
-    } catch (error) {
-        if (toastId) toast.hide(toastId);
-        const message = error instanceof Error ? error.message : `Не удалось закэшировать ${title || id}`;
-        toast.error({ message });
-    } finally {
-        activeCacheWatchers.delete(id);
+        if (activeCacheWatchers.size > 0) await wait(2000);
+    }
+}
+
+function ensurePoller() {
+    if (pollerPromise) return;
+    pollerPromise = runCacheStatusPoller()
+        .catch(() => undefined)
+        .finally(() => {
+            pollerPromise = null;
+            if (activeCacheWatchers.size > 0) ensurePoller();
+        });
+}
+
+function getOrStartCacheWatcher(videoId: string, title?: string): Promise<CacheStatus> {
+    const existing = activeCacheWatchers.get(videoId);
+    if (existing) return existing.promise;
+
+    let resolve!: (status: CacheStatus) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<CacheStatus>((resolvePromise, rejectPromise) => {
+        resolve = resolvePromise;
+        reject = rejectPromise;
+    });
+    activeCacheWatchers.set(videoId, {
+        promise, resolve, reject, title, toastId: null, showNotifications: cacheNotificationsEnabled,
+        lastPublishedState: '', startedAt: Date.now(), startedDownload: false,
+    });
+    ensurePoller();
+    return promise;
+}
+
+/** Monitors cache state using one shared batch poller for all pending video IDs. */
+export async function watchYouTubeCache(videoId: string, title?: string): Promise<void> {
+    const id = videoId.replace(/^youtube-/, '');
+    try {
+        await getOrStartCacheWatcher(id, title);
+    } catch {
+        // Non-blocking watcher: the cache state event and optional toast carry the error.
     }
 }
 
 export async function ensureYouTubeAudio(videoId: string, title?: string): Promise<string> {
     const id = videoId.replace(/^youtube-/, '');
-    await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: id }) });
-    void watchYouTubeCache(id, title);
-
-    for (let attempt = 0; attempt < 3600; attempt += 1) {
-        const status = await request<CacheStatus>(`/cache/status/${encodeURIComponent(id)}`);
-        if (status.status === 'ready' && status.cached) return `${API}/cache/${id}/audio`;
-        if (status.status === 'error') throw new Error(status.error || `Не удалось загрузить YouTube-видео ${id}`);
-        await new Promise((resolve) => window.setTimeout(resolve, 1000));
-    }
-
-    throw new Error(`Истекло время ожидания кэша YouTube-видео ${id}`);
+    await enqueueYouTubeCache(id);
+    const status = await getOrStartCacheWatcher(id, title);
+    if (status.status !== 'ready' || !status.cached) throw new Error(status.error || `Не удалось закэшировать ${title || id}`);
+    return `${YOUTUBE_API_BASE}/cache/${id}/audio`;
 }
 
 export async function enqueueYouTubeCache(videoId: string): Promise<void> {
     const id = videoId.replace(/^youtube-/, '');
-    await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: id }) });
+    const result = await request<CacheStatus>('/cache', { method: 'POST', body: JSON.stringify({ video_id: id }) });
+    publishStatus(id, { ...result, video_id: id, status: result.status || 'queued' });
 }

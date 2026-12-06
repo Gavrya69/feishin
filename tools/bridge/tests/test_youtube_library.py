@@ -668,3 +668,39 @@ def test_refresh_all_rejects_overlap_with_manual_channel_refresh(tmp_path, monke
     release.set()
     worker.join(timeout=1)
     assert not worker.is_alive()
+
+
+def test_video_listing_pages_are_stable_and_include_only_page_cache_state(tmp_path, monkeypatch):
+    import json
+
+    library = make_library(tmp_path)
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", _fake_youtube_api)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    rows = [
+        ("abcdefghijk", "Newest", "2026-12-05T00:00:00+00:00"),
+        ("bcdefghijkl", "Middle", "2026-12-04T00:00:00+00:00"),
+        ("cdefghijklm", "Oldest", "2026-12-03T00:00:00+00:00"),
+    ]
+    with library._connect() as db:
+        for video_id, title, published_at in rows:
+            db.execute(
+                "INSERT INTO external_items(provider,external_id,subscription_id,title,metadata_json,published_at) VALUES('youtube',?,?,?,?,?)",
+                (video_id, subscription["id"], title, json.dumps({"channel_id": "UCabcdefghijk"}), published_at),
+            )
+        db.execute(
+            "INSERT INTO youtube_cache(video_id,title,status,file_size) VALUES(?,?,?,?)",
+            ("bcdefghijkl", "Middle", "ready", 1234),
+        )
+        db.execute(
+            "INSERT INTO youtube_cache(video_id,title,status,file_size) VALUES(?,?,?,?)",
+            ("cdefghijklm", "Oldest", "queued", 0),
+        )
+
+    page_one = library.list_items(subscription["id"], limit=2, offset=0)["items"]
+    page_two = library.list_items(subscription["id"], limit=2, offset=2)["items"]
+
+    assert [item["id"] for item in page_one] == ["abcdefghijk", "bcdefghijkl"]
+    assert [item["id"] for item in page_two] == ["cdefghijklm"]
+    assert page_one[1]["cache"]["cached"] is True
+    assert page_one[1]["cache"]["file_size"] == 1234
+    assert page_two[0]["cache"]["status"] == "queued"

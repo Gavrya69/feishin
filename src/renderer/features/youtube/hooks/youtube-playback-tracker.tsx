@@ -3,8 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
 import { usePlayerSong } from '/@/renderer/store';
 import type { QueueSong } from '/@/shared/types/domain-types';
-
-const API = 'http://127.0.0.1:8765/public/youtube';
+import { youtubeRequest as request } from '/@/renderer/features/youtube/api/youtube-client';
 const BRIDGE_SERVER_ID = 'youtube-bridge';
 
 type YoutubeTrack = QueueSong & {
@@ -20,13 +19,10 @@ type ActiveYoutubeTrack = {
 };
 
 async function updateVideoState(id: string, patch: Record<string, unknown>) {
-    const response = await fetch(`${API}/videos/${id}/state`, {
+    const result = await request<Record<string, unknown>>(`/videos/${id}/state`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
     });
-    if (!response.ok) throw new Error(`YouTube Bridge HTTP ${response.status}`);
-    const result = await response.json();
     window.dispatchEvent(new CustomEvent('youtube:state-updated', { detail: result }));
 }
 

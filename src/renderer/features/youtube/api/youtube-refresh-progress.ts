@@ -1,8 +1,7 @@
 import { createElement, type MouseEvent } from 'react';
 import { toast } from '/@/shared/components/toast/toast';
 import styles from '/@/shared/components/toast/toast.module.css';
-
-const API = 'http://127.0.0.1:8765/public/youtube';
+import { youtubeRequest as request } from '/@/renderer/features/youtube/api/youtube-client';
 
 type ProgressPayload = {
     stage?: string;
@@ -100,8 +99,7 @@ export const startYoutubeRefreshToast = (
         stopRequested = true;
         toast.update({ id, title, message: withStopButton('Отправляю запрос на остановку…', true, true, requestStop), loading: true, autoClose: false });
         try {
-            const response = await fetch(`${API}${cancelPath}`, { method: 'POST' });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            await request(cancelPath, { method: 'POST' });
             if (!active) return;
             toast.update({ id, title, message: withStopButton('Остановка запрошена. Завершаю текущий запрос…', true, true, requestStop), loading: true, autoClose: false });
         } catch {
@@ -124,9 +122,7 @@ export const startYoutubeRefreshToast = (
         if (!active || fetching) return;
         fetching = true;
         try {
-            const response = await fetch(`${API}${progressPath}`);
-            if (!response.ok) return;
-            const data = await response.json() as ProgressPayload;
+            const data = await request<ProgressPayload>(progressPath);
             if (!active) return;
             toast.update({
                 id,

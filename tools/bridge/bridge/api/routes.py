@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 import logging
 from pydantic import BaseModel, Field
 
@@ -423,10 +423,17 @@ def youtube_subscription_progress(subscription_id: int, settings: Settings = Dep
 
 
 @youtube_public.post("/subscriptions/{subscription_id}/refresh")
-def youtube_subscription_refresh(subscription_id: int, all_videos: bool = False, settings: Settings = Depends(get_settings)) -> dict:
+def youtube_subscription_refresh(
+    subscription_id: int,
+    all_videos: bool = False,
+    max_items: int | None = Query(default=None, ge=1, le=10000),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Refresh one channel; all_videos overrides the bounded max_items option."""
     library = _youtube_library(settings)
     try:
-        return library.refresh_subscription(subscription_id, max_items=0 if all_videos else None)
+        item_limit = 0 if all_videos else max_items
+        return library.refresh_subscription(subscription_id, max_items=item_limit)
     except YouTubeLibraryError as exc:
         message = str(exc)
         if "остановлено пользователем" in message.lower():
@@ -500,6 +507,38 @@ def youtube_cache_public_list(settings: Settings = Depends(get_settings)) -> dic
     cache = _youtube_cache(settings)
     cache.cleanup()
     return cache.list_items()
+
+
+@youtube_public.get("/cache/statuses")
+def youtube_cache_public_statuses(video_ids: str = Query(default=""), settings: Settings = Depends(get_settings)) -> dict:
+    """Return status only for explicitly requested IDs, for low-cost UI polling."""
+    from bridge.services.youtube_cache import validate_video_id
+
+    raw_ids = list(dict.fromkeys(part.strip() for part in video_ids.split(",") if part.strip()))
+    if len(raw_ids) > 200:
+        raise HTTPException(status_code=422, detail="За один запрос можно проверить не более 200 видео")
+    try:
+        ids = [validate_video_id(video_id) for video_id in raw_ids]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not ids:
+        return {"items": {}}
+
+    cache = _youtube_cache(settings)
+    result: dict[str, dict] = {video_id: {"video_id": video_id, "status": "missing", "cached": False} for video_id in ids}
+    with cache._connect() as db:
+        for start in range(0, len(ids), 150):
+            batch = ids[start:start + 150]
+            placeholders = ",".join("?" for _ in batch)
+            rows = db.execute(
+                f"SELECT video_id,status,file_size,created_at,last_used_at,error FROM youtube_cache WHERE video_id IN ({placeholders})",
+                batch,
+            ).fetchall()
+            for row in rows:
+                item = dict(row)
+                item["cached"] = item["status"] == "ready"
+                result[item["video_id"]] = item
+    return {"items": result}
 
 
 @youtube_public.get("/cache/status/{video_id}")

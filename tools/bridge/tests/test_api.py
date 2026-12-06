@@ -96,6 +96,16 @@ def test_public_youtube_api_is_origin_restricted(tmp_path: Path, monkeypatch):
         assert cache_status.status_code == 200
         assert cache_status.json()["status"] == "missing"
 
+        cache_statuses = client.get(
+            "/public/youtube/cache/statuses?video_ids=abcdefghijk,bcdefghijkl",
+            headers=origin,
+        )
+        assert cache_statuses.status_code == 200
+        assert cache_statuses.json()["items"]["abcdefghijk"]["status"] == "missing"
+        assert cache_statuses.json()["items"]["bcdefghijkl"]["cached"] is False
+        too_many_ids = ",".join(f"{index:011d}" for index in range(201))
+        assert client.get(f"/public/youtube/cache/statuses?video_ids={too_many_ids}", headers=origin).status_code == 422
+
         assert client.get(
             "/public/youtube/subscriptions", headers={"Origin": "http://malicious.example"}
         ).status_code == 403
@@ -138,6 +148,34 @@ def test_public_youtube_audio_endpoint_serves_cached_file(tmp_path: Path, monkey
         assert client.get(
             "/public/youtube/cache/abcdefghijk/audio", headers={"Origin": "http://malicious.example"}
         ).status_code == 403
+    finally:
+        client.close()
+        get_settings.cache_clear()
+
+
+def test_refresh_endpoint_passes_import_limit_to_service(tmp_path: Path, monkeypatch):
+    from bridge.api import routes
+
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+    calls: list[int | None] = []
+
+    class FakeLibrary:
+        def refresh_subscription(self, _subscription_id, max_items=None):
+            calls.append(max_items)
+            return {"added": 1, "updated": 2}
+
+    monkeypatch.setattr(routes, "_youtube_library", lambda _settings: FakeLibrary())
+    client = TestClient(create_app())
+    try:
+        headers = {"Origin": "http://127.0.0.1:9181"}
+        limited = client.post("/public/youtube/subscriptions/12/refresh?max_items=37", headers=headers)
+        assert limited.status_code == 200
+        assert limited.json() == {"added": 1, "updated": 2}
+        full = client.post("/public/youtube/subscriptions/12/refresh?all_videos=true&max_items=37", headers=headers)
+        assert full.status_code == 200
+        assert calls == [37, 0]
     finally:
         client.close()
         get_settings.cache_clear()

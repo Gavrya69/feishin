@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-
-const API = 'http://127.0.0.1:8765/public/youtube';
+import { youtubeRequest as request } from '/@/renderer/features/youtube/api/youtube-client';
 export const YOUTUBE_CATEGORIES_CHANGED_EVENT = 'youtube:categories-changed';
 export const YOUTUBE_GROUP_BY_CATEGORY_KEY = 'youtube_group_by_category';
 export const YOUTUBE_DISABLED_CATEGORY_IDS_KEY = 'youtube_disabled_category_ids';
@@ -11,16 +10,6 @@ export type YoutubeCategory = {
     sort_order: number;
     created_at?: string;
 };
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${API}${path}`, {
-        ...init,
-        headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.detail || `Bridge вернул HTTP ${response.status}`);
-    return body as T;
-}
 
 export const notifyYoutubeCategoriesChanged = () => {
     window.dispatchEvent(new CustomEvent(YOUTUBE_CATEGORIES_CHANGED_EVENT));

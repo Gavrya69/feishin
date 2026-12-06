@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
-import { enqueueYouTubeCache } from '/@/renderer/features/youtube/api/youtube-audio';
+import { enqueueYouTubeCache, watchYouTubeCache } from '/@/renderer/features/youtube/api/youtube-audio';
+import { youtubeRequest as request } from '/@/renderer/features/youtube/api/youtube-client';
 import { usePlayerStore } from '/@/renderer/store/player.store';
 
-const API = 'http://127.0.0.1:8765/public/youtube';
 
 export const YouTubeQueuePrefetch = () => {
     const prefetchCount = useRef(3);
@@ -14,9 +14,7 @@ export const YouTubeQueuePrefetch = () => {
         let cancelled = false;
         const loadSettings = async () => {
             try {
-                const response = await fetch(`${API}/cache/settings`, { cache: 'no-store' });
-                if (!response.ok) return;
-                const settings = await response.json();
+                const settings = await request<{ prefetch_count?: number }>('/cache/settings', { cache: 'no-store' });
                 if (!cancelled && Number.isInteger(settings.prefetch_count)) {
                     prefetchCount.current = Math.max(0, Math.min(10, settings.prefetch_count));
                 }
@@ -42,6 +40,7 @@ export const YouTubeQueuePrefetch = () => {
             if (song._serverId !== 'youtube-bridge' || inFlight.current.has(song.id)) return;
             inFlight.current.add(song.id);
             void enqueueYouTubeCache(song.id)
+                .then(() => watchYouTubeCache(song.id, song.title))
                 .catch(() => undefined)
                 .finally(() => inFlight.current.delete(song.id));
         });
