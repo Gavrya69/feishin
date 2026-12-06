@@ -165,6 +165,9 @@ class YouTubeCacheSettingsRequest(BaseModel):
     show_cache_notifications: bool | None = None
     import_video_limit: int | None = Field(default=None, ge=0, le=10000)
     quick_refresh_limit: int | None = Field(default=None, ge=1, le=10000)
+    auto_refresh_enabled: bool | None = None
+    auto_refresh_interval_hours: int | None = Field(default=None, ge=1, le=168)
+    auto_refresh_startup_delay_seconds: int | None = Field(default=None, ge=0, le=3600)
 
 
 class YouTubeCacheRequest(BaseModel):
@@ -188,11 +191,22 @@ def youtube_cache_settings(settings: Settings = Depends(get_settings)) -> dict:
     return _youtube_cache(settings).get_settings()
 
 
+def _notify_youtube_scheduler_settings_changed(request: Request) -> None:
+    """Wake the lifespan scheduler after an auto-refresh setting changes."""
+    loop = getattr(request.app.state, "youtube_scheduler_loop", None)
+    wakeup = getattr(request.app.state, "youtube_scheduler_wakeup", None)
+    if loop is not None and wakeup is not None and loop.is_running():
+        loop.call_soon_threadsafe(wakeup.set)
+
+
 @api.put("/youtube/cache/settings")
-def youtube_cache_settings_update(request: YouTubeCacheSettingsRequest, settings: Settings = Depends(get_settings)) -> dict:
+def youtube_cache_settings_update(request: Request, payload: YouTubeCacheSettingsRequest, settings: Settings = Depends(get_settings)) -> dict:
     try:
-        values = request.model_dump(exclude_none=True)
-        return _youtube_cache(settings).update_settings(values)
+        values = payload.model_dump(exclude_none=True)
+        result = _youtube_cache(settings).update_settings(values)
+        if set(values).intersection({"auto_refresh_enabled", "auto_refresh_interval_hours", "auto_refresh_startup_delay_seconds"}):
+            _notify_youtube_scheduler_settings_changed(request)
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -575,9 +589,13 @@ def youtube_cache_public_settings(settings: Settings = Depends(get_settings)) ->
 
 
 @youtube_public.put("/cache/settings")
-def youtube_cache_public_settings_update(request: YouTubeCacheSettingsRequest, settings: Settings = Depends(get_settings)) -> dict:
+def youtube_cache_public_settings_update(request: Request, payload: YouTubeCacheSettingsRequest, settings: Settings = Depends(get_settings)) -> dict:
     try:
-        return _youtube_cache(settings).update_settings(request.model_dump(exclude_none=True))
+        values = payload.model_dump(exclude_none=True)
+        result = _youtube_cache(settings).update_settings(values)
+        if set(values).intersection({"auto_refresh_enabled", "auto_refresh_interval_hours", "auto_refresh_startup_delay_seconds"}):
+            _notify_youtube_scheduler_settings_changed(request)
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

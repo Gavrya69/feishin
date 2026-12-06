@@ -4,6 +4,26 @@ $PidFile = Join-Path $BridgeRoot 'data\bridge.pid'
 $Python = Join-Path $BridgeRoot '.venv\Scripts\python.exe'
 $BaseUrl = 'http://127.0.0.1:8765'
 
+. (Join-Path $PSScriptRoot 'scripts\service-common.ps1')
+$WindowsService = Get-FeishinBridgeWindowsService
+if ($WindowsService -and -not (Test-FeishinBridgeServiceOwnership -BridgeRoot $BridgeRoot)) {
+    throw 'Служба FeishinBridge зарегистрирована из другой папки. Не буду управлять неизвестной службой.'
+}
+if ($WindowsService) {
+    try {
+        $Health = Invoke-RestMethod -Uri "$BaseUrl/health" -TimeoutSec 2
+        if ($WindowsService.Status -ne 'Running' -or $Health.status -ne 'ok') {
+            throw "Состояние службы: $($WindowsService.Status); health: $($Health.status)"
+        }
+        Write-Host "Feishin Bridge работает как Windows Service ($($WindowsService.Status)): $BaseUrl" -ForegroundColor Green
+        Write-Host "API: $BaseUrl/docs"
+        exit 0
+    } catch {
+        Write-Host "Служба FeishinBridge не готова. Состояние: $($WindowsService.Status). Проверь data\logs\bridge.log и data\logs\service." -ForegroundColor Red
+        exit 1
+    }
+}
+
 if (-not (Test-Path $PidFile)) {
     Write-Host 'Bridge не запущен через start.ps1.' -ForegroundColor Yellow
     exit 1

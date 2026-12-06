@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 
 import { ListConfigTable } from '/@/renderer/features/shared/components/list-config-menu';
@@ -24,6 +24,9 @@ export type YoutubeCacheSettings = {
     show_cache_notifications: boolean;
     import_video_limit: number;
     quick_refresh_limit: number;
+    auto_refresh_enabled: boolean;
+    auto_refresh_interval_hours: number;
+    auto_refresh_startup_delay_seconds: number;
 };
 
 export type YoutubeCacheInfo = { used_bytes: number; limit_bytes: number; items: Array<{ video_id: string; status: string }> };
@@ -57,26 +60,54 @@ const YoutubeCacheSettingsForm = ({
         retention_days: String(settings.retention_days),
         prefetch_count: String(settings.prefetch_count),
         max_cache_gb: String(settings.max_cache_gb),
+        auto_refresh_interval_hours: String(settings.auto_refresh_interval_hours),
+        auto_refresh_startup_delay_seconds: String(settings.auto_refresh_startup_delay_seconds),
     });
     const [clearing, setClearing] = useState(false);
     const [pending, setPending] = useState<Set<string>>(new Set());
-    const fields: Array<{ key: 'quick_refresh_limit' | 'import_video_limit' | 'retention_days' | 'prefetch_count' | 'max_cache_gb'; label: string; min: number; max: number }> = [
+    const pendingCounts = useRef<Map<string, number>>(new Map());
+    const saveQueue = useRef<Promise<void>>(Promise.resolve());
+    type NumericSettingKey =
+        | 'quick_refresh_limit'
+        | 'import_video_limit'
+        | 'retention_days'
+        | 'prefetch_count'
+        | 'max_cache_gb'
+        | 'auto_refresh_interval_hours'
+        | 'auto_refresh_startup_delay_seconds';
+    const fields: Array<{ key: NumericSettingKey; label: string; min: number; max: number; disabled?: boolean }> = [
         { key: 'quick_refresh_limit', label: 'Видео при мелком обновлении', min: 1, max: 10000 },
         { key: 'import_video_limit', label: 'Видео при добавлении (0 = все)', min: 0, max: 10000 },
         { key: 'retention_days', label: 'Срок хранения, дней', min: 1, max: 365 },
         { key: 'prefetch_count', label: 'Предзагрузка следующих элементов', min: 0, max: 10 },
         { key: 'max_cache_gb', label: 'Лимит кэша, ГБ', min: 1, max: 1000 },
     ];
+    const autoRefreshFields: Array<{ key: 'auto_refresh_interval_hours' | 'auto_refresh_startup_delay_seconds'; label: string; min: number; max: number }> = [
+        { key: 'auto_refresh_interval_hours', label: 'Интервал проверки, часов', min: 1, max: 168 },
+        { key: 'auto_refresh_startup_delay_seconds', label: 'Задержка после запуска Bridge, секунд', min: 0, max: 3600 },
+    ];
 
-    const saveField = async (key: keyof YoutubeCacheSettings, value: YoutubeCacheSettings[keyof YoutubeCacheSettings]) => {
+    const saveField = (key: keyof YoutubeCacheSettings, value: YoutubeCacheSettings[keyof YoutubeCacheSettings]) => {
+        pendingCounts.current.set(key, (pendingCounts.current.get(key) ?? 0) + 1);
         setPending((current) => new Set(current).add(key));
-        try {
-            await onSave({ [key]: value } as Partial<YoutubeCacheSettings>);
-        } catch (error) {
-            toast.error({ message: error instanceof Error ? error.message : 'Не удалось сохранить настройку кэша' });
-        } finally {
-            setPending((current) => { const next = new Set(current); next.delete(key); return next; });
-        }
+        // Cache settings are saved as partial patches. Serialize them so rapid
+        // keystrokes or toggles cannot race and overwrite a newer value.
+        saveQueue.current = saveQueue.current
+            .catch(() => undefined)
+            .then(() => onSave({ [key]: value } as Partial<YoutubeCacheSettings>))
+            .catch((error: unknown) => {
+                toast.error({ message: error instanceof Error ? error.message : 'Не удалось сохранить настройку кэша' });
+            })
+            .finally(() => {
+                const remaining = Math.max(0, (pendingCounts.current.get(key) ?? 1) - 1);
+                if (remaining > 0) {
+                    pendingCounts.current.set(key, remaining);
+                    return;
+                }
+                pendingCounts.current.delete(key);
+                setPending((current) => { const next = new Set(current); next.delete(key); return next; });
+            });
+        return saveQueue.current;
     };
 
     return (
@@ -123,6 +154,49 @@ const YoutubeCacheSettingsForm = ({
                 Показывать уведомления о кэшировании аудио
                 {pending.has('show_cache_notifications') && <Text isMuted size="xs">Сохранение…</Text>}
             </label>
+            <Stack gap="sm" style={{ border: '1px solid var(--theme-colors-border)', borderRadius: 'var(--theme-radius-md)', padding: '.9rem' }}>
+                <Group align="center" justify="space-between" wrap="nowrap">
+                    <Stack gap={2} style={{ minWidth: 0 }}>
+                        <Text fw={600} size="sm">Автоматическая проверка каналов</Text>
+                        <Text isMuted size="xs">Bridge периодически проверяет новые публикации и обновляет метаданные. Аудио при этом не скачивается.</Text>
+                    </Stack>
+                    <Switch
+                        checked={draft.auto_refresh_enabled}
+                        onChange={(event) => {
+                            const checked = event.currentTarget.checked;
+                            setDraft((current) => ({ ...current, auto_refresh_enabled: checked }));
+                            void saveField('auto_refresh_enabled', checked);
+                        }}
+                    />
+                </Group>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '1rem' }}>
+                    {autoRefreshFields.map((field) => (
+                        <label key={field.key} style={{ display: 'grid', gap: '.4rem', minWidth: 0, fontSize: '.875rem', color: 'var(--theme-colors-text-secondary)' }}>
+                            {field.label}
+                            <input
+                                disabled={!draft.auto_refresh_enabled}
+                                max={field.max}
+                                min={field.min}
+                                onBlur={() => setRawDraft((current) => ({ ...current, [field.key]: String(draft[field.key]) }))}
+                                onChange={(event) => {
+                                    const rawValue = event.currentTarget.value;
+                                    setRawDraft((current) => ({ ...current, [field.key]: rawValue }));
+                                    if (!rawValue.trim()) return;
+                                    const parsed = Number(rawValue);
+                                    if (!Number.isFinite(parsed)) return;
+                                    const value = Math.max(field.min, Math.min(field.max, Math.round(parsed)));
+                                    setDraft((current) => ({ ...current, [field.key]: value }));
+                                    void saveField(field.key, value);
+                                }}
+                                style={{ ...inputStyle, opacity: draft.auto_refresh_enabled ? 1 : 0.55 }}
+                                type="number"
+                                value={rawDraft[field.key]}
+                            />
+                        </label>
+                    ))}
+                </div>
+                <Text isMuted size="xs">Проверка запускается через указанное время после старта Bridge, затем повторяется с заданным интервалом. Для отключения регулярной проверки выключи переключатель выше.</Text>
+            </Stack>
             <Text isMuted size="sm">Папка кэша: <code>{settings.cache_dir}</code></Text>
             <Text isMuted size="sm">Занято: {((cacheInfo?.used_bytes || 0) / 1024 / 1024 / 1024).toFixed(2)} / {draft.max_cache_gb} ГБ. Кэш не подключается к Navidrome.</Text>
             <Text isMuted size="sm">Короткое обновление проверяет последние N видео; полное — все публикации канала. При первом подключении собираются все видео, если не задан отдельный лимит импорта.</Text>

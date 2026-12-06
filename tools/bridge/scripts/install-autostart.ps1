@@ -1,5 +1,8 @@
 ﻿$ErrorActionPreference = 'Stop'
 $BridgeRoot = Split-Path -Parent $PSScriptRoot
+if (Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue) {
+    throw 'FeishinBridge уже установлена как Windows Service. Не создаю параллельный VBS-автозапуск.'
+}
 $StartScript = Join-Path $BridgeRoot 'start.ps1'
 if (-not (Test-Path $StartScript)) {
     throw 'Не найден start.ps1 в папке Bridge.'

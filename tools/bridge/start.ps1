@@ -10,6 +10,32 @@ $PidFile = Join-Path $DataDir 'bridge.pid'
 $StdOutLog = Join-Path $LogDir 'console.out.log'
 $StdErrLog = Join-Path $LogDir 'console.err.log'
 
+# If installed as a Windows Service, control WinSW instead of starting a second user process.
+. (Join-Path $BridgeRoot 'scripts\service-common.ps1')
+$WindowsService = Get-FeishinBridgeWindowsService
+if ($WindowsService -and -not (Test-FeishinBridgeServiceOwnership -BridgeRoot $BridgeRoot)) {
+    throw 'Служба FeishinBridge зарегистрирована из другой папки. Не буду управлять неизвестной службой.'
+}
+if ($WindowsService) {
+    if ($WindowsService.Status -ne 'Running') {
+        Invoke-FeishinBridgeWrapper -BridgeRoot $BridgeRoot -Command 'start'
+    }
+    $Ready = $false
+    for ($Attempt = 0; $Attempt -lt 60; $Attempt++) {
+        try {
+            $Health = Invoke-RestMethod -Uri "http://${HostAddress}:$Port/health" -TimeoutSec 2
+            if ($Health.status -eq 'ok') { $Ready = $true; break }
+        } catch { }
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not $Ready) {
+        $State = (Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue).Status
+        throw "Служба FeishinBridge не ответила на health-check (состояние: $State). Проверь data\logs\bridge.log и data\logs\service."
+    }
+    Write-Host "Feishin Bridge работает как Windows Service: http://${HostAddress}:$Port" -ForegroundColor Green
+    exit 0
+}
+
 . (Join-Path $BridgeRoot 'scripts\prepare.ps1')
 $Python = Initialize-BridgeEnvironment -BridgeRoot $BridgeRoot
 if (-not $Python) { exit 0 }

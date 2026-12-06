@@ -29,6 +29,9 @@ DEFAULTS: dict[str, Any] = {
     "show_cache_notifications": True,
     "import_video_limit": 0,
     "quick_refresh_limit": 100,
+    "auto_refresh_enabled": True,
+    "auto_refresh_interval_hours": 6,
+    "auto_refresh_startup_delay_seconds": 30,
 }
 
 
@@ -79,6 +82,8 @@ class YouTubeCache:
         self.database_path = database_path
         self.settings = settings
         self._lock = threading.RLock()
+        # Serializes read-modify-write updates from concurrent API requests.
+        self._settings_lock = threading.RLock()
         self._jobs: dict[str, str] = {}
         self._active: dict[str, int] = {}
         self._download_queue: queue.Queue[str | None] = queue.Queue()
@@ -111,45 +116,59 @@ class YouTubeCache:
         return db
 
     def get_settings(self) -> dict[str, Any]:
-        with self._connect() as db:
-            row = db.execute("SELECT value FROM bridge_meta WHERE key='youtube_cache_settings'").fetchone()
-        result = dict(DEFAULTS)
-        if row:
-            try:
-                stored = json.loads(row[0])
-                if isinstance(stored, dict):
-                    result.update(stored)
-            except (TypeError, json.JSONDecodeError):
-                pass
-        return result
+        with self._settings_lock:
+            with self._connect() as db:
+                row = db.execute("SELECT value FROM bridge_meta WHERE key='youtube_cache_settings'").fetchone()
+            result = dict(DEFAULTS)
+            if row:
+                try:
+                    stored = json.loads(row[0])
+                    if isinstance(stored, dict):
+                        result.update(stored)
+                except (TypeError, json.JSONDecodeError):
+                    pass
+            return result
 
     def update_settings(self, values: dict[str, Any]) -> dict[str, Any]:
-        current = self.get_settings()
-        unknown = set(values) - set(DEFAULTS)
-        if unknown:
-            raise ValueError(f"Неизвестные настройки: {', '.join(sorted(unknown))}")
-        current.update(values)
-        if not isinstance(current["retention_days"], int) or not 1 <= current["retention_days"] <= 365:
-            raise ValueError("retention_days должен быть от 1 до 365")
-        if not isinstance(current["prefetch_count"], int) or not 0 <= current["prefetch_count"] <= 10:
-            raise ValueError("prefetch_count должен быть от 0 до 10")
-        if not isinstance(current["max_cache_gb"], (int, float)) or not 1 <= current["max_cache_gb"] <= 1000:
-            raise ValueError("max_cache_gb должен быть от 1 до 1000 ГБ")
-        if not isinstance(current["show_cache_notifications"], bool):
-            raise ValueError("show_cache_notifications должен быть булевым значением")
-        if not isinstance(current["import_video_limit"], int) or not 0 <= current["import_video_limit"] <= 10000:
-            raise ValueError("import_video_limit должен быть от 0 до 10000; 0 означает все видео")
-        if not isinstance(current["quick_refresh_limit"], int) or not 1 <= current["quick_refresh_limit"] <= 10000:
-            raise ValueError("quick_refresh_limit должен быть от 1 до 10000")
-        # Keep cache within Bridge's data directory; avoid arbitrary path deletion.
-        cache_dir = str(current["cache_dir"]).replace("\\", "/").strip(" /")
-        if cache_dir != "tools/bridge/data/cache/youtube":
-            raise ValueError("На этом этапе разрешён только стандартный путь кэша")
-        current["cache_dir"] = cache_dir
-        with self._connect() as db:
-            db.execute("INSERT OR REPLACE INTO bridge_meta(key,value) VALUES('youtube_cache_settings',?)", (json.dumps(current),))
+        # The API saves each control automatically. Without a lock, two quick
+        # PUT requests could both read the same old JSON and overwrite each
+        # other's unrelated setting changes.
+        with self._settings_lock:
+            current = self.get_settings()
+            unknown = set(values) - set(DEFAULTS)
+            if unknown:
+                raise ValueError(f"Неизвестные настройки: {', '.join(sorted(unknown))}")
+            current.update(values)
+            if not isinstance(current["retention_days"], int) or not 1 <= current["retention_days"] <= 365:
+                raise ValueError("retention_days должен быть от 1 до 365")
+            if not isinstance(current["prefetch_count"], int) or not 0 <= current["prefetch_count"] <= 10:
+                raise ValueError("prefetch_count должен быть от 0 до 10")
+            if not isinstance(current["max_cache_gb"], (int, float)) or not 1 <= current["max_cache_gb"] <= 1000:
+                raise ValueError("max_cache_gb должен быть от 1 до 1000 ГБ")
+            if not isinstance(current["show_cache_notifications"], bool):
+                raise ValueError("show_cache_notifications должен быть булевым значением")
+            if not isinstance(current["import_video_limit"], int) or not 0 <= current["import_video_limit"] <= 10000:
+                raise ValueError("import_video_limit должен быть от 0 до 10000; 0 означает все видео")
+            if not isinstance(current["quick_refresh_limit"], int) or not 1 <= current["quick_refresh_limit"] <= 10000:
+                raise ValueError("quick_refresh_limit должен быть от 1 до 10000")
+            if not isinstance(current["auto_refresh_enabled"], bool):
+                raise ValueError("auto_refresh_enabled должен быть булевым значением")
+            if not isinstance(current["auto_refresh_interval_hours"], int) or not 1 <= current["auto_refresh_interval_hours"] <= 168:
+                raise ValueError("auto_refresh_interval_hours должен быть от 1 до 168 часов")
+            if not isinstance(current["auto_refresh_startup_delay_seconds"], int) or not 0 <= current["auto_refresh_startup_delay_seconds"] <= 3600:
+                raise ValueError("auto_refresh_startup_delay_seconds должен быть от 0 до 3600 секунд")
+            # Keep cache within Bridge's data directory; avoid arbitrary path deletion.
+            cache_dir = str(current["cache_dir"]).replace("\\", "/").strip(" /")
+            if cache_dir != "tools/bridge/data/cache/youtube":
+                raise ValueError("На этом этапе разрешён только стандартный путь кэша")
+            current["cache_dir"] = cache_dir
+            with self._connect() as db:
+                db.execute("INSERT OR REPLACE INTO bridge_meta(key,value) VALUES('youtube_cache_settings',?)", (json.dumps(current),))
+
         self._ensure_cache_dir()
-        self.cleanup()
+        # A scheduler-only change must not trigger a filesystem scan of the audio cache.
+        if set(values).intersection({"retention_days", "max_cache_gb", "cache_dir"}):
+            self.cleanup()
         return current
 
     def _ensure_cache_dir(self) -> Path:

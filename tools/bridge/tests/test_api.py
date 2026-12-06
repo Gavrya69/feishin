@@ -235,3 +235,76 @@ def test_bridge_shutdown_endpoint_requires_token_and_requests_graceful_stop(tmp_
         client.close()
         runtime.register_shutdown_callback(None)
         get_settings.cache_clear()
+
+
+def test_auto_refresh_settings_are_saved_and_wake_scheduler(tmp_path: Path, monkeypatch):
+    import threading
+
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+    headers = {"Origin": "http://127.0.0.1:9181"}
+    app = create_app()
+    with TestClient(app) as client:
+        defaults = client.get("/public/youtube/cache/settings", headers=headers)
+        assert defaults.status_code == 200
+        assert defaults.json()["auto_refresh_enabled"] is True
+        assert defaults.json()["auto_refresh_interval_hours"] == 6
+        assert defaults.json()["auto_refresh_startup_delay_seconds"] == 30
+
+        response = client.put(
+            "/public/youtube/cache/settings",
+            headers=headers,
+            json={
+                "auto_refresh_enabled": False,
+                "auto_refresh_interval_hours": 12,
+                "auto_refresh_startup_delay_seconds": 120,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["auto_refresh_enabled"] is False
+        assert response.json()["auto_refresh_interval_hours"] == 12
+        assert response.json()["auto_refresh_startup_delay_seconds"] == 120
+
+        persisted = client.get("/public/youtube/cache/settings", headers=headers).json()
+        assert persisted["auto_refresh_interval_hours"] == 12
+
+        invalid = client.put(
+            "/public/youtube/cache/settings",
+            headers=headers,
+            json={"auto_refresh_interval_hours": 0},
+        )
+        assert invalid.status_code == 422
+    get_settings.cache_clear()
+
+
+def test_auto_refresh_scheduler_reacts_to_live_settings_change(tmp_path: Path, monkeypatch):
+    import threading
+
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+    called = threading.Event()
+
+    class FakeLibrary:
+        def refresh_all(self, *, scheduled=False):
+            assert scheduled is True
+            called.set()
+            return {"checked": 0, "cancelled": False, "results": []}
+
+        def request_cancel_refresh(self):
+            return {"requested": False}
+
+    monkeypatch.setattr("bridge.main._youtube_library", lambda _settings: FakeLibrary())
+    app = create_app()
+    try:
+        with TestClient(app) as client:
+            response = client.put(
+                "/public/youtube/cache/settings",
+                headers={"Origin": "http://127.0.0.1:9181"},
+                json={"auto_refresh_startup_delay_seconds": 0},
+            )
+            assert response.status_code == 200
+            assert called.wait(timeout=2), "scheduler did not apply the new startup delay"
+    finally:
+        get_settings.cache_clear()

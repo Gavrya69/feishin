@@ -1,4 +1,4 @@
-.env
+﻿.env
 .venv/
 __pycache__/
 .pytest_cache/
@@ -8,3 +8,6 @@ data/
 
 # Optional yt-dlp cookies (keep private)
 cookies.txt
+
+# Local WinSW wrapper copied from the installed Caddy/Feishin service
+FeishinBridge.exe

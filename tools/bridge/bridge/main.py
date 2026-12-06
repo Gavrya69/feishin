@@ -57,40 +57,99 @@ async def lifespan(app: FastAPI):
     logger.info("Bridge startup complete; YouTube cache worker ready")
 
     refresh_stop = asyncio.Event()
+    scheduler_wakeup = asyncio.Event()
+    app.state.youtube_scheduler_wakeup = scheduler_wakeup
+    app.state.youtube_scheduler_loop = asyncio.get_running_loop()
 
-    async def wait_or_stop(seconds: float) -> bool:
-        """Return True when shutdown was requested, False when the delay elapsed."""
+    async def wait_for_scheduler_wakeup(timeout: float | None) -> bool:
+        """Wait for a settings change or timeout. Return True when settings changed."""
+        if timeout is None:
+            await scheduler_wakeup.wait()
+            scheduler_wakeup.clear()
+            return True
+        if timeout <= 0:
+            if scheduler_wakeup.is_set():
+                scheduler_wakeup.clear()
+                return True
+            return False
         try:
-            await asyncio.wait_for(refresh_stop.wait(), timeout=seconds)
+            await asyncio.wait_for(scheduler_wakeup.wait(), timeout=max(0.0, timeout))
+            scheduler_wakeup.clear()
             return True
         except asyncio.TimeoutError:
-            return refresh_stop.is_set()
+            # Preserve a wake-up arriving at the timeout boundary.
+            if scheduler_wakeup.is_set():
+                scheduler_wakeup.clear()
+                return True
+            return False
 
     async def refresh_youtube_channels() -> None:
-        # Give the UI and user-triggered operations time to start before the first
-        # automatic pass. Scheduled work never competes with an active manual task.
-        logger.info("Scheduled YouTube refresh will first run in 30 seconds")
-        if await wait_or_stop(30):
-            return
+        loop = asyncio.get_running_loop()
+        first_pass_pending = True
+        previous_signature: tuple[int, int] | None = None
+        next_run_at: float | None = None
+
         while not refresh_stop.is_set():
-            retry_delay = 6 * 60 * 60
+            cache_settings = cache.get_settings()
+            if not cache_settings.get("auto_refresh_enabled", True):
+                if next_run_at is not None:
+                    logger.info("Automatic YouTube channel checking is disabled in cache settings")
+                next_run_at = None
+                previous_signature = None
+                await wait_for_scheduler_wakeup(None)
+                continue
+
+            interval_hours = int(cache_settings.get("auto_refresh_interval_hours", 6))
+            startup_delay = int(cache_settings.get("auto_refresh_startup_delay_seconds", 30))
+            signature = (interval_hours, startup_delay)
+
+            if next_run_at is None:
+                next_run_at = loop.time() + startup_delay
+                logger.info(
+                    "Scheduled YouTube refresh enabled: first check in %s seconds; interval=%s hours",
+                    startup_delay,
+                    interval_hours,
+                )
+            elif signature != previous_signature:
+                delay = startup_delay if first_pass_pending else interval_hours * 60 * 60
+                next_run_at = loop.time() + delay
+                logger.info(
+                    "Automatic YouTube check settings changed: next check in %s seconds; interval=%s hours",
+                    delay,
+                    interval_hours,
+                )
+
+            previous_signature = signature
+            remaining = max(0.0, next_run_at - loop.time())
+            if await wait_for_scheduler_wakeup(remaining):
+                if refresh_stop.is_set():
+                    break
+                continue
+            if refresh_stop.is_set():
+                break
+
+            retry_delay = 5 * 60
             try:
                 logger.info("Starting scheduled YouTube channel refresh")
                 result = await asyncio.to_thread(library.refresh_all, scheduled=True)
                 if result.get("skipped"):
                     logger.info("Scheduled YouTube refresh skipped because another refresh is active; retry in 5 minutes")
-                    retry_delay = 5 * 60
-                elif result["checked"]:
+                elif result.get("cancelled"):
+                    logger.info("Scheduled YouTube channel refresh was cancelled")
+                elif result.get("checked"):
                     logger.info(
                         "Scheduled YouTube refresh finished: checked=%s cancelled=%s",
                         result["checked"], result.get("cancelled", False),
                     )
-                elif result.get("cancelled"):
-                    logger.info("Scheduled YouTube channel refresh was cancelled")
+                else:
+                    logger.info("Scheduled YouTube refresh finished; no enabled subscriptions needed checking")
+                first_pass_pending = False
+                if not result.get("skipped") and not result.get("cancelled"):
+                    retry_delay = interval_hours * 60 * 60
             except Exception:
-                logger.exception("Automatic YouTube channel refresh failed")
-            if await wait_or_stop(retry_delay):
-                break
+                logger.exception("Automatic YouTube channel refresh failed; retry in 5 minutes")
+
+            next_run_at = loop.time() + retry_delay
 
     refresh_task = asyncio.create_task(refresh_youtube_channels(), name="youtube-scheduled-refresh")
     try:
@@ -98,6 +157,7 @@ async def lifespan(app: FastAPI):
     finally:
         logger.info("Bridge shutdown requested")
         refresh_stop.set()
+        scheduler_wakeup.set()
         try:
             library.request_cancel_refresh()
         except Exception:
@@ -115,6 +175,8 @@ async def lifespan(app: FastAPI):
             pass
         cache.shutdown(timeout=10)
         logger.info("Feishin Bridge stopped")
+        app.state.youtube_scheduler_wakeup = None
+        app.state.youtube_scheduler_loop = None
         for handler in list(bridge_logger.handlers):
             if isinstance(handler, RotatingFileHandler):
                 handler.flush()

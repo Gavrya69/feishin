@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<service>
+  <id>FeishinBridge</id>
+  <name>Feishin Bridge</name>
+  <description>Local companion service for Feishin: YouTube metadata, audio cache, Syncthing status and tag tools.</description>
+  <executable>%BASE%\.venv\Scripts\python.exe</executable>
+  <startarguments>-m bridge.runner</startarguments>
+  <stopexecutable>%BASE%\.venv\Scripts\python.exe</stopexecutable>
+  <stoparguments>-m bridge.service_stop</stoparguments>
+  <workingdirectory>%BASE%</workingdirectory>
+  <startmode>Automatic</startmode>
+  <stoptimeout>70 sec</stoptimeout>
+  <resetfailure>1 hour</resetfailure>
+  <onfailure action="restart" delay="5 sec" />
+  <onfailure action="restart" delay="15 sec" />
+  <onfailure action="restart" delay="60 sec" />
+  <logpath>%BASE%\data\logs\service</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>5120</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+  <env name="PYTHONUNBUFFERED" value="1" />
+  <env name="PYTHONPATH" value="%BASE%" />
+</service>

@@ -3,6 +3,28 @@ $BridgeRoot = $PSScriptRoot
 $PidFile = Join-Path $BridgeRoot 'data\bridge.pid'
 $Python = Join-Path $BridgeRoot '.venv\Scripts\python.exe'
 
+. (Join-Path $BridgeRoot 'scripts\service-common.ps1')
+$WindowsService = Get-FeishinBridgeWindowsService
+if ($WindowsService -and -not (Test-FeishinBridgeServiceOwnership -BridgeRoot $BridgeRoot)) {
+    throw 'Служба FeishinBridge зарегистрирована из другой папки. Не буду управлять неизвестной службой.'
+}
+if ($WindowsService) {
+    if ($WindowsService.Status -ne 'Stopped') {
+        Invoke-FeishinBridgeWrapper -BridgeRoot $BridgeRoot -Command 'stop'
+        for ($Attempt = 0; $Attempt -lt 280; $Attempt++) {
+            $CurrentService = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+            if (-not $CurrentService -or $CurrentService.Status -eq 'Stopped') { break }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    $FinalService = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+    if ($FinalService -and $FinalService.Status -ne 'Stopped') {
+        throw "Служба FeishinBridge не остановилась. Текущее состояние: $($FinalService.Status)."
+    }
+    Write-Host 'Служба FeishinBridge остановлена.' -ForegroundColor Green
+    exit 0
+}
+
 if (-not (Test-Path $PidFile)) {
     Write-Host 'PID-файл Bridge не найден. Управляемый экземпляр не запущен.' -ForegroundColor Yellow
     Write-Host 'Если сервис запущен через run.ps1, останови его сочетанием Ctrl+C в том окне.'

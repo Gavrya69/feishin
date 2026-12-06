@@ -262,3 +262,69 @@ def test_download_command_is_terminated_when_bridge_shuts_down(tmp_path, monkeyp
     assert len(exceptions) == 1 and isinstance(exceptions[0], CacheInterrupted)
     cache._shutdown_event.clear()
 
+
+
+def test_auto_refresh_settings_defaults_and_validation(tmp_path):
+    cache = make_cache(tmp_path)
+    settings = cache.get_settings()
+    assert settings["auto_refresh_enabled"] is True
+    assert settings["auto_refresh_interval_hours"] == 6
+    assert settings["auto_refresh_startup_delay_seconds"] == 30
+
+    updated = cache.update_settings({
+        "auto_refresh_enabled": False,
+        "auto_refresh_interval_hours": 12,
+        "auto_refresh_startup_delay_seconds": 90,
+    })
+    assert updated["auto_refresh_enabled"] is False
+    assert updated["auto_refresh_interval_hours"] == 12
+    assert updated["auto_refresh_startup_delay_seconds"] == 90
+    assert cache.get_settings()["auto_refresh_interval_hours"] == 12
+
+    with pytest.raises(ValueError, match="auto_refresh_interval_hours"):
+        cache.update_settings({"auto_refresh_interval_hours": 0})
+    with pytest.raises(ValueError, match="auto_refresh_startup_delay_seconds"):
+        cache.update_settings({"auto_refresh_startup_delay_seconds": 3601})
+
+
+def test_scheduler_only_settings_updates_do_not_run_cache_cleanup(tmp_path, monkeypatch):
+    cache = make_cache(tmp_path)
+    calls = []
+    monkeypatch.setattr(cache, "cleanup", lambda: calls.append("cleanup"))
+
+    cache.update_settings({"auto_refresh_interval_hours": 8})
+    cache.update_settings({"auto_refresh_enabled": False})
+
+    assert calls == []
+
+    cache.update_settings({"retention_days": 10})
+    assert calls == ["cleanup"]
+
+
+def test_concurrent_partial_cache_setting_updates_are_not_lost(tmp_path):
+    import threading
+
+    cache = make_cache(tmp_path)
+    barrier = threading.Barrier(3)
+    errors = []
+
+    def update(patch):
+        try:
+            barrier.wait(timeout=2)
+            cache.update_settings(patch)
+        except Exception as exc:  # pragma: no cover - asserted below
+            errors.append(exc)
+
+    first = threading.Thread(target=update, args=({"auto_refresh_interval_hours": 12},))
+    second = threading.Thread(target=update, args=({"retention_days": 21},))
+    first.start()
+    second.start()
+    barrier.wait(timeout=2)
+    first.join(timeout=3)
+    second.join(timeout=3)
+
+    assert not first.is_alive() and not second.is_alive()
+    assert errors == []
+    settings = cache.get_settings()
+    assert settings["auto_refresh_interval_hours"] == 12
+    assert settings["retention_days"] == 21
