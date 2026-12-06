@@ -161,10 +161,10 @@ const Config = ({
                     <Stack>
                         {displayTypeSelector}
                         {general}
-                        {customGeneralContent}
                     </Stack>
                 </Fieldset>
             )}
+            {customGeneralContent && <Fieldset p="md">{customGeneralContent}</Fieldset>}
             {columns && <Fieldset p="md">{columns}</Fieldset>}
         </Stack>
     );

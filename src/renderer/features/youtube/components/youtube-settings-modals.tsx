@@ -1,8 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import clsx from 'clsx';
 
 import { ListConfigTable } from '/@/renderer/features/shared/components/list-config-menu';
-import { Divider } from '/@/shared/components/divider/divider';
 import { Switch } from '/@/shared/components/switch/switch';
+import { ActionIcon, ActionIconGroup } from '/@/shared/components/action-icon/action-icon';
+import { Checkbox } from '/@/shared/components/checkbox/checkbox';
+import tableConfigStyles from '/@/renderer/features/shared/components/table-config.module.css';
+import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
 import { closeAllModals, openModal } from '/@/shared/components/modal/modal';
 import { ModalButton } from '/@/shared/components/modal/model-shared';
 import { TextInput } from '/@/shared/components/text-input/text-input';
@@ -10,7 +14,7 @@ import { Stack } from '/@/shared/components/stack/stack';
 import { Group } from '/@/shared/components/group/group';
 import { Text } from '/@/shared/components/text/text';
 import { toast } from '/@/shared/components/toast/toast';
-import type { YoutubeCategory } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
+import { YOUTUBE_DISABLED_CATEGORY_IDS_KEY, type YoutubeCategory } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
 
 export type YoutubeCacheSettings = {
     retention_days: number;
@@ -174,16 +178,25 @@ export const YoutubeGroupingConfigPanel = ({
     const [name, setName] = useState('');
     const [busy, setBusy] = useState(false);
     const [draggedId, setDraggedId] = useState<number | null>(null);
+    const [dragOver, setDragOver] = useState<{ id: number; edge: 'top' | 'bottom' } | null>(null);
     const [groupingEnabled, setGroupingEnabled] = useState(isGrouped);
+    const [disabledCategoryIds, setDisabledCategoryIds] = useLocalStorage<number[]>({
+        defaultValue: [],
+        key: YOUTUBE_DISABLED_CATEGORY_IDS_KEY,
+    });
 
-    const move = async (fromId: number, toId: number) => {
+    useEffect(() => setItems(initialCategories), [initialCategories]);
+    useEffect(() => setGroupingEnabled(isGrouped), [isGrouped]);
+
+    const move = async (fromId: number, toId: number, edge: 'top' | 'bottom' = 'top') => {
         if (fromId === toId || busy) return;
         const from = items.findIndex((item) => item.id === fromId);
-        const to = items.findIndex((item) => item.id === toId);
-        if (from < 0 || to < 0) return;
+        if (from < 0 || !items.some((item) => item.id === toId)) return;
         const next = [...items];
         const [moved] = next.splice(from, 1);
-        next.splice(to, 0, moved);
+        const target = next.findIndex((item) => item.id === toId);
+        if (target < 0) return;
+        next.splice(target + (edge === 'bottom' ? 1 : 0), 0, moved);
         setItems(next);
         try {
             setBusy(true);
@@ -192,11 +205,14 @@ export const YoutubeGroupingConfigPanel = ({
         } catch (error) {
             setItems(items);
             toast.error({ message: error instanceof Error ? error.message : 'Не удалось изменить порядок категорий' });
-        } finally { setBusy(false); }
+        } finally {
+            setBusy(false);
+        }
     };
 
     return (
-        <Stack gap="sm">
+        <Stack gap="md">
+            <Text fw={600} size="sm">Группировка каналов</Text>
             <ListConfigTable options={[
                 {
                     component: <Switch checked={groupingEnabled} onChange={(event) => {
@@ -204,15 +220,14 @@ export const YoutubeGroupingConfigPanel = ({
                         setGroupingEnabled(next);
                         onGroupingChange(next);
                     }} />,
-                    description: 'Показывать каналы отдельными сворачиваемыми группами в списке.',
+                    description: 'Группировать каналы по категориям в списке каналов и на боковой панели.',
                     id: 'youtube-category-grouping',
-                    label: 'Группировка по категориям',
+                    label: 'Включить группировку',
                 },
             ]} />
-            <Divider />
             <Group align="center" justify="space-between" wrap="wrap">
-                <Text fw={600} size="sm">Категории каналов</Text>
-                <Text isMuted size="xs">Перетаскивай строки, чтобы менять порядок.</Text>
+                <Text fw={600} size="sm">Категории</Text>
+                <Text isMuted size="xs">Перетащи строку или используй стрелки, чтобы изменить порядок.</Text>
             </Group>
             <form onSubmit={async (event) => {
                 event.preventDefault();
@@ -225,36 +240,98 @@ export const YoutubeGroupingConfigPanel = ({
                     setName('');
                 } catch (error) {
                     toast.error({ message: error instanceof Error ? error.message : 'Не удалось создать категорию' });
-                } finally { setBusy(false); }
+                } finally {
+                    setBusy(false);
+                }
             }}>
                 <Group align="end" gap="sm" wrap="nowrap">
                     <div style={{ flex: 1, minWidth: 0 }}><TextInput label="Новая категория" maxLength={80} onChange={(event) => setName(event.currentTarget.value)} placeholder="Например, Nightcore" value={name} /></div>
                     <ModalButton disabled={!name.trim() || busy} loading={busy} type="submit">Добавить</ModalButton>
                 </Group>
             </form>
-            <Text isMuted size="xs">Удаление категории не удаляет каналы: они останутся без категории.</Text>
+            <Text isMuted size="xs">Сними галочку, чтобы временно убрать категорию из группировки. Её каналы останутся в разделе «Без категории». Удаление категории не удаляет каналы.</Text>
             <Stack gap="xs">
                 {items.map((category, index) => (
                     <div
-                        draggable={!busy}
+                        className={clsx(tableConfigStyles.item, {
+                            [tableConfigStyles.draggedOverBottom]: dragOver?.id === category.id && dragOver.edge === 'bottom',
+                            [tableConfigStyles.draggedOverTop]: dragOver?.id === category.id && dragOver.edge === 'top',
+                            [tableConfigStyles.dragging]: draggedId === category.id,
+                        })}
                         key={category.id}
-                        onDragEnd={() => setDraggedId(null)}
-                        onDragOver={(event) => event.preventDefault()}
-                        onDragStart={(event) => { setDraggedId(category.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(category.id)); }}
-                        onDrop={(event) => { event.preventDefault(); const sourceId = Number(event.dataTransfer.getData('text/plain')) || draggedId; if (sourceId) void move(sourceId, category.id); setDraggedId(null); }}
-                        style={{ display: 'flex', alignItems: 'center', gap: '.6rem', padding: '.45rem .6rem', border: '1px solid var(--theme-colors-border)', borderRadius: 'var(--theme-radius-md)', background: draggedId === category.id ? 'var(--theme-colors-surface)' : 'transparent', opacity: busy ? .65 : 1, cursor: busy ? 'default' : 'grab' }}
+                        onDragOver={(event) => {
+                            if (draggedId === null || draggedId === category.id) return;
+                            event.preventDefault();
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            const edge = event.clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
+                            setDragOver({ id: category.id, edge });
+                        }}
+                        onDragLeave={() => setDragOver((current) => current?.id === category.id ? null : current)}
+                        onDrop={(event) => {
+                            event.preventDefault();
+                            const sourceId = Number(event.dataTransfer.getData('text/plain')) || draggedId;
+                            const edge = dragOver?.id === category.id ? dragOver.edge : 'top';
+                            if (sourceId !== null) void move(sourceId, category.id, edge);
+                            setDraggedId(null);
+                            setDragOver(null);
+                        }}
+                        onDragEnd={() => { setDraggedId(null); setDragOver(null); }}
                     >
-                        <span aria-hidden="true" style={{ opacity: .7, userSelect: 'none' }}>⠿</span>
-                        <Text style={{ flex: 1, minWidth: 0 }} truncate>{category.name}</Text>
-                        <button aria-label={`Переместить ${category.name} вверх`} disabled={index === 0 || busy} onClick={() => void move(category.id, items[index - 1].id)} type="button">↑</button>
-                        <button aria-label={`Переместить ${category.name} вниз`} disabled={index === items.length - 1 || busy} onClick={() => void move(category.id, items[index + 1].id)} type="button">↓</button>
-                        <button disabled={busy} onClick={async () => {
-                            if (busy) return;
-                            setBusy(true);
-                            try { await onDelete(category.id); setItems((current) => current.filter((entry) => entry.id !== category.id)); }
-                            catch (error) { toast.error({ message: error instanceof Error ? error.message : 'Не удалось удалить категорию' }); }
-                            finally { setBusy(false); }
-                        }} type="button">Удалить</button>
+                        <Group gap="sm" wrap="nowrap">
+                            <ActionIcon
+                                draggable={!busy}
+                                icon="dragVertical"
+                                iconProps={{ size: 'md' }}
+                                onDragStart={(event) => {
+                                    setDraggedId(category.id);
+                                    event.dataTransfer.effectAllowed = 'move';
+                                    event.dataTransfer.setData('text/plain', String(category.id));
+                                }}
+                                size="xs"
+                                style={{ cursor: busy ? 'default' : 'grab' }}
+                                variant="default"
+                            />
+                            <Checkbox
+                                checked={!disabledCategoryIds.includes(category.id)}
+                                disabled={busy}
+                                label={category.name}
+                                onChange={(event) => {
+                                    const enabled = event.currentTarget.checked;
+                                    setDisabledCategoryIds((current) => enabled
+                                        ? current.filter((id) => id !== category.id)
+                                        : current.includes(category.id) ? current : [...current, category.id]);
+                                }}
+                                size="sm"
+                            />
+                        </Group>
+                        <Group gap="xs" wrap="nowrap">
+                            <ActionIconGroup className={tableConfigStyles.group}>
+                                <ActionIcon disabled={index === 0 || busy} icon="arrowUp" iconProps={{ size: 'md' }} onClick={() => void move(category.id, items[index - 1].id, 'top')} size="xs" tooltip={{ label: 'Вверх' }} variant="subtle" />
+                                <ActionIcon disabled={index === items.length - 1 || busy} icon="arrowDown" iconProps={{ size: 'md' }} onClick={() => void move(category.id, items[index + 1].id, 'bottom')} size="xs" tooltip={{ label: 'Вниз' }} variant="subtle" />
+                            </ActionIconGroup>
+                            <ActionIcon
+                                color="red"
+                                disabled={busy}
+                                icon="delete"
+                                iconProps={{ size: 'md' }}
+                                onClick={async () => {
+                                    if (busy) return;
+                                    setBusy(true);
+                                    try {
+                                        await onDelete(category.id);
+                                        setItems((current) => current.filter((entry) => entry.id !== category.id));
+                                        setDisabledCategoryIds((current) => current.filter((id) => id !== category.id));
+                                    } catch (error) {
+                                        toast.error({ message: error instanceof Error ? error.message : 'Не удалось удалить категорию' });
+                                    } finally {
+                                        setBusy(false);
+                                    }
+                                }}
+                                size="xs"
+                                tooltip={{ label: 'Удалить категорию' }}
+                                variant="subtle"
+                            />
+                        </Group>
                     </div>
                 ))}
                 {!items.length && <Text isMuted size="sm">Категорий пока нет.</Text>}

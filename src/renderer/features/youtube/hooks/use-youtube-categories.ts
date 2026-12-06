@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 const API = 'http://127.0.0.1:8765/public/youtube';
 export const YOUTUBE_CATEGORIES_CHANGED_EVENT = 'youtube:categories-changed';
 export const YOUTUBE_GROUP_BY_CATEGORY_KEY = 'youtube_group_by_category';
+export const YOUTUBE_DISABLED_CATEGORY_IDS_KEY = 'youtube_disabled_category_ids';
 
 export type YoutubeCategory = {
     id: number;

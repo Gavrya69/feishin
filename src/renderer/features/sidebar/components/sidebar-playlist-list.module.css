@@ -184,3 +184,42 @@
     color: var(--theme-colors-foreground);
 }
 
+
+
+.youtube-category-group {
+    min-width: 0;
+    margin-bottom: var(--theme-spacing-xs);
+}
+
+.youtube-category-header {
+    display: flex;
+    align-items: center;
+    gap: var(--theme-spacing-xs);
+    width: 100%;
+    padding: var(--theme-spacing-xs) var(--theme-spacing-md);
+    border: 0;
+    border-radius: var(--theme-radius-sm);
+    background: transparent;
+    color: var(--theme-colors-text-secondary);
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+}
+
+.youtube-category-header:hover {
+    background: var(--theme-colors-surface);
+    color: var(--theme-colors-text);
+}
+
+.youtube-category-header-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.youtube-category-collapse {
+    min-height: 0;
+    overflow: hidden;
+}

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, memo, MouseEvent } from 'react';
+import { useState, useCallback, useEffect, useMemo, memo, type MouseEvent, type ReactNode } from 'react';
 import { generatePath, Link, useLocation, useNavigate } from 'react-router';
 import { motion } from 'motion/react';
 import { useDragDrop } from '/@/renderer/hooks/use-drag-drop';
@@ -15,7 +15,7 @@ import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { YoutubeChannelAction, YoutubeChannelContextMenu } from '/@/renderer/features/youtube/youtube-context-menus';
 import { youtubeSongForVideo } from '/@/renderer/features/youtube/youtube-video-list';
 import { YoutubeInfoModal } from '/@/renderer/features/youtube/youtube-info-modal';
-import { useYoutubeCategories, YoutubeCategory, YOUTUBE_GROUP_BY_CATEGORY_KEY } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
+import { useYoutubeCategories, YoutubeCategory, YOUTUBE_DISABLED_CATEGORY_IDS_KEY, YOUTUBE_GROUP_BY_CATEGORY_KEY } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
 import { startYoutubeRefreshToast } from '/@/renderer/features/youtube/api/youtube-refresh-progress';
 import {
     YoutubeChannelListItem,
@@ -50,6 +50,8 @@ const SUBSCRIPTIONS_CHANGED_EVENT = 'youtube:subscriptions-changed';
 const MotionLink = motion.create(Link);
 const playlistRowDimVariants = animationVariants.combine(animationVariants.fadeIn, { hidden: { opacity: 0.5 } });
 const YOUTUBE_CHANNEL_ORDER_KEY = 'youtube_channel_order';
+const YOUTUBE_SIDEBAR_COLLAPSED_GROUPS_KEY = 'youtube_sidebar_collapsed_category_groups';
+const YOUTUBE_GROUP_TRANSITION = { duration: 0.22, ease: 'easeInOut' } as const;
 
 type SubscriptionResponse = { subscriptions: YoutubeSubscription[] };
 type VideoResponse = { items: YoutubeVideoData[] };
@@ -451,6 +453,44 @@ const useYoutubeChannelOrder = (subscriptions: YoutubeSubscription[]) => {
     return { channelItems, handleReorder };
 };
 
+const YoutubeSidebarCategoryGroup = ({
+    children,
+    collapsed,
+    compact = false,
+    groupId,
+    onToggle,
+    title,
+}: {
+    children: ReactNode;
+    collapsed: boolean;
+    compact?: boolean;
+    groupId: string;
+    onToggle: (groupId: string) => void;
+    title: string;
+}) => (
+    <div className={styles.youtubeCategoryGroup}>
+        <button
+            aria-expanded={!collapsed}
+            className={styles.youtubeCategoryHeader}
+            onClick={() => onToggle(groupId)}
+            type="button"
+        >
+            <Text className={styles.youtubeCategoryHeaderText} fw={600} isMuted size={compact ? 'xs' : 'sm'} ta={compact ? 'center' : 'left'}>
+                {title}
+            </Text>
+            <Icon icon={collapsed ? 'arrowRightS' : 'arrowDownS'} size="sm" />
+        </button>
+        <motion.div
+            animate={{ height: collapsed ? 0 : 'auto', opacity: collapsed ? 0 : 1 }}
+            className={styles.youtubeCategoryCollapse}
+            initial={false}
+            transition={YOUTUBE_GROUP_TRANSITION}
+        >
+            {children}
+        </motion.div>
+    </div>
+);
+
 export const SidebarYoutubeList = () => {
     const navigate = useNavigate();
     const location = useLocation();
@@ -458,8 +498,19 @@ export const SidebarYoutubeList = () => {
     const data = useYoutubeSidebarData();
     const categoryData = useYoutubeCategories();
     const [groupByCategory] = useLocalStorage<boolean>({ defaultValue: false, key: YOUTUBE_GROUP_BY_CATEGORY_KEY });
+    const [disabledCategoryIds] = useLocalStorage<number[]>({ defaultValue: [], key: YOUTUBE_DISABLED_CATEGORY_IDS_KEY });
+    const [collapsedCategoryGroups, setCollapsedCategoryGroups] = useLocalStorage<string[]>({ defaultValue: [], key: YOUTUBE_SIDEBAR_COLLAPSED_GROUPS_KEY });
+    const toggleCategoryGroup = useCallback((groupId: string) => {
+        setCollapsedCategoryGroups((current) => current.includes(groupId)
+            ? current.filter((id) => id !== groupId)
+            : [...current, groupId]);
+    }, [setCollapsedCategoryGroups]);
 
     const { channelItems, handleReorder } = useYoutubeChannelOrder(data.subscriptions);
+    const unassignedChannelItems = channelItems.filter((item) => {
+        const categoryId = item.youtubeSubscription?.category_id;
+        return !categoryId || disabledCategoryIds.includes(categoryId) || !categoryData.categories.some((category) => category.id === categoryId);
+    });
 
     const assignChannelCategory = useCallback((item: YoutubeChannelListItem, categoryId: number | null) => {
         const subscriptionId = item.youtubeSubscription?.id;
@@ -576,19 +627,21 @@ export const SidebarYoutubeList = () => {
                     {data.loadError && <Text c="red" size="sm">Не удалось загрузить каналы: {data.loadError}</Text>}
                     {groupByCategory ? (
                         <>
-                            {categoryData.categories.map((category) => {
+                            {categoryData.categories.filter((category) => !disabledCategoryIds.includes(category.id)).map((category) => {
                                 const items = channelItems.filter((item) => item.youtubeSubscription?.category_id === category.id);
-                                return items.length ? (
-                                    <div key={category.id}>
-                                        <Text fw={600} isMuted px="md" py="xs" size="sm">{category.name}</Text>
+                                if (!items.length) return null;
+                                const groupId = `category-${category.id}`;
+                                return (
+                                    <YoutubeSidebarCategoryGroup collapsed={collapsedCategoryGroups.includes(groupId)} groupId={groupId} key={groupId} onToggle={toggleCategoryGroup} title={category.name}>
                                         {items.map((item) => <YoutubeSidebarRow {...categoryMenuProps} item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}
-                                    </div>
-                                ) : null;
+                                    </YoutubeSidebarCategoryGroup>
+                                );
                             })}
-                            {(() => {
-                                const items = channelItems.filter((item) => !item.youtubeSubscription?.category_id || !categoryData.categories.some((category) => category.id === item.youtubeSubscription?.category_id));
-                                return items.length ? <div><Text fw={600} isMuted px="md" py="xs" size="sm">Без категории</Text>{items.map((item) => <YoutubeSidebarRow {...categoryMenuProps} item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}</div> : null;
-                            })()}
+                            {unassignedChannelItems.length > 0 && (
+                                <YoutubeSidebarCategoryGroup collapsed={collapsedCategoryGroups.includes('category-unassigned')} groupId="category-unassigned" onToggle={toggleCategoryGroup} title="Без категории">
+                                    {unassignedChannelItems.map((item) => <YoutubeSidebarRow {...categoryMenuProps} item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}
+                                </YoutubeSidebarCategoryGroup>
+                            )}
                         </>
                     ) : channelItems.map((item) => (
                         <YoutubeSidebarRow {...categoryMenuProps} item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />
@@ -612,7 +665,18 @@ export const CollapsedSidebarYoutubeList = () => {
     const data = useYoutubeSidebarData();
     const categoryData = useYoutubeCategories();
     const [groupByCategory] = useLocalStorage<boolean>({ defaultValue: false, key: YOUTUBE_GROUP_BY_CATEGORY_KEY });
+    const [disabledCategoryIds] = useLocalStorage<number[]>({ defaultValue: [], key: YOUTUBE_DISABLED_CATEGORY_IDS_KEY });
+    const [collapsedCategoryGroups, setCollapsedCategoryGroups] = useLocalStorage<string[]>({ defaultValue: [], key: YOUTUBE_SIDEBAR_COLLAPSED_GROUPS_KEY });
+    const toggleCategoryGroup = useCallback((groupId: string) => {
+        setCollapsedCategoryGroups((current) => current.includes(groupId)
+            ? current.filter((id) => id !== groupId)
+            : [...current, groupId]);
+    }, [setCollapsedCategoryGroups]);
     const { channelItems, handleReorder } = useYoutubeChannelOrder(data.subscriptions);
+    const unassignedChannelItems = channelItems.filter((item) => {
+        const categoryId = item.youtubeSubscription?.category_id;
+        return !categoryId || disabledCategoryIds.includes(categoryId) || !categoryData.categories.some((category) => category.id === categoryId);
+    });
     const assignChannelCategory = useCallback((item: YoutubeChannelListItem, categoryId: number | null) => {
         const subscriptionId = item.youtubeSubscription?.id;
         if (!subscriptionId) return;
@@ -687,11 +751,21 @@ export const CollapsedSidebarYoutubeList = () => {
             </Group>
             {isOpen && (groupByCategory ? (
                 <>
-                    {categoryData.categories.map((category) => {
+                    {categoryData.categories.filter((category) => !disabledCategoryIds.includes(category.id)).map((category) => {
                         const items = channelItems.filter((item) => item.youtubeSubscription?.category_id === category.id);
-                        return items.length ? <div key={category.id}><Text fw={600} isMuted size="sm" ta="center">{category.name}</Text>{items.map((item) => <YoutubeSidebarRow {...categoryMenuProps} iconOnly item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}</div> : null;
+                        if (!items.length) return null;
+                        const groupId = `category-${category.id}`;
+                        return (
+                            <YoutubeSidebarCategoryGroup collapsed={collapsedCategoryGroups.includes(groupId)} compact groupId={groupId} key={groupId} onToggle={toggleCategoryGroup} title={category.name}>
+                                {items.map((item) => <YoutubeSidebarRow {...categoryMenuProps} iconOnly item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}
+                            </YoutubeSidebarCategoryGroup>
+                        );
                     })}
-                    {channelItems.filter((item) => !item.youtubeSubscription?.category_id).map((item) => <YoutubeSidebarRow {...categoryMenuProps} iconOnly item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}
+                    {unassignedChannelItems.length > 0 && (
+                        <YoutubeSidebarCategoryGroup collapsed={collapsedCategoryGroups.includes('category-unassigned')} compact groupId="category-unassigned" onToggle={toggleCategoryGroup} title="Без категории">
+                            {unassignedChannelItems.map((item) => <YoutubeSidebarRow {...categoryMenuProps} iconOnly item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}
+                        </YoutubeSidebarCategoryGroup>
+                    )}
                 </>
             ) : channelItems.map((item) => (
                 <YoutubeSidebarRow {...categoryMenuProps} iconOnly item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />

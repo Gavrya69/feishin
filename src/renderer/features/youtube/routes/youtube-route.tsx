@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { generatePath, Link, useNavigate, useParams } from 'react-router';
 
 import styles from './youtube-route.module.css';
@@ -33,7 +34,7 @@ import { YoutubeChannelList } from '/@/renderer/features/youtube/youtube-channel
 import { YoutubeVideoList, youtubeSongForVideo } from '/@/renderer/features/youtube/youtube-video-list';
 import { YoutubeInfoModal } from '/@/renderer/features/youtube/youtube-info-modal';
 import { startYoutubeRefreshToast } from '/@/renderer/features/youtube/api/youtube-refresh-progress';
-import { useYoutubeCategories, YOUTUBE_GROUP_BY_CATEGORY_KEY } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
+import { useYoutubeCategories, YOUTUBE_DISABLED_CATEGORY_IDS_KEY, YOUTUBE_GROUP_BY_CATEGORY_KEY } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
 import { openYoutubeCacheSettingsModal, YoutubeGroupingConfigPanel } from '/@/renderer/features/youtube/components/youtube-settings-modals';
 import type { YoutubeCacheInfo, YoutubeCacheSettings } from '/@/renderer/features/youtube/components/youtube-settings-modals';
 import {
@@ -272,6 +273,7 @@ const YouTubeRoute = () => {
     const [subscriptions, setSubscriptions] = useState<YoutubeSubscription[]>([]);
     const { assignCategory, categories, createCategory, deleteCategory, reorderCategories } = useYoutubeCategories();
     const [groupByCategory, setGroupByCategory] = useLocalStorage<boolean>({ defaultValue: false, key: YOUTUBE_GROUP_BY_CATEGORY_KEY });
+    const [disabledCategoryIds] = useLocalStorage<number[]>({ defaultValue: [], key: YOUTUBE_DISABLED_CATEGORY_IDS_KEY });
     const [videos, setVideos] = useState<YoutubeVideoData[]>([]);
     const [hasMoreVideos, setHasMoreVideos] = useState(false);
     const [loadingMoreVideos, setLoadingMoreVideos] = useState(false);
@@ -292,7 +294,6 @@ const YouTubeRoute = () => {
     const [headerCollapsed, setHeaderCollapsed] = useLocalStorage<boolean>({ defaultValue: false, key: 'playlist-header-collapsed' });
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [notice, setNotice] = useState('');
     const { searchTerm } = useSearchTermFilter('');
     const { sortBy: channelSortBy, setSortBy: setChannelSortBy } = useSortByFilter<string>(PlaylistListSort.NAME, ItemListKey.YOUTUBE_CHANNEL);
     const { sortOrder: channelSortOrder } = useSortOrderFilter(SortOrder.ASC, ItemListKey.YOUTUBE_CHANNEL);
@@ -413,13 +414,12 @@ const YouTubeRoute = () => {
     const reload = useCallback(async () => {
         setError('');
         try {
-            const tasks = [loadSubscriptions(), loadVideos(), loadCacheSettings()];
-            if (isAllVideosRoute) tasks.push(loadAllVideosCover());
+            const tasks = [loadSubscriptions(), loadVideos(), loadCacheSettings(), loadAllVideosCover()];
             await Promise.all(tasks);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Не удалось подключиться к Bridge');
         }
-    }, [isAllVideosRoute, loadAllVideosCover, loadCacheSettings, loadSubscriptions, loadVideos]);
+    }, [loadAllVideosCover, loadCacheSettings, loadSubscriptions, loadVideos]);
 
     useEffect(() => { void reload(); }, [reload]);
     useEffect(() => {
@@ -450,7 +450,6 @@ const YouTubeRoute = () => {
         const operation = { cancelRequested: false, created: false, subscriptionId: undefined as number | undefined };
         activeAddOperationRef.current = operation;
         reportProgress?.('Ищу канал и подключаюсь к YouTube Data API…');
-        setNotice('Ищу канал и подключаюсь к YouTube Data API…');
         try {
             const result = await request<{ subscription: YoutubeSubscription; already_exists?: boolean }>('/subscriptions', {
                 method: 'POST',
@@ -498,7 +497,6 @@ const YouTubeRoute = () => {
             }
             await Promise.all([loadSubscriptions(), loadCacheSettings()]);
             notifyYoutubeSubscriptionsChanged();
-            setNotice(`Канал подключён. Новых видео: ${refresh.added}; обновлено: ${refresh.updated ?? 0}; Shorts пропущено: ${refresh.shorts_skipped ?? 0}.`);
             navigate(generatePath(AppRoute.YOUTUBE_DETAIL, { subscriptionId: String(result.subscription.id) }));
             return true;
         } catch (e) {
@@ -548,7 +546,6 @@ const YouTubeRoute = () => {
             videoOffsetRef.current += added;
             const failed = result.results.filter((item) => item.error).length;
             const summary = `${result.cancelled ? 'Остановлено пользователем. ' : ''}Проверено каналов: ${result.checked}. Новых видео: ${added}. Обновлено: ${updated}.${failed ? ` Ошибок: ${failed}.` : ''}`;
-            setNotice(summary);
             await Promise.all([loadSubscriptions(), loadVideos()]);
             notifyYoutubeSubscriptionsChanged();
             progressToast.finish(summary);
@@ -573,7 +570,6 @@ const YouTubeRoute = () => {
             const result = await request<{ added: number; updated?: number; shorts_skipped?: number; cancelled?: boolean }>(`/subscriptions/${subscription.id}/refresh${full ? '?all_videos=true' : ''}`, { method: 'POST' });
             videoOffsetRef.current += result.added;
             const summary = result.cancelled ? `Обновление «${subscription.title}» остановлено пользователем. Новых видео до остановки: ${result.added}; обновлено: ${result.updated ?? 0}.` : `«${subscription.title}»: новых видео — ${result.added}; обновлено — ${result.updated ?? 0}; Shorts пропущено — ${result.shorts_skipped ?? 0}.`;
-            setNotice(summary);
             await Promise.all([loadSubscriptions(), loadVideos()]);
             notifyYoutubeSubscriptionsChanged();
             progressToast.finish(summary);
@@ -592,7 +588,6 @@ const YouTubeRoute = () => {
 
     const cacheVideo = useCallback(async (video: YoutubeVideoData) => {
         setError('');
-        setNotice(`Добавлено в очередь загрузки: ${video.title}`);
         try {
             await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: video.id }) });
             void watchYouTubeCache(video.id, video.title);
@@ -606,7 +601,6 @@ const YouTubeRoute = () => {
         try {
             await request(`/cache/${video.id}`, { method: 'DELETE' });
             if (cacheSettings?.show_cache_notifications) toast.success({ message: `Удалено из кэша: ${video.title}` });
-            setNotice(`Удалено из кэша: ${video.title}`);
             await Promise.all([loadVideos(), loadCacheSettings()]);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Не удалось удалить файл кэша');
@@ -640,13 +634,11 @@ const YouTubeRoute = () => {
                 await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: video.id }) });
                 void watchYouTubeCache(video.id, video.title);
                 player.addToQueueByData([youtubeSongForVideo(video, BRIDGE_SERVER_ID)], playType, video.id, null, true);
-                setNotice(`Добавлено в очередь: ${video.title}`);
                 return;
             }
             if (!video.cache.cached) {
                 await request('/cache', { method: 'POST', body: JSON.stringify({ video_id: video.id }) });
                 void watchYouTubeCache(video.id, video.title);
-                setNotice(`Загружаю «${video.title}». Воспроизведение начнётся после загрузки.`);
                 for (let attempt = 0; attempt < 300; attempt += 1) {
                     await new Promise((resolve) => window.setTimeout(resolve, 1000));
                     const latest = await request<{ status: string; cached?: boolean; error?: string | null }>(`/cache/status/${video.id}`);
@@ -656,7 +648,6 @@ const YouTubeRoute = () => {
                 }
             }
             player.addToQueueByData([youtubeSongForVideo(video, BRIDGE_SERVER_ID)], Play.NOW, video.id, null, true);
-            setNotice(`Воспроизведение: ${video.title}`);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Не удалось воспроизвести видео');
         } finally {
@@ -728,12 +719,10 @@ const YouTubeRoute = () => {
             setError('');
             const channelVideos = await getChannelVideos(item);
             if (!channelVideos.length) {
-                setNotice('В этом списке пока нет видео. Сначала обнови публикации канала.');
                 return;
             }
             const songs = channelVideos.map((video) => youtubeSongForVideo(video, BRIDGE_SERVER_ID));
             player.addToQueueByData(songs, playType, undefined, null, true);
-            setNotice(`В очередь добавлено видео: ${item.name} (${songs.length}).`);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Не удалось добавить видео в очередь');
         }
@@ -810,7 +799,8 @@ const YouTubeRoute = () => {
 
     const channelCategoryGroups = useMemo(() => {
         const channels = channelItems.filter((item) => !item.youtubeAllVideos);
-        return categories.map((category) => ({
+        const enabledCategories = categories.filter((category) => !disabledCategoryIds.includes(category.id));
+        return enabledCategories.map((category) => ({
             id: `category-${category.id}`,
             title: category.name,
             items: channels.filter((item) => item.youtubeSubscription?.category_id === category.id),
@@ -818,10 +808,13 @@ const YouTubeRoute = () => {
             {
                 id: 'category-unassigned',
                 title: 'Без категории',
-                items: channels.filter((item) => !item.youtubeSubscription?.category_id || !categories.some((category) => category.id === item.youtubeSubscription?.category_id)),
+                items: channels.filter((item) => {
+                    const categoryId = item.youtubeSubscription?.category_id;
+                    return !categoryId || disabledCategoryIds.includes(categoryId) || !categories.some((category) => category.id === categoryId);
+                }),
             },
         ].filter((group) => group.items.length > 0));
-    }, [categories, channelItems]);
+    }, [categories, channelItems, disabledCategoryIds]);
 
     const ungroupedAllVideos = useMemo(() => channelItems.filter((item) => item.youtubeAllVideos), [channelItems]);
 
@@ -999,7 +992,6 @@ const YouTubeRoute = () => {
                             </Group>
                         </FilterBar>
                         {error && <div className={styles.error}>{error}</div>}
-                        {notice && <div className={styles.notice}>{notice}</div>}
                         {channelItems.length === 0 ? (
                             <div className={styles.empty}>{subscriptions.length ? 'Каналы не найдены.' : 'Подключи YouTube-канал, чтобы начать.'}</div>
                         ) : (
@@ -1011,7 +1003,14 @@ const YouTubeRoute = () => {
                                                 <button aria-expanded={!collapsedChannelGroups.has('all-videos')} className={styles.categoryGroupToggle} onClick={() => toggleChannelGroup('all-videos')} type="button">
                                                     <span>Все видео</span><span>{ungroupedAllVideos.length}</span><Icon icon={collapsedChannelGroups.has('all-videos') ? 'arrowRightS' : 'arrowDownS'} />
                                                 </button>
-                                                {!collapsedChannelGroups.has('all-videos') && <div className={styles.categoryGroupList} style={{ height: `${getChannelGroupHeight(ungroupedAllVideos.length)}px` }}><YoutubeChannelList controls={channelControls} items={ungroupedAllVideos} /></div>}
+                                                <motion.div
+                                                    animate={{ height: collapsedChannelGroups.has('all-videos') ? 0 : 'auto', opacity: collapsedChannelGroups.has('all-videos') ? 0 : 1 }}
+                                                    className={styles.categoryGroupCollapse}
+                                                    initial={false}
+                                                    transition={{ duration: 0.22, ease: 'easeInOut' }}
+                                                >
+                                                    <div className={styles.categoryGroupList} style={{ height: `${getChannelGroupHeight(ungroupedAllVideos.length)}px` }}><YoutubeChannelList controls={channelControls} items={ungroupedAllVideos} /></div>
+                                                </motion.div>
                                             </section>
                                         )}
                                         {channelCategoryGroups.map((group) => (
@@ -1019,7 +1018,14 @@ const YouTubeRoute = () => {
                                                 <button aria-expanded={!collapsedChannelGroups.has(group.id)} className={styles.categoryGroupToggle} onClick={() => toggleChannelGroup(group.id)} type="button">
                                                     <span>{group.title}</span><span>{group.items.length}</span><Icon icon={collapsedChannelGroups.has(group.id) ? 'arrowRightS' : 'arrowDownS'} />
                                                 </button>
-                                                {!collapsedChannelGroups.has(group.id) && <div className={styles.categoryGroupList} style={{ height: `${getChannelGroupHeight(group.items.length)}px` }}><YoutubeChannelList controls={channelControls} items={group.items} /></div>}
+                                                <motion.div
+                                                    animate={{ height: collapsedChannelGroups.has(group.id) ? 0 : 'auto', opacity: collapsedChannelGroups.has(group.id) ? 0 : 1 }}
+                                                    className={styles.categoryGroupCollapse}
+                                                    initial={false}
+                                                    transition={{ duration: 0.22, ease: 'easeInOut' }}
+                                                >
+                                                    <div className={styles.categoryGroupList} style={{ height: `${getChannelGroupHeight(group.items.length)}px` }}><YoutubeChannelList controls={channelControls} items={group.items} /></div>
+                                                </motion.div>
                                             </section>
                                         ))}
                                     </div>
