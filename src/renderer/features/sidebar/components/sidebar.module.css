@@ -66,10 +66,16 @@
 }
 
 .youtube-cover .sidebar-image {
-    position: relative;
+    position: absolute;
     z-index: 1;
-    object-fit: contain;
+    top: 50%;
+    left: 0;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
     filter: none;
+    transform: translateY(-50%) scale(1.025);
 }
 
 .sidebar-image {

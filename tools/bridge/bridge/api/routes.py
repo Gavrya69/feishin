@@ -310,7 +310,8 @@ def youtube_subscriptions(settings: Settings = Depends(get_settings)) -> dict:
 def youtube_subscription_add(request: YouTubeSubscriptionRequest, settings: Settings = Depends(get_settings)) -> dict:
     try:
         result = _youtube_library(settings).add_subscription(request.url)
-        return {"subscription": result}
+        already_exists = bool(result.pop("_already_exists", False))
+        return {"subscription": result, "already_exists": already_exists}
     except YouTubeLibraryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -418,8 +419,17 @@ def youtube_subscription_refresh(subscription_id: int, all_videos: bool = False,
     except YouTubeLibraryError as exc:
         if "остановлено пользователем" in str(exc).lower():
             library._set_refresh_progress(subscription_id, stage="cancelled", message=str(exc), done=True, cancelled=True)
-        else:
-            library._set_refresh_progress(subscription_id, stage="error", message=str(exc), done=True, error=str(exc))
+            progress = library.get_refresh_progress(subscription_id)
+            # A user-requested stop is a normal outcome, not a failed API request.
+            result = {
+                "added": int(progress.get("added") or 0),
+                "updated": int(progress.get("updated") or 0),
+                "shorts_skipped": int(progress.get("shorts_skipped") or 0),
+                "cancelled": True,
+            }
+            library.clear_refresh_cancel(subscription_id)
+            return result
+        library._set_refresh_progress(subscription_id, stage="error", message=str(exc), done=True, error=str(exc))
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 

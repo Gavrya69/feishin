@@ -77,6 +77,7 @@ const Config = ({
     displayTypeSelector,
     optionsConfig,
     tableColumnsData,
+    customGeneralContent,
     ...props
 }: ListConfigMenuFormProps & {
     displayType: ListDisplayType;
@@ -160,6 +161,7 @@ const Config = ({
                     <Stack>
                         {displayTypeSelector}
                         {general}
+                        {customGeneralContent}
                     </Stack>
                 </Fieldset>
             )}

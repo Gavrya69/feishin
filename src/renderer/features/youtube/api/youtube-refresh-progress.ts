@@ -91,13 +91,6 @@ export const startYoutubeRefreshToast = (
         onClose: stopPolling,
         title,
     });
-    toast.update({
-        id,
-        title,
-        message: 'Подключаюсь к YouTube Bridge…',
-        loading: true,
-        autoClose: false,
-    });
     const cancelPath = progressPath.includes('refresh-all')
         ? '/subscriptions/refresh-all/cancel'
         : progressPath.replace(/\/progress$/, '/cancel');
@@ -117,6 +110,15 @@ export const startYoutubeRefreshToast = (
             toast.update({ id, title, message: withStopButton('Не удалось отправить запрос остановки. Попробуй ещё раз.', true, false, requestStop), loading: true, autoClose: false });
         }
     };
+
+    // Show the Stop button immediately; don't wait for the first 900 ms poll.
+    toast.update({
+        id,
+        title,
+        message: withStopButton('Подключаюсь к YouTube Bridge…', true, false, requestStop),
+        loading: true,
+        autoClose: false,
+    });
 
     const updateProgress = async () => {
         if (!active || fetching) return;
@@ -158,6 +160,7 @@ export const startYoutubeRefreshToast = (
                 message,
                 loading: false,
                 autoClose: 7000,
+                type: message.toLowerCase().includes('остановлено') ? 'info' : 'success',
             });
         },
         fail: (message) => {
@@ -168,7 +171,7 @@ export const startYoutubeRefreshToast = (
                 message,
                 loading: false,
                 autoClose: 10000,
-                color: 'red',
+                type: 'error',
             });
         },
     };

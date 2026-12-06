@@ -91,6 +91,7 @@ export interface ListConfigMenuFormProps {
     listKey: ItemListKey;
     optionsConfig?: ListConfigMenuOptionsConfig;
     tableColumnsData: { label: string; value: string }[];
+    customGeneralContent?: ReactNode;
 }
 
 export interface ListConfigMenuOptionConfig {

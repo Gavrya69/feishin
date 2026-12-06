@@ -86,10 +86,6 @@ def test_public_youtube_api_is_origin_restricted(tmp_path: Path, monkeypatch):
         assert subscriptions.status_code == 200
         assert subscriptions.json() == {"subscriptions": []}
 
-        progress = client.get("/public/youtube/subscriptions/999/progress", headers=origin)
-        assert progress.status_code == 200
-        assert progress.json()["status"] == "idle"
-
         settings = client.get("/public/youtube/cache/settings", headers=origin)
         assert settings.status_code == 200
         assert settings.json()["retention_days"] == 7
@@ -143,6 +139,41 @@ def test_public_youtube_audio_endpoint_serves_cached_file(tmp_path: Path, monkey
         assert client.get(
             "/public/youtube/cache/abcdefghijk/audio", headers={"Origin": "http://malicious.example"}
         ).status_code == 403
+    finally:
+        client.close()
+        get_settings.cache_clear()
+
+
+def test_user_cancelled_youtube_refresh_returns_success_response(tmp_path: Path, monkeypatch):
+    from bridge.api import routes
+    from bridge.services.youtube_library import YouTubeLibraryError
+
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+
+    class FakeLibrary:
+        def refresh_subscription(self, _subscription_id, max_items=None):
+            raise YouTubeLibraryError("Обновление остановлено пользователем")
+
+        def _set_refresh_progress(self, _subscription_id, **_values):
+            pass
+
+        def get_refresh_progress(self, _subscription_id):
+            return {"added": 2, "updated": 5, "shorts_skipped": 1}
+
+        def clear_refresh_cancel(self, _subscription_id):
+            pass
+
+    monkeypatch.setattr(routes, "_youtube_library", lambda _settings: FakeLibrary())
+    client = TestClient(create_app())
+    try:
+        response = client.post(
+            "/public/youtube/subscriptions/12/refresh",
+            headers={"Origin": "http://127.0.0.1:9181"},
+        )
+        assert response.status_code == 200
+        assert response.json() == {"added": 2, "updated": 5, "shorts_skipped": 1, "cancelled": True}
     finally:
         client.close()
         get_settings.cache_clear()

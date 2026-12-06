@@ -275,7 +275,7 @@ const SidebarImage = () => {
                         loading="eager"
                         src={imageUrl}
                         style={
-                            songHashUrl
+                            !isYoutubeTrack && songHashUrl
                                 ? {
                                       backgroundImage: `url(${songHashUrl})`,
                                       backgroundPosition: 'center',

@@ -111,7 +111,7 @@ def test_add_and_refresh_subscription_without_network(tmp_path, monkeypatch):
         return _fake_youtube_api(resource, params)
 
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
-    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items, **_kwargs: set())
     subscription = library.add_subscription("https://www.youtube.com/@example")
     assert subscription["title"] == "Example Mixes"
     assert subscription["avatar_url"] == "https://yt3.googleusercontent.com/channel-avatar.jpg"
@@ -139,7 +139,7 @@ def test_add_and_refresh_subscription_without_network(tmp_path, monkeypatch):
 def test_video_state_is_persisted_and_returned(tmp_path, monkeypatch):
     library = make_library(tmp_path)
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", _fake_youtube_api)
-    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items, **_kwargs: set())
     subscription = library.add_subscription("https://www.youtube.com/@example")
     library.refresh_subscription(subscription["id"])
     state = library.update_item_state(
@@ -166,7 +166,7 @@ def test_known_long_video_skips_short_detection(tmp_path, monkeypatch):
     library = make_library(tmp_path)
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", _fake_youtube_api)
 
-    def unexpected_probe(_channel_id, _candidate_ids, _max_items):
+    def unexpected_probe(_channel_id, _candidate_ids, _max_items, **_kwargs):
         raise AssertionError("known long videos should not need a Shorts-tab probe")
 
     monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", unexpected_probe)
@@ -196,7 +196,7 @@ def test_regular_short_music_video_is_kept_and_old_false_short_flag_is_repaired(
         return payload
 
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
-    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items, **_kwargs: set())
     subscription = library.add_subscription("https://www.youtube.com/@example")
     with library._connect() as db:
         db.execute(
@@ -250,7 +250,7 @@ def test_shorts_are_not_inserted_and_existing_shorts_are_removed(tmp_path, monke
         return payload
 
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
-    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: {short_id})
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items, **_kwargs: {short_id})
     subscription = library.add_subscription("https://www.youtube.com/@example")
     # Simulate the item being present from an earlier version.
     import json
@@ -397,7 +397,7 @@ def test_quick_refresh_uses_configured_video_limit(tmp_path, monkeypatch):
         return _fake_youtube_api(resource, params)
 
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
-    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items, **_kwargs: set())
     library.cache.update_settings({"quick_refresh_limit": 7})
     subscription = library.add_subscription("https://www.youtube.com/@example")
     library.refresh_subscription(subscription["id"])
@@ -415,7 +415,7 @@ def test_full_refresh_uses_all_upload_pages(tmp_path, monkeypatch):
         return _fake_youtube_api(resource, params)
 
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
-    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items, **_kwargs: set())
     subscription = library.add_subscription("https://www.youtube.com/@example")
     library.refresh_subscription(subscription["id"], max_items=0)
 
@@ -436,9 +436,9 @@ def test_empty_api_uploads_playlist_uses_channel_videos_fallback(tmp_path, monke
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
     monkeypatch.setattr(
         "bridge.services.youtube_library._list_channel_upload_entries",
-        lambda _channel_id, _max_items: [{"id": "abcdefghijk", "upload_date": "20261203"}],
+        lambda _channel_id, _max_items, **_kwargs: [{"id": "abcdefghijk", "upload_date": "20261203"}],
     )
-    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items, **_kwargs: set())
 
     subscription = library.add_subscription("https://www.youtube.com/@example")
     result = library.refresh_subscription(subscription["id"], max_items=0)
@@ -493,7 +493,7 @@ def test_channel_without_shorts_tab_is_refreshed_normally(tmp_path, monkeypatch)
             payload["items"][0]["contentDetails"]["duration"] = "PT2M20S"
         return payload
 
-    def no_shorts_tab(_channel_id, _candidate_ids, _max_items):
+    def no_shorts_tab(_channel_id, _candidate_ids, _max_items, **_kwargs):
         raise YouTubeLibraryError("Не удалось получить вкладку Shorts канала. This channel does not have a shorts tab")
 
     monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
@@ -553,3 +553,44 @@ def test_video_with_different_channel_id_is_not_added_to_subscription(tmp_path, 
     library.refresh_subscription(subscription["id"])
 
     assert library.list_items(subscription["id"])["items"] == []
+
+
+def test_cancellable_yt_dlp_process_is_terminated_when_stop_requested(monkeypatch):
+    import subprocess
+    import pytest
+    from bridge.services import youtube_library as module
+
+    instance = {"process": None}
+
+    class FakeProcess:
+        def __init__(self, *_args, **_kwargs):
+            self.returncode = None
+            self.terminated = False
+            instance["process"] = self
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.terminated = True
+            self.returncode = -15
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def communicate(self, timeout=None):
+            return "", ""
+
+        def kill(self):
+            self.returncode = -9
+
+    monkeypatch.setattr(module.shutil, "which", lambda _name: "yt-dlp")
+    monkeypatch.setattr(module.subprocess, "Popen", FakeProcess)
+
+    def stop_now():
+        raise module.YouTubeLibraryError("Обновление остановлено пользователем")
+
+    with pytest.raises(module.YouTubeLibraryError, match="остановлено пользователем"):
+        module._run_yt_dlp_flat_playlist("https://youtube.com/channel/test/shorts", 100, "вкладку Shorts", cancel_check=stop_now)
+    assert instance["process"] is not None
+    assert instance["process"].terminated

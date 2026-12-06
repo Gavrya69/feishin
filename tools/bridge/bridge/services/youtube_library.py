@@ -8,12 +8,13 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 from bridge.services.youtube_cache import YouTubeCache
@@ -174,7 +175,7 @@ def normalize_channel_url(value: str) -> str:
     return f"https://www.youtube.com{path}/videos"
 
 
-def _run_yt_dlp_flat_playlist(url: str, max_items: int, purpose: str) -> list[dict[str, Any]]:
+def _run_yt_dlp_flat_playlist(url: str, max_items: int, purpose: str, cancel_check: Callable[[], None] | None = None) -> list[dict[str, Any]]:
     """Fetch flat playlist entries through yt-dlp, honoring an optional cookies.txt."""
     executable = shutil.which("yt-dlp")
     command = [executable] if executable else [sys.executable, "-m", "yt_dlp"]
@@ -187,11 +188,48 @@ def _run_yt_dlp_flat_playlist(url: str, max_items: int, purpose: str) -> list[di
         command += ["--playlist-end", str(max_items)]
     command.append(url)
 
+    timeout = 600 if max_items <= 0 else max(90, min(600, 30 + max_items // 10))
     try:
-        result = subprocess.run(
-            command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=600 if max_items <= 0 else max(90, min(600, 30 + max_items // 10)), check=False,
-        )
+        if cancel_check is None:
+            # Keep the simple path for standalone uses and unit tests.
+            result = subprocess.run(
+                command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=timeout, check=False,
+            )
+        else:
+            # subprocess.run() cannot be interrupted by the refresh cancellation endpoint.
+            # Poll the child so Stop can terminate long Shorts-tab and fallback scans.
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace",
+            )
+            started_at = time.monotonic()
+            try:
+                while True:
+                    cancel_check()
+                    elapsed = time.monotonic() - started_at
+                    if elapsed >= timeout:
+                        process.kill()
+                        stdout, stderr_text = process.communicate()
+                        raise subprocess.TimeoutExpired(command, timeout, output=stdout, stderr=stderr_text)
+                    try:
+                        # communicate(timeout) keeps draining both pipes, avoiding deadlock
+                        # when a large channel produces several megabytes of JSON.
+                        stdout, stderr_text = process.communicate(timeout=min(0.2, timeout - elapsed))
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+                result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr_text)
+            except BaseException:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                process.communicate()
+                raise
     except subprocess.TimeoutExpired as exc:
         raise YouTubeLibraryError(f"Не удалось получить {purpose}: yt-dlp превысил время ожидания. Повтори попытку или добавь cookies.txt.") from exc
     except OSError as exc:
@@ -239,13 +277,13 @@ def _entry_video_id(entry: dict[str, Any]) -> str | None:
     return video_id if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) else None
 
 
-def _list_channel_upload_entries(channel_id: str, max_items: int) -> list[dict[str, Any]]:
+def _list_channel_upload_entries(channel_id: str, max_items: int, cancel_check: Callable[[], None] | None = None) -> list[dict[str, Any]]:
     return _run_yt_dlp_flat_playlist(
-        f"https://www.youtube.com/channel/{channel_id}/videos", max_items, "список публикаций канала",
+        f"https://www.youtube.com/channel/{channel_id}/videos", max_items, "список публикаций канала", cancel_check=cancel_check,
     )
 
 
-def _list_channel_short_ids(channel_id: str, candidate_ids: list[str], max_items: int) -> set[str]:
+def _list_channel_short_ids(channel_id: str, candidate_ids: list[str], max_items: int, cancel_check: Callable[[], None] | None = None) -> set[str]:
     """Return Shorts IDs from the channel's dedicated Shorts tab.
 
     YouTube Data API doesn't expose an explicit Shorts flag. The /shorts/{id}
@@ -256,7 +294,7 @@ def _list_channel_short_ids(channel_id: str, candidate_ids: list[str], max_items
 
     probe_limit = max(max_items, len(candidate_ids)) if max_items > 0 else len(candidate_ids)
     entries = _run_yt_dlp_flat_playlist(
-        f"https://www.youtube.com/channel/{channel_id}/shorts", probe_limit, "вкладку Shorts канала",
+        f"https://www.youtube.com/channel/{channel_id}/shorts", probe_limit, "вкладку Shorts канала", cancel_check=cancel_check,
     )
     candidate_set = set(candidate_ids)
     return {video_id for entry in entries if (video_id := _entry_video_id(entry)) in candidate_set}
@@ -587,6 +625,8 @@ class YouTubeLibrary:
         if not channel_id:
             raise YouTubeLibraryError("YouTube API не вернул ID канала")
         with self._connect() as db:
+            existing = db.execute("SELECT id FROM external_subscriptions WHERE provider='youtube' AND external_id=?", (channel_id,)).fetchone()
+            already_exists = existing is not None
             db.execute("""INSERT INTO external_subscriptions(
                     provider,external_id,title,avatar_url,subscriber_count,public_video_count,channel_view_count,channel_created_at,enabled,last_checked_at
                 ) VALUES('youtube',?,?,?,?,?,?,?,1,NULL)
@@ -598,7 +638,9 @@ class YouTubeLibrary:
                     channel_created_at=COALESCE(excluded.channel_created_at,external_subscriptions.channel_created_at), enabled=1""",
                 (channel_id, info["title"], info["avatar_url"], info["subscriber_count"], info["video_count"], info["view_count"], info["created_at"]))
             row = db.execute("SELECT * FROM external_subscriptions WHERE provider='youtube' AND external_id=?", (channel_id,)).fetchone()
-        return self._public_subscription(row)
+        result = self._public_subscription(row)
+        result["_already_exists"] = already_exists
+        return result
 
     def delete_subscription(self, subscription_id: int) -> bool:
         with self._connect() as db:
@@ -608,6 +650,13 @@ class YouTubeLibrary:
             db.execute("DELETE FROM external_items WHERE subscription_id=? AND provider='youtube'", (subscription_id,))
             db.execute("DELETE FROM external_subscriptions WHERE id=?", (subscription_id,))
         return True
+
+    def clear_refresh_cancel(self, subscription_id: int) -> None:
+        with self._progress_lock:
+            self._cancelled_refreshes.discard(int(subscription_id))
+            progress = self._refresh_progress.get(int(subscription_id))
+            if progress is not None:
+                progress["cancel_requested"] = False
 
     def request_cancel_refresh(self, subscription_id: int | None = None) -> dict[str, Any]:
         with self._progress_lock:
@@ -621,6 +670,7 @@ class YouTubeLibrary:
                 self._cancelled_refreshes.add(int(subscription_id))
                 progress = self._refresh_progress.setdefault(int(subscription_id), {})
                 progress["cancel_requested"] = True
+                progress["message"] = "Запрошена остановка…"
         return {"requested": True, "subscription_id": subscription_id}
 
     def _check_cancelled(self, subscription_id: int) -> None:
@@ -659,7 +709,8 @@ class YouTubeLibrary:
 
     def refresh_subscription(self, subscription_id: int, max_items: int | None = None) -> dict[str, Any]:
         with self._progress_lock:
-            if not self._refresh_all_progress.get("active"):
+            previous_progress = self._refresh_progress.get(subscription_id, {})
+            if not self._refresh_all_progress.get("active") and not previous_progress.get("cancel_requested"):
                 self._cancelled_refreshes.discard(subscription_id)
         self._check_cancelled(subscription_id)
         if max_items is None:
@@ -721,7 +772,7 @@ class YouTubeLibrary:
                 message="YouTube API не вернул публикации. Проверяю вкладку «Видео»…",
                 processed=0, total=0, done=False,
             )
-            fallback_entries = _list_channel_upload_entries(channel_id, max_items)
+            fallback_entries = _list_channel_upload_entries(channel_id, max_items, cancel_check=lambda: self._check_cancelled(subscription_id))
             for entry in fallback_entries:
                 video_id = _entry_video_id(entry)
                 if not video_id or video_id in published_by_id:
@@ -809,7 +860,7 @@ class YouTubeLibrary:
                 processed=0, total=len(uncertain_ids), done=False,
             )
             try:
-                short_ids_from_tab = _list_channel_short_ids(channel_id, probe_ids, max_items)
+                short_ids_from_tab = _list_channel_short_ids(channel_id, probe_ids, max_items, cancel_check=lambda: self._check_cancelled(subscription_id))
             except YouTubeLibraryError as exc:
                 if "does not have a shorts tab" not in str(exc).lower() and "не имеет вкладки shorts" not in str(exc).lower():
                     raise

@@ -65,6 +65,32 @@ export const toast = {
     info: (props: NotificationProps) => showToast({ type: 'info', ...props }),
     show: showToast,
     success: (props: NotificationProps) => showToast({ type: 'success', ...props }),
-    update: updateNotification,
+    update: (props: NotificationProps) => {
+        const { type, message, onClose, ...rest } = props;
+        if (!type) {
+            return updateNotification({ ...rest, message, onClose });
+        }
+        return updateNotification({
+            ...rest,
+            classNames: {
+                body: styles.body,
+                closeButton: styles.closeButton,
+                description: styles.description,
+                loader: styles.loader,
+                root: clsx(styles.root, getNotificationWidthMode() === 'fixed' ? styles.fixedWidth : styles.autoWidth, {
+                    [styles.error]: type === 'error',
+                    [styles.info]: type === 'info',
+                    [styles.success]: type === 'success',
+                    [styles.warning]: type === 'warning',
+                }),
+                title: styles.title,
+            },
+            message: message ?? '',
+            onClose,
+            title: rest.title ?? getTitle(type),
+            withBorder: true,
+            withCloseButton: true,
+        });
+    },
     warn: (props: NotificationProps) => showToast({ type: 'warning', ...props }),
 };
