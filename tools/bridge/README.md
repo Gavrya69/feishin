@@ -132,7 +132,10 @@ Public renderer endpoints are limited to origins in `BRIDGE_ALLOWED_ORIGINS`. Th
 
 - `GET/POST/DELETE /public/youtube/subscriptions`
 - `POST /public/youtube/subscriptions/{id}/refresh`
-- `GET /public/youtube/subscriptions/{id}/progress` — current import/refresh stage and video counters
+- `POST /public/youtube/subscriptions/refresh-all` and `GET /public/youtube/subscriptions/refresh-all/progress`
+- `GET /public/youtube/subscriptions/{id}/progress`
+- `GET/POST/DELETE /public/youtube/categories`
+- `PUT /public/youtube/subscriptions/{id}/category`
 - `GET /public/youtube/videos`
 - `GET/PUT /public/youtube/cache/settings`
 - `GET/POST/DELETE /public/youtube/cache`
@@ -140,7 +143,7 @@ Public renderer endpoints are limited to origins in `BRIDGE_ALLOWED_ORIGINS`. Th
 - `POST /public/youtube/cache/cleanup`
 - `GET /public/youtube/cache/{video_id}/audio`
 
-Metadata discovery uses YouTube Data API v3. Audio extraction uses `yt-dlp`, which may occasionally need an update when YouTube changes its delivery mechanisms. If a video requires sign-in cookies, export a Netscape-format `cookies.txt` and place it next to `.env` in `tools/bridge`. Bridge automatically passes it to `yt-dlp` when present. The file is ignored by Git; do not share it. Only cache content you are permitted to download and retain. The cache is not indexed by Navidrome.
+Metadata discovery uses YouTube Data API v3. Audio extraction and the fallback reader for channels with an empty API uploads-playlist use `yt-dlp`, which may occasionally need an update when YouTube changes its delivery mechanisms. If a page requires sign-in cookies, export a Netscape-format `cookies.txt` and place it next to `.env` in `tools/bridge`. Bridge automatically passes it to `yt-dlp` when present. The file is ignored by Git; do not share it. Only cache content you are permitted to download and retain. The cache is not indexed by Navidrome.
 
 
 ## YouTube Data API v3
@@ -148,6 +151,10 @@ Metadata discovery uses YouTube Data API v3. Audio extraction uses `yt-dlp`, whi
 Добавь `YOUTUBE_API_TOKEN=...` в `tools/bridge/.env`. Ключ используется только локальным Bridge; не добавляй его во frontend-код или публичный репозиторий. Получение сведений о каналах и видео выполняется через YouTube Data API v3. `yt-dlp` остаётся только для получения/кэширования аудио. Ссылки `/c/...` не разрешаются автоматически через API; используй актуальный `/@handle` или `/channel/ID`.
 
 
-### YouTube import depth and missing dates
+### YouTube refresh modes, categories and import depth
 
-In the YouTube **Кэш** settings, `Видео при обновлении (0 = все)` controls how many uploads are fetched from each channel per refresh. The default is 500 to limit API usage. Set it to `0` to fetch every upload and populate metadata such as publication dates for older entries; then refresh the relevant channel(s). Full-channel imports consume more YouTube Data API quota.
+New channel subscriptions perform a full metadata import of all public uploads. For an existing channel, a short click on **Обновить** refreshes channel information and the newest `N` uploads. The `Видео при мелком обновлении` setting in the YouTube **Кэш** panel controls `N` (default: 100; allowed range: 1–10,000). Hold the same button for one second to perform a full refresh of all uploads. The hold animation fills the button from its center using the current theme's primary/accent color. The two modes are also available for refreshing every channel from the sidebar and the channel list.
+
+YouTube channel categories are stored in Bridge's SQLite database. Create and delete categories from the channel list or channel context menu, and assign a channel to a category from its context menu. Deleting a category only clears channel assignments; channels and their videos remain. Grouping by category can be toggled separately from the main channel list and the YouTube sidebar.
+
+If YouTube Data API returns an empty uploads playlist for a channel that reports public videos, Bridge tries the channel's `/videos` tab through `yt-dlp` to recover video IDs. Metadata enrichment still uses YouTube Data API. This fallback may require `cookies.txt` for channels that prompt for sign-in. Full-channel refreshes consume more YouTube Data API quota than quick refreshes.

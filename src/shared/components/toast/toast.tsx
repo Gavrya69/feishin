@@ -1,4 +1,5 @@
 import type { NotificationData } from '@mantine/notifications';
+import type { ReactNode } from 'react';
 
 import {
     cleanNotifications,
@@ -11,8 +12,16 @@ import clsx from 'clsx';
 
 import styles from './toast.module.css';
 
+const getNotificationWidthMode = () => {
+    try {
+        return JSON.parse(window.localStorage.getItem('notification_width_mode') || '"auto"') === 'fixed' ? 'fixed' : 'auto';
+    } catch {
+        return window.localStorage.getItem('notification_width_mode') === 'fixed' ? 'fixed' : 'auto';
+    }
+};
+
 interface NotificationProps extends Omit<NotificationData, 'message'> {
-    message?: string;
+    message?: ReactNode;
     onClose?: () => void;
     type?: 'error' | 'info' | 'success' | 'warning';
 }
@@ -32,7 +41,7 @@ const showToast = ({ message, onClose, type, ...props }: NotificationProps) => {
             closeButton: styles.closeButton,
             description: styles.description,
             loader: styles.loader,
-            root: clsx(styles.root, {
+            root: clsx(styles.root, getNotificationWidthMode() === 'fixed' ? styles.fixedWidth : styles.autoWidth, {
                 [styles.error]: type === 'error',
                 [styles.info]: type === 'info',
                 [styles.success]: type === 'success',

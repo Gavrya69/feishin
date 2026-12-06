@@ -34,6 +34,7 @@ import { Select } from '/@/shared/components/select/select';
 import { Slider } from '/@/shared/components/slider/slider';
 import { Switch } from '/@/shared/components/switch/switch';
 import { toast } from '/@/shared/components/toast/toast';
+import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
 import { FontType } from '/@/shared/types/types';
 
 const localSettings = isElectron() ? window.api.localSettings : null;
@@ -141,6 +142,7 @@ export const ApplicationSettings = memo(() => {
     const { t } = useTranslation();
     const settings = useGeneralSettings();
     const fontSettings = useFontSettings();
+    const [notificationWidthMode, setNotificationWidthMode] = useLocalStorage<string>({ defaultValue: 'auto', key: 'notification_width_mode' });
     const { setSettings } = useSettingsStoreActions();
     const [localFonts, setLocalFonts] = useState<Font[]>([]);
 
@@ -790,6 +792,20 @@ export const ApplicationSettings = memo(() => {
             }),
             isHidden: !settings.autoSave.enabled,
             title: t('setting.autosaveCount'),
+        },
+        {
+            control: (
+                <SegmentedControl
+                    data={[
+                        { label: 'Авторазмер', value: 'auto' },
+                        { label: 'Фиксированная', value: 'fixed' },
+                    ]}
+                    onChange={(value) => setNotificationWidthMode(value)}
+                    value={notificationWidthMode}
+                />
+            ),
+            description: 'Авторазмер подстраивает ширину уведомления под текст; фиксированный режим использует ширину 380 пикселей.',
+            title: 'Ширина уведомлений',
         },
     ];
 

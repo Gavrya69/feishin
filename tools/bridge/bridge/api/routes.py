@@ -153,6 +153,7 @@ class YouTubeCacheSettingsRequest(BaseModel):
     max_cache_gb: int | None = Field(default=None, ge=1, le=1000)
     show_cache_notifications: bool | None = None
     import_video_limit: int | None = Field(default=None, ge=0, le=10000)
+    quick_refresh_limit: int | None = Field(default=None, ge=1, le=10000)
 
 
 class YouTubeCacheRequest(BaseModel):
@@ -248,6 +249,18 @@ class YouTubeSubscriptionRequest(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
 
 
+class YouTubeCategoryRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class YouTubeCategoryOrderRequest(BaseModel):
+    category_ids: list[int] = Field(default_factory=list, max_length=500)
+
+
+class YouTubeSubscriptionCategoryRequest(BaseModel):
+    category_id: int | None = Field(default=None, ge=1)
+
+
 class YouTubeCachePublicRequest(BaseModel):
     video_id: str = Field(min_length=11, max_length=11)
 
@@ -258,6 +271,34 @@ def _youtube_library(settings: Settings) -> YouTubeLibrary:
     if key not in _YOUTUBE_LIBRARY_INSTANCES:
         _YOUTUBE_LIBRARY_INSTANCES[key] = YouTubeLibrary(data_dir / "bridge.sqlite3", _youtube_cache(settings))
     return _YOUTUBE_LIBRARY_INSTANCES[key]
+
+
+@youtube_public.get("/categories")
+def youtube_categories(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_library(settings).list_categories()
+
+
+@youtube_public.put("/categories/order")
+def youtube_categories_reorder(request: YouTubeCategoryOrderRequest, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return _youtube_library(settings).reorder_categories(request.category_ids)
+    except YouTubeLibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@youtube_public.post("/categories")
+def youtube_category_create(request: YouTubeCategoryRequest, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return {"category": _youtube_library(settings).create_category(request.name)}
+    except YouTubeLibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@youtube_public.delete("/categories/{category_id}")
+def youtube_category_delete(category_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    if not _youtube_library(settings).delete_category(category_id):
+        raise HTTPException(status_code=404, detail="Категория не найдена")
+    return {"deleted": True, "category_id": category_id}
 
 
 @youtube_public.get("/subscriptions")
@@ -334,11 +375,29 @@ def youtube_all_cover_image(settings: Settings = Depends(get_settings)):
     return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
+@youtube_public.put("/subscriptions/{subscription_id}/category")
+def youtube_subscription_category_update(subscription_id: int, request: YouTubeSubscriptionCategoryRequest, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return {"subscription": _youtube_library(settings).set_subscription_category(subscription_id, request.category_id)}
+    except YouTubeLibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @youtube_public.delete("/subscriptions/{subscription_id}")
 def youtube_subscription_delete(subscription_id: int, settings: Settings = Depends(get_settings)) -> dict:
     if not _youtube_library(settings).delete_subscription(subscription_id):
         raise HTTPException(status_code=404, detail="Канал не найден")
     return {"deleted": True, "subscription_id": subscription_id}
+
+
+@youtube_public.post("/subscriptions/refresh-all/cancel")
+def youtube_subscriptions_refresh_all_cancel(settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_library(settings).request_cancel_refresh()
+
+
+@youtube_public.post("/subscriptions/{subscription_id}/cancel")
+def youtube_subscription_refresh_cancel(subscription_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_library(settings).request_cancel_refresh(subscription_id)
 
 
 @youtube_public.get("/subscriptions/refresh-all/progress")
@@ -352,18 +411,21 @@ def youtube_subscription_progress(subscription_id: int, settings: Settings = Dep
 
 
 @youtube_public.post("/subscriptions/{subscription_id}/refresh")
-def youtube_subscription_refresh(subscription_id: int, settings: Settings = Depends(get_settings)) -> dict:
+def youtube_subscription_refresh(subscription_id: int, all_videos: bool = False, settings: Settings = Depends(get_settings)) -> dict:
     library = _youtube_library(settings)
     try:
-        return library.refresh_subscription(subscription_id)
+        return library.refresh_subscription(subscription_id, max_items=0 if all_videos else None)
     except YouTubeLibraryError as exc:
-        library._set_refresh_progress(subscription_id, stage="error", message=str(exc), done=True, error=str(exc))
+        if "остановлено пользователем" in str(exc).lower():
+            library._set_refresh_progress(subscription_id, stage="cancelled", message=str(exc), done=True, cancelled=True)
+        else:
+            library._set_refresh_progress(subscription_id, stage="error", message=str(exc), done=True, error=str(exc))
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @youtube_public.post("/subscriptions/refresh-all")
-def youtube_subscriptions_refresh_all(settings: Settings = Depends(get_settings)) -> dict:
-    return _youtube_library(settings).refresh_all()
+def youtube_subscriptions_refresh_all(all_videos: bool = False, settings: Settings = Depends(get_settings)) -> dict:
+    return _youtube_library(settings).refresh_all(all_videos=all_videos)
 
 
 @youtube_public.get("/videos")

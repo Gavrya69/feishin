@@ -21,7 +21,8 @@ DEFAULTS: dict[str, Any] = {
     "prefetch_count": 3,
     "max_cache_gb": 10,
     "show_cache_notifications": True,
-    "import_video_limit": 500,
+    "import_video_limit": 0,
+    "quick_refresh_limit": 100,
 }
 
 
@@ -124,6 +125,8 @@ class YouTubeCache:
             raise ValueError("show_cache_notifications должен быть булевым значением")
         if not isinstance(current["import_video_limit"], int) or not 0 <= current["import_video_limit"] <= 10000:
             raise ValueError("import_video_limit должен быть от 0 до 10000; 0 означает все видео")
+        if not isinstance(current["quick_refresh_limit"], int) or not 1 <= current["quick_refresh_limit"] <= 10000:
+            raise ValueError("quick_refresh_limit должен быть от 1 до 10000")
         # Keep cache within Bridge's data directory; avoid arbitrary path deletion.
         cache_dir = str(current["cache_dir"]).replace("\\", "/").strip(" /")
         if cache_dir != "tools/bridge/data/cache/youtube":

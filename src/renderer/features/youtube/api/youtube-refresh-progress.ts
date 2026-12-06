@@ -1,4 +1,6 @@
+import { createElement, type MouseEvent } from 'react';
 import { toast } from '/@/shared/components/toast/toast';
+import styles from '/@/shared/components/toast/toast.module.css';
 
 const API = 'http://127.0.0.1:8765/public/youtube';
 
@@ -32,6 +34,18 @@ export type YoutubeRefreshToast = {
     fail: (message: string) => void;
 };
 
+const withStopButton = (message: string, active: boolean, stopRequested: boolean, onStop: () => void) => createElement(
+    'div',
+    { className: styles.refreshMessage },
+    createElement('div', null, message),
+    active ? createElement('button', {
+        className: styles.stopButton,
+        disabled: stopRequested,
+        onClick: (event: MouseEvent<HTMLButtonElement>) => { event.stopPropagation(); onStop(); },
+        type: 'button',
+    }, stopRequested ? 'Останавливаю…' : 'Остановить процесс') : null,
+);
+
 const progressMessage = (data: ProgressPayload, isAll: boolean) => {
     if (isAll) {
         const total = data.total_channels ?? 0;
@@ -62,10 +76,19 @@ export const startYoutubeRefreshToast = (
     title: string,
     isAll = false,
 ): YoutubeRefreshToast => {
+    let active = true;
+    let fetching = false;
+    let stopRequested = false;
+    let timer: number | undefined;
+    const stopPolling = () => {
+        active = false;
+        if (timer !== undefined) window.clearInterval(timer);
+    };
     const id = toast.info({
         autoClose: false,
         loading: true,
         message: 'Подключаюсь к YouTube Bridge…',
+        onClose: stopPolling,
         title,
     });
     toast.update({
@@ -75,8 +98,25 @@ export const startYoutubeRefreshToast = (
         loading: true,
         autoClose: false,
     });
-    let active = true;
-    let fetching = false;
+    const cancelPath = progressPath.includes('refresh-all')
+        ? '/subscriptions/refresh-all/cancel'
+        : progressPath.replace(/\/progress$/, '/cancel');
+
+    const requestStop = async () => {
+        if (!active || stopRequested) return;
+        stopRequested = true;
+        toast.update({ id, title, message: withStopButton('Отправляю запрос на остановку…', true, true, requestStop), loading: true, autoClose: false });
+        try {
+            const response = await fetch(`${API}${cancelPath}`, { method: 'POST' });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            if (!active) return;
+            toast.update({ id, title, message: withStopButton('Остановка запрошена. Завершаю текущий запрос…', true, true, requestStop), loading: true, autoClose: false });
+        } catch {
+            if (!active) return;
+            stopRequested = false;
+            toast.update({ id, title, message: withStopButton('Не удалось отправить запрос остановки. Попробуй ещё раз.', true, false, requestStop), loading: true, autoClose: false });
+        }
+    };
 
     const updateProgress = async () => {
         if (!active || fetching) return;
@@ -89,7 +129,7 @@ export const startYoutubeRefreshToast = (
             toast.update({
                 id,
                 title,
-                message: progressMessage(data, isAll),
+                message: withStopButton(progressMessage(data, isAll), !data.done, stopRequested, requestStop),
                 loading: true,
                 autoClose: false,
             });
@@ -100,13 +140,12 @@ export const startYoutubeRefreshToast = (
         }
     };
 
-    const timer = window.setInterval(() => { void updateProgress(); }, 900);
+    timer = window.setInterval(() => { void updateProgress(); }, 900);
     void updateProgress();
 
     const stop = () => {
         if (!active) return false;
-        active = false;
-        window.clearInterval(timer);
+        stopPolling();
         return true;
     };
 

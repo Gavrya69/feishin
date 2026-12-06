@@ -34,6 +34,7 @@ import { YoutubeChannelContextMenu, YoutubeVideoContextMenu } from '/@/renderer/
 import { YouTubePlaybackTracker } from '/@/renderer/features/youtube/hooks/youtube-playback-tracker';
 import { AudioPlayers } from '/@/renderer/features/player/components/audio-players';
 import { ReleaseNotesModal } from '/@/renderer/release-notes-modal';
+import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
 
 const UpdateAvailableDialog = lazy(() =>
     import('./update-available-dialog').then((module) => ({
@@ -77,6 +78,7 @@ const ThemedApp = () => {
 
 const AppShell = memo(function AppShell() {
     const [webAudio, setWebAudio] = useState<WebAudio>();
+    const [notificationWidthMode] = useLocalStorage<string>({ defaultValue: 'auto', key: 'notification_width_mode' });
 
     const webAudioProvider = useMemo(() => {
         return { setWebAudio, webAudio };
@@ -95,7 +97,7 @@ const AppShell = memo(function AppShell() {
         <>
             <AppEffects />
             <Notifications
-                containerWidth="300px"
+                containerWidth={notificationWidthMode === 'fixed' ? '380px' : 'max-content'}
                 position="bottom-center"
                 styles={notificationStyles}
                 zIndex={50000}

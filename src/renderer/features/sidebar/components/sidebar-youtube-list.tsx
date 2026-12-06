@@ -15,6 +15,7 @@ import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { YoutubeChannelAction, YoutubeChannelContextMenu } from '/@/renderer/features/youtube/youtube-context-menus';
 import { youtubeSongForVideo } from '/@/renderer/features/youtube/youtube-video-list';
 import { YoutubeInfoModal } from '/@/renderer/features/youtube/youtube-info-modal';
+import { useYoutubeCategories, YoutubeCategory, YOUTUBE_GROUP_BY_CATEGORY_KEY } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
 import { startYoutubeRefreshToast } from '/@/renderer/features/youtube/api/youtube-refresh-progress';
 import {
     YoutubeChannelListItem,
@@ -25,7 +26,7 @@ import {
 import { AppRoute } from '/@/renderer/router/routes';
 import { usePlayButtonBehavior, useSidebarPlaylistMode } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
-import { RefreshButton } from '/@/renderer/features/shared/components/refresh-button';
+import { YoutubeRefreshButton } from '/@/renderer/features/youtube/components/youtube-refresh-button';
 import { Accordion } from '/@/shared/components/accordion/accordion';
 import { animationProps } from '/@/shared/components/animations/animation-props';
 import { animationVariants } from '/@/shared/components/animations/animation-variants';
@@ -54,7 +55,8 @@ type SubscriptionResponse = { subscriptions: YoutubeSubscription[] };
 type VideoResponse = { items: YoutubeVideoData[] };
 type RefreshAllResponse = {
     checked: number;
-    results: Array<{ added?: number; updated?: number; error?: string }>;
+    cancelled?: boolean;
+    results: Array<{ added?: number; updated?: number; error?: string; cancelled?: boolean }>;
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -167,21 +169,22 @@ const useYoutubeSidebarData = () => {
         };
     }, [reload]);
 
-    const refreshAll = useCallback(async () => {
+    const refreshAll = useCallback(async (full = false) => {
         setRefreshing(true);
-        const progressToast = startYoutubeRefreshToast('/subscriptions/refresh-all/progress', 'Обновляю все YouTube-каналы', true);
+        const progressToast = startYoutubeRefreshToast('/subscriptions/refresh-all/progress', full ? 'Полностью обновляю все YouTube-каналы' : 'Быстро обновляю YouTube-каналы', true);
         try {
-            const result = await request<RefreshAllResponse>('/subscriptions/refresh-all', { method: 'POST' });
+            const result = await request<RefreshAllResponse>(`/subscriptions/refresh-all${full ? '?all_videos=true' : ''}`, { method: 'POST' });
             const added = result.results.reduce((sum, item) => sum + (item.added || 0), 0);
             const updated = result.results.reduce((sum, item) => sum + (item.updated || 0), 0);
             const failed = result.results.filter((item) => item.error).length;
             await reload();
             notifySubscriptionsChanged();
-            const summary = `Проверено каналов: ${result.checked}. Новых видео: ${added}. Обновлено: ${updated}.${failed ? ` Ошибок: ${failed}.` : ''}`;
+            const summary = `${result.cancelled ? 'Остановлено пользователем. ' : ''}Проверено каналов: ${result.checked}. Новых видео: ${added}. Обновлено: ${updated}.${failed ? ` Ошибок: ${failed}.` : ''}`;
             progressToast.finish(summary);
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Не удалось обновить каналы YouTube';
-            progressToast.fail(message);
+            if (message.toLowerCase().includes('остановлено пользователем')) progressToast.finish('Обновление остановлено пользователем.');
+            else progressToast.fail(message);
         } finally {
             setRefreshing(false);
         }
@@ -209,7 +212,7 @@ const useYoutubeSidebarData = () => {
             }, 700);
             let refreshed: { added: number; updated?: number; shorts_skipped?: number };
             try {
-                refreshed = await request<{ added: number; updated?: number; shorts_skipped?: number }>(`/subscriptions/${subscriptionId}/refresh`, { method: 'POST' });
+                refreshed = await request<{ added: number; updated?: number; shorts_skipped?: number }>(`/subscriptions/${subscriptionId}/refresh?all_videos=true`, { method: 'POST' });
             } finally {
                 polling = false;
                 window.clearInterval(progressTimer);
@@ -227,17 +230,18 @@ const useYoutubeSidebarData = () => {
         }
     }, [reload]);
 
-    const refreshChannel = useCallback(async (subscription: YoutubeSubscription) => {
+    const refreshChannel = useCallback(async (subscription: YoutubeSubscription, full = false) => {
         setRefreshing(true);
-        const progressToast = startYoutubeRefreshToast(`/subscriptions/${subscription.id}/progress`, `Обновляю «${subscription.title}»`);
+        const progressToast = startYoutubeRefreshToast(`/subscriptions/${subscription.id}/progress`, `${full ? 'Полностью обновляю' : 'Быстро обновляю'} «${subscription.title}»`);
         try {
-            const result = await request<{ added: number; updated?: number; shorts_skipped?: number }>(`/subscriptions/${subscription.id}/refresh`, { method: 'POST' });
+            const result = await request<{ added: number; updated?: number; shorts_skipped?: number }>(`/subscriptions/${subscription.id}/refresh${full ? '?all_videos=true' : ''}`, { method: 'POST' });
             await reload();
             notifySubscriptionsChanged();
             progressToast.finish(`«${subscription.title}»: новых видео — ${result.added}; обновлено — ${result.updated ?? 0}; Shorts пропущено — ${result.shorts_skipped ?? 0}.`);
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Не удалось обновить канал';
-            progressToast.fail(message);
+            if (message.toLowerCase().includes('остановлено пользователем')) progressToast.finish('Обновление остановлено пользователем.');
+            else progressToast.fail(message);
         } finally {
             setRefreshing(false);
         }
@@ -270,11 +274,15 @@ const YoutubeSidebarRow = memo(({
     item,
     onAction,
     onReorder,
+    categories,
+    onAssignCategory,
 }: {
     iconOnly?: boolean;
     item: YoutubeChannelListItem;
     onAction: (action: YoutubeChannelAction, item: YoutubeChannelListItem) => void;
     onReorder: (sourceIds: string[], targetId: string, edge: 'bottom' | 'top' | null) => void;
+    categories: YoutubeCategory[];
+    onAssignCategory: (item: YoutubeChannelListItem, categoryId: number | null) => void;
 }) => {
     const location = useLocation();
     const playButtonBehavior = usePlayButtonBehavior();
@@ -318,7 +326,7 @@ const YoutubeSidebarRow = memo(({
     const handleContextMenu = (event: MouseEvent<HTMLAnchorElement>) => {
         event.preventDefault();
         event.stopPropagation();
-        YoutubeChannelContextMenu.call({ event, item, onAction });
+        YoutubeChannelContextMenu.call({ event, item, onAction, categories, onAssignCategory });
     };
 
     const image = (
@@ -448,8 +456,22 @@ export const SidebarYoutubeList = () => {
     const location = useLocation();
     const player = usePlayer();
     const data = useYoutubeSidebarData();
+    const categoryData = useYoutubeCategories();
+    const [groupByCategory] = useLocalStorage<boolean>({ defaultValue: false, key: YOUTUBE_GROUP_BY_CATEGORY_KEY });
 
     const { channelItems, handleReorder } = useYoutubeChannelOrder(data.subscriptions);
+
+    const assignChannelCategory = useCallback((item: YoutubeChannelListItem, categoryId: number | null) => {
+        const subscriptionId = item.youtubeSubscription?.id;
+        if (!subscriptionId) return;
+        void categoryData.assignCategory(subscriptionId, categoryId).then(() => {
+            toast.success({ message: categoryId == null ? `«${item.name}» убран из категории.` : `«${item.name}» перемещён в категорию.` });
+        }).catch((error: unknown) => toast.error({ message: error instanceof Error ? error.message : 'Не удалось изменить категорию канала' }));
+    }, [categoryData]);
+    const categoryMenuProps = {
+        categories: categoryData.categories,
+        onAssignCategory: assignChannelCategory,
+    };
 
     const playChannel = useCallback(async (item: YoutubeChannelListItem, playType: Play) => {
         try {
@@ -522,11 +544,11 @@ export const SidebarYoutubeList = () => {
                     <Group gap="xs" justify="space-between" pr="var(--theme-spacing-md)" wrap="nowrap">
                         <Text className={styles.name} fw={500}>YouTube</Text>
                         <Group gap="xs" wrap="nowrap">
-                            <RefreshButton
+                            <YoutubeRefreshButton
                                 loading={data.refreshing}
-                                onClick={(event) => { event.stopPropagation(); void data.refreshAll(); }}
+                                onQuickRefresh={() => void data.refreshAll(false)}
+                                onFullRefresh={() => void data.refreshAll(true)}
                                 size="xs"
-                                tooltip={{ label: 'Обновить' }}
                             />
                             <ActionIcon
                                 icon="add"
@@ -552,8 +574,24 @@ export const SidebarYoutubeList = () => {
                 <Accordion.Panel className={styles.panel}>
                     {data.loading ? <Text isMuted size="sm">Загрузка каналов…</Text> : null}
                     {data.loadError && <Text c="red" size="sm">Не удалось загрузить каналы: {data.loadError}</Text>}
-                    {channelItems.map((item) => (
-                        <YoutubeSidebarRow item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />
+                    {groupByCategory ? (
+                        <>
+                            {categoryData.categories.map((category) => {
+                                const items = channelItems.filter((item) => item.youtubeSubscription?.category_id === category.id);
+                                return items.length ? (
+                                    <div key={category.id}>
+                                        <Text fw={600} isMuted px="md" py="xs" size="sm">{category.name}</Text>
+                                        {items.map((item) => <YoutubeSidebarRow {...categoryMenuProps} item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}
+                                    </div>
+                                ) : null;
+                            })}
+                            {(() => {
+                                const items = channelItems.filter((item) => !item.youtubeSubscription?.category_id || !categoryData.categories.some((category) => category.id === item.youtubeSubscription?.category_id));
+                                return items.length ? <div><Text fw={600} isMuted px="md" py="xs" size="sm">Без категории</Text>{items.map((item) => <YoutubeSidebarRow {...categoryMenuProps} item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}</div> : null;
+                            })()}
+                        </>
+                    ) : channelItems.map((item) => (
+                        <YoutubeSidebarRow {...categoryMenuProps} item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />
                     ))}
                     {!data.loading && !data.loadError && channelItems.length === 0 && (
                         <Text isMuted size="sm">Каналы не подключены. Нажми «+», чтобы добавить канал.</Text>
@@ -572,7 +610,18 @@ export const CollapsedSidebarYoutubeList = () => {
     const location = useLocation();
     const player = usePlayer();
     const data = useYoutubeSidebarData();
+    const categoryData = useYoutubeCategories();
+    const [groupByCategory] = useLocalStorage<boolean>({ defaultValue: false, key: YOUTUBE_GROUP_BY_CATEGORY_KEY });
     const { channelItems, handleReorder } = useYoutubeChannelOrder(data.subscriptions);
+    const assignChannelCategory = useCallback((item: YoutubeChannelListItem, categoryId: number | null) => {
+        const subscriptionId = item.youtubeSubscription?.id;
+        if (!subscriptionId) return;
+        void categoryData.assignCategory(subscriptionId, categoryId).catch((error: unknown) => toast.error({ message: error instanceof Error ? error.message : 'Не удалось изменить категорию канала' }));
+    }, [categoryData]);
+    const categoryMenuProps = {
+        categories: categoryData.categories,
+        onAssignCategory: assignChannelCategory,
+    };
 
     const playChannel = useCallback(async (item: YoutubeChannelListItem, playType: Play) => {
         try {
@@ -632,13 +681,21 @@ export const CollapsedSidebarYoutubeList = () => {
                     tooltip={{ label: isOpen ? 'Свернуть' : 'Развернуть' }}
                     variant="subtle"
                 />
-                <RefreshButton loading={data.refreshing} onClick={() => void data.refreshAll()} size="xs" tooltip={{ label: 'Обновить' }} />
+                <YoutubeRefreshButton loading={data.refreshing} onQuickRefresh={() => void data.refreshAll(false)} onFullRefresh={() => void data.refreshAll(true)} size="xs" />
                 <ActionIcon icon="add" onClick={() => openConnectChannelModal(data.connectChannel)} size="xs" tooltip={{ label: 'Подключить канал' }} variant="subtle" />
                 <ActionIcon component={Link} icon="list" to={AppRoute.YOUTUBE} size="xs" tooltip={{ label: 'Просмотреть каналы' }} variant="subtle" />
             </Group>
-            {isOpen && channelItems.map((item) => (
-                <YoutubeSidebarRow iconOnly item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />
-            ))}
+            {isOpen && (groupByCategory ? (
+                <>
+                    {categoryData.categories.map((category) => {
+                        const items = channelItems.filter((item) => item.youtubeSubscription?.category_id === category.id);
+                        return items.length ? <div key={category.id}><Text fw={600} isMuted size="sm" ta="center">{category.name}</Text>{items.map((item) => <YoutubeSidebarRow {...categoryMenuProps} iconOnly item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}</div> : null;
+                    })}
+                    {channelItems.filter((item) => !item.youtubeSubscription?.category_id).map((item) => <YoutubeSidebarRow {...categoryMenuProps} iconOnly item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />)}
+                </>
+            ) : channelItems.map((item) => (
+                <YoutubeSidebarRow {...categoryMenuProps} iconOnly item={item} key={item.id} onAction={handleAction} onReorder={handleReorder} />
+            )))}
         </div>
     );
 };

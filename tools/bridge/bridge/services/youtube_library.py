@@ -174,42 +174,28 @@ def normalize_channel_url(value: str) -> str:
     return f"https://www.youtube.com{path}/videos"
 
 
-def _list_channel_short_ids(channel_id: str, candidate_ids: list[str], max_items: int) -> set[str]:
-    """Return Shorts IDs from the channel's dedicated Shorts tab.
-
-    YouTube Data API doesn't expose an explicit Shorts flag. The /shorts/{id}
-    URL also isn't a reliable classifier: regular short music videos can load
-    there too. yt-dlp's channel-tab extractor distinguishes actual Shorts by
-    their listing renderer, so read that tab once and intersect it with IDs
-    from the API uploads playlist.
-    """
-    if not candidate_ids:
-        return set()
-
+def _run_yt_dlp_flat_playlist(url: str, max_items: int, purpose: str) -> list[dict[str, Any]]:
+    """Fetch flat playlist entries through yt-dlp, honoring an optional cookies.txt."""
     executable = shutil.which("yt-dlp")
     command = [executable] if executable else [sys.executable, "-m", "yt_dlp"]
     bridge_dir = Path(__file__).resolve().parents[2]
     cookies_path = bridge_dir / "cookies.txt"
     if cookies_path.is_file():
         command += ["--cookies", str(cookies_path)]
-    command += [
-        "--flat-playlist", "--dump-single-json", "--skip-download",
-        "--ignore-errors", "--no-warnings",
-    ]
-    probe_limit = max(max_items, len(candidate_ids)) if max_items > 0 else len(candidate_ids)
-    if probe_limit > 0:
-        command += ["--playlist-end", str(probe_limit)]
-    command.append(f"https://www.youtube.com/channel/{channel_id}/shorts")
+    command += ["--flat-playlist", "--dump-single-json", "--skip-download", "--ignore-errors", "--no-warnings"]
+    if max_items > 0:
+        command += ["--playlist-end", str(max_items)]
+    command.append(url)
 
     try:
         result = subprocess.run(
             command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=max(90, min(600, 30 + probe_limit // 10)), check=False,
+            timeout=600 if max_items <= 0 else max(90, min(600, 30 + max_items // 10)), check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        raise YouTubeLibraryError("Не удалось определить Shorts: yt-dlp превысил время ожидания. Повтори обновление или добавь cookies.txt.") from exc
+        raise YouTubeLibraryError(f"Не удалось получить {purpose}: yt-dlp превысил время ожидания. Повтори попытку или добавь cookies.txt.") from exc
     except OSError as exc:
-        raise YouTubeLibraryError("Для определения Shorts нужен yt-dlp. Проверь установку yt-dlp в окружении Bridge.") from exc
+        raise YouTubeLibraryError("Для резервного получения публикаций нужен yt-dlp. Проверь установку yt-dlp в окружении Bridge.") from exc
 
     stdout = (result.stdout or "").strip()
     stderr_text = (result.stderr or "").strip()
@@ -218,10 +204,10 @@ def _list_channel_short_ids(channel_id: str, candidate_ids: list[str], max_items
         "sign in to confirm", "use --cookies", "cookies are no longer valid",
         "confirm you're not a bot", "confirm you’re not a bot", "login required",
     )):
-        raise YouTubeLibraryError("YouTube требует cookies для определения Shorts. Положи экспортированный cookies.txt рядом с .env в tools/bridge и повтори обновление.")
+        raise YouTubeLibraryError(f"YouTube требует cookies для получения {purpose}. Положи экспортированный cookies.txt рядом с .env в tools/bridge и повтори попытку.")
     if result.returncode != 0:
         details = stderr_text[-500:] or "yt-dlp завершился с ошибкой"
-        raise YouTubeLibraryError(f"Не удалось получить вкладку Shorts канала. {details}")
+        raise YouTubeLibraryError(f"Не удалось получить {purpose}. {details}")
 
     payload: dict[str, Any] | None = None
     if stdout:
@@ -239,22 +225,41 @@ def _list_channel_short_ids(channel_id: str, candidate_ids: list[str], max_items
                     payload = decoded
                     break
     if payload is None:
-        details = stderr_text[-500:] or "yt-dlp не вернул список Shorts"
-        raise YouTubeLibraryError(f"Не удалось получить вкладку Shorts канала. {details}")
+        details = stderr_text[-500:] or "yt-dlp не вернул список публикаций"
+        raise YouTubeLibraryError(f"Не удалось получить {purpose}. {details}")
+    return [entry for entry in payload.get("entries") or [] if isinstance(entry, dict)]
 
+
+def _entry_video_id(entry: dict[str, Any]) -> str | None:
+    video_id = str(entry.get("id") or "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        video_url = str(entry.get("url") or entry.get("webpage_url") or "")
+        match = re.search(r"(?:shorts/|watch\?v=|youtu\.be/|embed/)([A-Za-z0-9_-]{11})", video_url)
+        video_id = match.group(1) if match else ""
+    return video_id if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) else None
+
+
+def _list_channel_upload_entries(channel_id: str, max_items: int) -> list[dict[str, Any]]:
+    return _run_yt_dlp_flat_playlist(
+        f"https://www.youtube.com/channel/{channel_id}/videos", max_items, "список публикаций канала",
+    )
+
+
+def _list_channel_short_ids(channel_id: str, candidate_ids: list[str], max_items: int) -> set[str]:
+    """Return Shorts IDs from the channel's dedicated Shorts tab.
+
+    YouTube Data API doesn't expose an explicit Shorts flag. The /shorts/{id}
+    URL isn't a reliable classifier, so use the channel's dedicated Shorts tab.
+    """
+    if not candidate_ids:
+        return set()
+
+    probe_limit = max(max_items, len(candidate_ids)) if max_items > 0 else len(candidate_ids)
+    entries = _run_yt_dlp_flat_playlist(
+        f"https://www.youtube.com/channel/{channel_id}/shorts", probe_limit, "вкладку Shorts канала",
+    )
     candidate_set = set(candidate_ids)
-    short_ids: set[str] = set()
-    for entry in payload.get("entries") or []:
-        if not isinstance(entry, dict):
-            continue
-        video_id = str(entry.get("id") or "")
-        if not video_id:
-            video_url = str(entry.get("url") or entry.get("webpage_url") or "")
-            match = re.search(r"(?:shorts/|[?&]v=)([A-Za-z0-9_-]{11})", video_url)
-            video_id = match.group(1) if match else ""
-        if video_id in candidate_set:
-            short_ids.add(video_id)
-    return short_ids
+    return {video_id for entry in entries if (video_id := _entry_video_id(entry)) in candidate_set}
 
 
 class YouTubeLibrary:
@@ -263,6 +268,8 @@ class YouTubeLibrary:
         self.cache = cache
         self._progress_lock = threading.Lock()
         self._refresh_progress: dict[int, dict[str, Any]] = {}
+        self._cancelled_refreshes: set[int] = set()
+        self._cancel_refresh_all = threading.Event()
         self._refresh_all_progress: dict[str, Any] = {
             'stage': 'idle', 'message': 'Ожидание', 'active': False, 'done': True,
             'current_index': 0, 'total_channels': 0, 'channels_done': 0,
@@ -307,6 +314,12 @@ class YouTubeLibrary:
                     is_short INTEGER NOT NULL CHECK(is_short IN (0, 1)),
                     checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS youtube_categories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
             """)
             # Migration for databases created by earlier YouTube Bridge versions.
             subscription_columns = {row[1] for row in db.execute("PRAGMA table_info(external_subscriptions)").fetchall()}
@@ -316,6 +329,8 @@ class YouTubeLibrary:
                 db.execute("ALTER TABLE external_subscriptions ADD COLUMN subscriber_count INTEGER")
             if "custom_cover_path" not in subscription_columns:
                 db.execute("ALTER TABLE external_subscriptions ADD COLUMN custom_cover_path TEXT")
+            if "category_id" not in subscription_columns:
+                db.execute("ALTER TABLE external_subscriptions ADD COLUMN category_id INTEGER REFERENCES youtube_categories(id) ON DELETE SET NULL")
             for name, sql_type in (("public_video_count", "INTEGER"), ("channel_view_count", "INTEGER"), ("channel_created_at", "TEXT"), ("last_video_published_at", "TEXT")):
                 if name not in subscription_columns:
                     db.execute(f"ALTER TABLE external_subscriptions ADD COLUMN {name} {sql_type}")
@@ -508,6 +523,63 @@ class YouTubeLibrary:
             path.unlink(missing_ok=True)
         return True
 
+
+    def list_categories(self) -> dict[str, Any]:
+        with self._connect() as db:
+            rows = db.execute("SELECT id,name,sort_order,created_at FROM youtube_categories ORDER BY sort_order,id").fetchall()
+        return {"categories": [dict(row) for row in rows]}
+
+    def reorder_categories(self, category_ids: list[int]) -> dict[str, Any]:
+        with self._connect() as db:
+            rows = db.execute("SELECT id FROM youtube_categories ORDER BY sort_order,id").fetchall()
+            existing_ids = [int(row["id"]) for row in rows]
+            requested_ids = [int(value) for value in category_ids]
+            if len(requested_ids) != len(set(requested_ids)) or set(requested_ids) != set(existing_ids):
+                raise YouTubeLibraryError("Порядок категорий не соответствует существующему списку")
+            for order, category_id in enumerate(requested_ids):
+                db.execute("UPDATE youtube_categories SET sort_order=? WHERE id=?", (order, category_id))
+        return self.list_categories()
+
+    def create_category(self, name: str) -> dict[str, Any]:
+        name = " ".join(str(name or "").split())
+        if not name:
+            raise YouTubeLibraryError("Укажи название категории")
+        if len(name) > 80:
+            raise YouTubeLibraryError("Название категории не должно быть длиннее 80 символов")
+        with self._connect() as db:
+            exists = db.execute("SELECT id FROM youtube_categories WHERE name=? COLLATE NOCASE", (name,)).fetchone()
+            if exists:
+                raise YouTubeLibraryError("Категория с таким названием уже существует")
+            sort_order = db.execute("SELECT COALESCE(MAX(sort_order),-1)+1 FROM youtube_categories").fetchone()[0]
+            cursor = db.execute("INSERT INTO youtube_categories(name,sort_order) VALUES(?,?)", (name, sort_order))
+            row = db.execute("SELECT id,name,sort_order,created_at FROM youtube_categories WHERE id=?", (cursor.lastrowid,)).fetchone()
+        return dict(row)
+
+    def delete_category(self, category_id: int) -> bool:
+        with self._connect() as db:
+            row = db.execute("SELECT id FROM youtube_categories WHERE id=?", (category_id,)).fetchone()
+            if not row:
+                return False
+            # Channels are retained; removing a category only ungroups them.
+            db.execute("UPDATE external_subscriptions SET category_id=NULL WHERE category_id=?", (category_id,))
+            db.execute("DELETE FROM youtube_categories WHERE id=?", (category_id,))
+        return True
+
+    def set_subscription_category(self, subscription_id: int, category_id: int | None) -> dict[str, Any]:
+        with self._connect() as db:
+            subscription = db.execute(
+                "SELECT * FROM external_subscriptions WHERE id=? AND provider='youtube'", (subscription_id,)
+            ).fetchone()
+            if not subscription:
+                raise YouTubeLibraryError("Канал не найден")
+            if category_id is not None:
+                category = db.execute("SELECT id FROM youtube_categories WHERE id=?", (category_id,)).fetchone()
+                if not category:
+                    raise YouTubeLibraryError("Категория не найдена")
+            db.execute("UPDATE external_subscriptions SET category_id=? WHERE id=?", (category_id, subscription_id))
+            updated = db.execute("SELECT * FROM external_subscriptions WHERE id=?", (subscription_id,)).fetchone()
+        return self._public_subscription(updated)
+
     def add_subscription(self, url: str) -> dict[str, Any]:
         normalized = normalize_channel_url(url)
         info = _api_channel_from_url(normalized)
@@ -537,6 +609,28 @@ class YouTubeLibrary:
             db.execute("DELETE FROM external_subscriptions WHERE id=?", (subscription_id,))
         return True
 
+    def request_cancel_refresh(self, subscription_id: int | None = None) -> dict[str, Any]:
+        with self._progress_lock:
+            if subscription_id is None:
+                self._cancel_refresh_all.set()
+                current_id = self._refresh_all_progress.get("current_subscription_id")
+                if current_id is not None:
+                    self._cancelled_refreshes.add(int(current_id))
+                self._refresh_all_progress["cancel_requested"] = True
+            else:
+                self._cancelled_refreshes.add(int(subscription_id))
+                progress = self._refresh_progress.setdefault(int(subscription_id), {})
+                progress["cancel_requested"] = True
+        return {"requested": True, "subscription_id": subscription_id}
+
+    def _check_cancelled(self, subscription_id: int) -> None:
+        if self._cancel_refresh_all.is_set() or subscription_id in self._cancelled_refreshes:
+            self._set_refresh_progress(
+                subscription_id, stage="cancelled", message="Остановлено пользователем",
+                done=True, cancelled=True,
+            )
+            raise YouTubeLibraryError("Обновление остановлено пользователем")
+
     def get_refresh_progress(self, subscription_id: int) -> dict[str, Any]:
         with self._progress_lock:
             return dict(self._refresh_progress.get(subscription_id, {
@@ -564,8 +658,12 @@ class YouTubeLibrary:
         return progress
 
     def refresh_subscription(self, subscription_id: int, max_items: int | None = None) -> dict[str, Any]:
+        with self._progress_lock:
+            if not self._refresh_all_progress.get("active"):
+                self._cancelled_refreshes.discard(subscription_id)
+        self._check_cancelled(subscription_id)
         if max_items is None:
-            max_items = int(self.cache.get_settings().get("import_video_limit", 500))
+            max_items = int(self.cache.get_settings().get("quick_refresh_limit", 100))
         with self._connect() as db:
             subscription = db.execute("SELECT * FROM external_subscriptions WHERE id=? AND provider='youtube'", (subscription_id,)).fetchone()
         if not subscription:
@@ -590,6 +688,7 @@ class YouTubeLibrary:
         page_token = None
         self._set_refresh_progress(subscription_id, stage="playlist", message="Собираю список публикаций…", processed=0, total=0, done=False)
         while max_items == 0 or len(playlist_items) < max_items:
+            self._check_cancelled(subscription_id)
             remaining = 50 if max_items == 0 else min(50, max_items - len(playlist_items))
             params: dict[str, Any] = {"part": "snippet,contentDetails", "playlistId": uploads_id, "maxResults": remaining}
             if page_token:
@@ -613,14 +712,39 @@ class YouTubeLibrary:
                 video_ids.append(video_id)
                 published_by_id[video_id] = _normalize_publication_date(content.get("videoPublishedAt") or snip.get("publishedAt"))
 
+        # Some channels return an empty uploads playlist through Data API even though
+        # their public /videos tab is populated. Recover IDs through yt-dlp, then keep
+        # metadata enrichment on the YouTube Data API path.
+        if not video_ids and (_nonnegative_int(stats.get("videoCount")) or 0) > 0:
+            self._set_refresh_progress(
+                subscription_id, stage="playlist-fallback",
+                message="YouTube API не вернул публикации. Проверяю вкладку «Видео»…",
+                processed=0, total=0, done=False,
+            )
+            fallback_entries = _list_channel_upload_entries(channel_id, max_items)
+            for entry in fallback_entries:
+                video_id = _entry_video_id(entry)
+                if not video_id or video_id in published_by_id:
+                    continue
+                video_ids.append(video_id)
+                published_by_id[video_id] = _normalize_publication_date(
+                    entry.get("release_timestamp") or entry.get("timestamp") or entry.get("upload_date")
+                )
+            if not video_ids:
+                raise YouTubeLibraryError(
+                    "YouTube API вернул пустой список загрузок, а резервное чтение вкладки «Видео» не нашло публикаций. "
+                    "Проверь доступ к каналу и cookies.txt."
+                )
+
         # Fetch the lightweight video metadata before classifying Shorts. The API call
         # costs the same per 50 IDs, but gives us duration so long regular videos are
         # never incorrectly removed just because /shorts/ keeps its route.
         api_videos: dict[str, dict[str, Any]] = {}
         self._set_refresh_progress(subscription_id, stage="metadata", message=f"Получаю длительности видео: 0 из {len(video_ids)}", processed=0, total=len(video_ids), done=False)
         for offset in range(0, len(video_ids), 50):
+            self._check_cancelled(subscription_id)
             ids = video_ids[offset:offset + 50]
-            response = _youtube_api("videos", {"part": "snippet,contentDetails,statistics", "id": ",".join(ids)})
+            response = _youtube_api("videos", {"part": "snippet,contentDetails,statistics,status", "id": ",".join(ids)})
             for video in response.get("items") or []:
                 api_videos[video["id"]] = video
             processed = min(offset + len(ids), len(video_ids))
@@ -633,10 +757,14 @@ class YouTubeLibrary:
             existing_metadata: dict[str, dict[str, Any]] = {}
             for row in existing_rows:
                 try:
-                    existing_metadata[row["external_id"]] = json.loads(row["metadata_json"] or "{}")
+                    metadata = json.loads(row["metadata_json"] or "{}")
                 except (json.JSONDecodeError, TypeError):
-                    existing_metadata[row["external_id"]] = {}
-            existing_ids = [row["external_id"] for row in existing_rows]
+                    metadata = {}
+                if metadata.get("channel_id") and metadata.get("channel_id") != channel_id:
+                    db.execute("DELETE FROM external_items WHERE provider='youtube' AND subscription_id=? AND external_id=?", (subscription_id, row["external_id"]))
+                    continue
+                existing_metadata[row["external_id"]] = metadata
+            existing_ids = list(existing_metadata)
             cached_flags = {row["video_id"]: bool(row["is_short"]) for row in db.execute(
                 "SELECT video_id,is_short FROM youtube_video_flags"
             ).fetchall()}
@@ -658,12 +786,12 @@ class YouTubeLibrary:
         # Recheck all videos with missing/short durations against the channel's
         # actual Shorts tab. Old flags are intentionally ignored here because the
         # previous URL-based check incorrectly classified ordinary music videos.
-        probe_ids = list(dict.fromkeys(video_ids + [
-            video_id for video_id in existing_ids
-            if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id)
-        ]))
+        # Only classify videos included in this refresh pass. A quick refresh is
+        # deliberately bounded to the newest N uploads; full refresh visits every upload.
+        probe_ids = list(dict.fromkeys(video_ids))
         uncertain_ids: list[str] = []
         for video_id in probe_ids:
+            self._check_cancelled(subscription_id)
             video = api_videos.get(video_id)
             duration = (
                 _parse_iso_duration(((video or {}).get("contentDetails") or {}).get("duration"))
@@ -682,23 +810,27 @@ class YouTubeLibrary:
             )
             try:
                 short_ids_from_tab = _list_channel_short_ids(channel_id, probe_ids, max_items)
-            except YouTubeLibraryError:
-                raise
-            else:
-                with self._connect() as db:
-                    for checked_count, video_id in enumerate(uncertain_ids, start=1):
-                        is_short = video_id in short_ids_from_tab
-                        cached_flags[video_id] = is_short
-                        db.execute(
-                            "INSERT OR REPLACE INTO youtube_video_flags(video_id,is_short,checked_at) VALUES(?,?,?)",
-                            (video_id, int(is_short), _now()),
+            except YouTubeLibraryError as exc:
+                if "does not have a shorts tab" not in str(exc).lower() and "не имеет вкладки shorts" not in str(exc).lower():
+                    raise
+                # The absence of a Shorts tab is normal for many channels; none of
+                # the candidate uploads are Shorts in that case.
+                short_ids_from_tab = set()
+            with self._connect() as db:
+                for checked_count, video_id in enumerate(uncertain_ids, start=1):
+                    self._check_cancelled(subscription_id)
+                    is_short = video_id in short_ids_from_tab
+                    cached_flags[video_id] = is_short
+                    db.execute(
+                        "INSERT OR REPLACE INTO youtube_video_flags(video_id,is_short,checked_at) VALUES(?,?,?)",
+                        (video_id, int(is_short), _now()),
+                    )
+                    if checked_count % 25 == 0 or checked_count == len(uncertain_ids):
+                        self._set_refresh_progress(
+                            subscription_id, stage="classify",
+                            message=f"Классифицировано видео: {checked_count} из {len(uncertain_ids)}",
+                            processed=checked_count, total=len(uncertain_ids), done=False,
                         )
-                        if checked_count % 25 == 0 or checked_count == len(uncertain_ids):
-                            self._set_refresh_progress(
-                                subscription_id, stage="classify",
-                                message=f"Классифицировано видео: {checked_count} из {len(uncertain_ids)}",
-                                processed=checked_count, total=len(uncertain_ids), done=False,
-                            )
 
         shorts_skipped = sum(1 for video_id in video_ids if cached_flags.get(video_id) is True)
         unclassified_skipped = sum(1 for video_id in video_ids if video_id not in cached_flags)
@@ -710,7 +842,7 @@ class YouTubeLibrary:
             for offset in range(0, len(short_ids), 400):
                 batch = short_ids[offset:offset + 400]
                 placeholders = ",".join("?" for _ in batch)
-                db.execute(f"DELETE FROM external_items WHERE provider='youtube' AND external_id IN ({placeholders})", batch)
+                db.execute(f"DELETE FROM external_items WHERE provider='youtube' AND subscription_id=? AND external_id IN ({placeholders})", (subscription_id, *batch))
 
         regular_video_ids = [video_id for video_id in video_ids if cached_flags.get(video_id) is False]
         videos = {video_id: api_videos[video_id] for video_id in regular_video_ids if video_id in api_videos}
@@ -719,17 +851,48 @@ class YouTubeLibrary:
         added = updated = 0
         with self._connect() as db:
             for video_id in regular_video_ids:
+                self._check_cancelled(subscription_id)
                 video = videos.get(video_id)
                 if not video:
+                    # videos.list omits deleted, private, or otherwise unavailable
+                    # videos. Remove stale rows only from this channel.
+                    db.execute("DELETE FROM external_items WHERE provider='youtube' AND subscription_id=? AND external_id=?", (subscription_id, video_id))
                     continue
                 vs = video.get("snippet") or {}
                 vc = video.get("contentDetails") or {}
                 vst = video.get("statistics") or {}
+                status = video.get("status") or {}
+                region = vc.get("regionRestriction") or {}
+                region_code = os.getenv("YOUTUBE_REGION_CODE", "SE").strip().upper()
+                blocked = {str(code).upper() for code in (region.get("blocked") or [])}
+                allowed = {str(code).upper() for code in (region.get("allowed") or [])}
+                unavailable = (
+                    (status.get("privacyStatus") not in (None, "public", "unlisted"))
+                    or status.get("uploadStatus") in ("deleted", "rejected", "failed")
+                    or region_code in blocked
+                    or (bool(allowed) and region_code not in allowed)
+                )
+                # A stale/mixed playlist response must never move a video to the
+                # wrong channel. YouTube video IDs are global; channelId is authoritative.
+                if vs.get("channelId") != channel_id:
+                    # Channel ownership is mandatory: never save a video if the
+                    # API does not confirm that it belongs to this subscription.
+                    # Remove only this subscription's stale row; another channel
+                    # may legitimately own the same external ID in legacy data.
+                    db.execute(
+                        "DELETE FROM external_items WHERE provider='youtube' AND subscription_id=? AND external_id=?",
+                        (subscription_id, video_id),
+                    )
+                    continue
+                if unavailable:
+                    db.execute("DELETE FROM external_items WHERE provider='youtube' AND subscription_id=? AND external_id=?", (subscription_id, video_id))
+                    continue
                 published_at = _normalize_publication_date(vs.get("publishedAt")) or published_by_id.get(video_id)
                 thumbnails = vs.get("thumbnails") or {}
                 thumbnail = next((thumbnails[k].get("url") for k in ("maxres", "standard", "high", "medium", "default") if isinstance(thumbnails.get(k), dict) and thumbnails[k].get("url")), None)
                 duration = _parse_iso_duration(vc.get("duration"))
                 metadata = {"thumbnail": thumbnail, "duration_seconds": duration, "channel_title": vs.get("channelTitle") or snippet.get("title") or subscription["title"],
+                    "channel_id": vs.get("channelId") or channel_id,
                     "description": vs.get("description") or "", "view_count": _nonnegative_int(vst.get("viewCount")), "published_at": published_at,
                     "tags": vs.get("tags") or [], "categories": [vs["categoryId"]] if vs.get("categoryId") else [], "language": vs.get("defaultAudioLanguage") or vs.get("defaultLanguage")}
                 before = db.execute("SELECT metadata_json FROM external_items WHERE provider='youtube' AND external_id=?", (video_id,)).fetchone()
@@ -777,7 +940,9 @@ class YouTubeLibrary:
         )
         return result
 
-    def refresh_all(self) -> dict[str, Any]:
+    def refresh_all(self, all_videos: bool = False) -> dict[str, Any]:
+        self._cancel_refresh_all.clear()
+        self._cancelled_refreshes.clear()
         with self._connect() as db:
             subscriptions = db.execute(
                 "SELECT id,title FROM external_subscriptions WHERE provider='youtube' AND enabled=1 ORDER BY id"
@@ -793,7 +958,11 @@ class YouTubeLibrary:
             }
         results: list[dict[str, Any]] = []
         added_total = updated_total = errors_total = 0
+        cancelled = False
         for index, row in enumerate(subscriptions, start=1):
+            if self._cancel_refresh_all.is_set():
+                cancelled = True
+                break
             subscription_id = int(row["id"])
             title = str(row["title"] or f"Канал {index}")
             self._set_refresh_progress(
@@ -809,15 +978,20 @@ class YouTubeLibrary:
                     "current_processed": 0, "current_total": 0,
                 })
             try:
-                result = self.refresh_subscription(subscription_id)
+                result = self.refresh_subscription(subscription_id, max_items=0) if all_videos else self.refresh_subscription(subscription_id)
                 results.append(result)
                 added_total += int(result.get("added", 0) or 0)
                 updated_total += int(result.get("updated", 0) or 0)
             except Exception as exc:
                 message = str(exc) or exc.__class__.__name__
-                self._set_refresh_progress(subscription_id, stage="error", message=message, done=True, error=message)
-                results.append({"subscription_id": subscription_id, "error": message})
-                errors_total += 1
+                if "остановлено пользователем" in message.lower() or self._cancel_refresh_all.is_set():
+                    cancelled = True
+                    self._set_refresh_progress(subscription_id, stage="cancelled", message="Остановлено пользователем", done=True, cancelled=True)
+                    results.append({"subscription_id": subscription_id, "cancelled": True})
+                else:
+                    self._set_refresh_progress(subscription_id, stage="error", message=message, done=True, error=message)
+                    results.append({"subscription_id": subscription_id, "error": message})
+                    errors_total += 1
             with self._progress_lock:
                 self._refresh_all_progress.update({
                     "channels_done": index, "videos_added": added_total, "videos_updated": updated_total,
@@ -826,12 +1000,16 @@ class YouTubeLibrary:
                 })
         with self._progress_lock:
             self._refresh_all_progress.update({
-                "stage": "done", "message": f"Готово: обновлено каналов {total}; новых видео {added_total}",
-                "active": False, "done": True, "channels_done": total,
+                "stage": "cancelled" if cancelled or self._cancel_refresh_all.is_set() else "done",
+                "message": f"Остановлено: обновлено каналов {self._refresh_all_progress.get('channels_done', 0)} из {total}" if cancelled or self._cancel_refresh_all.is_set() else f"Готово: обновлено каналов {total}; новых видео {added_total}",
+                "active": False, "done": True, "cancelled": bool(cancelled or self._cancel_refresh_all.is_set()), "channels_done": self._refresh_all_progress.get('channels_done', 0) if cancelled or self._cancel_refresh_all.is_set() else total,
                 "videos_added": added_total, "videos_updated": updated_total, "errors": errors_total,
                 "current_message": "Готово", "current_processed": 0, "current_total": 0,
             })
-        return {"checked": total, "results": results}
+        was_cancelled = bool(cancelled or self._cancel_refresh_all.is_set())
+        self._cancel_refresh_all.clear()
+        self._cancelled_refreshes.clear()
+        return {"checked": self._refresh_all_progress.get("channels_done", 0) if was_cancelled else total, "cancelled": was_cancelled, "results": results}
 
     def list_items(self, subscription_id: int | None = None, limit: int = 500, offset: int = 0) -> dict[str, Any]:
         with self._connect() as db:

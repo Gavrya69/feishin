@@ -8,6 +8,7 @@ import {
     YoutubeSong,
     YoutubeVideoData,
 } from '/@/renderer/features/youtube/youtube-types';
+import { YoutubeCategory } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
 
 export type YoutubeVideoAction = 'play' | 'next' | 'last' | 'shuffle' | 'cache' | 'open' | 'info';
 export type YoutubeChannelAction =
@@ -33,6 +34,8 @@ type ChannelMenuProps = {
     event: React.MouseEvent<unknown>;
     item: YoutubeChannelListItem;
     onAction: (action: YoutubeChannelAction, item: YoutubeChannelListItem) => void;
+    categories?: YoutubeCategory[];
+    onAssignCategory?: (item: YoutubeChannelListItem, categoryId: number | null) => void;
 };
 
 function useOpenAtPointer(event: React.MouseEvent<unknown>, call: unknown) {
@@ -91,7 +94,12 @@ export const YoutubeVideoContextMenu = createCallable<VideoMenuProps, void>(
 
 export type YoutubeChannelContextMenuContentProps = Omit<ChannelMenuProps, 'event'>;
 
-export const YoutubeChannelContextMenuContent = ({ item, onAction }: YoutubeChannelContextMenuContentProps) => {
+export const YoutubeChannelContextMenuContent = ({
+    item,
+    onAction,
+    categories = [],
+    onAssignCategory,
+}: YoutubeChannelContextMenuContentProps) => {
     const allVideos = Boolean(item.youtubeAllVideos);
     const run = (action: YoutubeChannelAction) => onAction(action, item);
 
@@ -110,8 +118,23 @@ export const YoutubeChannelContextMenuContent = ({ item, onAction }: YoutubeChan
                 </ContextMenu.SubmenuContent>
             </ContextMenu.Submenu>
             <ContextMenu.Item leftIcon="refresh" onSelect={() => run(allVideos ? 'refresh-all' : 'refresh')}>
-                {allVideos ? 'Проверить все каналы' : 'Обновить публикации'}
+                {allVideos ? 'Проверить все каналы' : 'Быстро обновить публикации'}
             </ContextMenu.Item>
+            {!allVideos && onAssignCategory && (
+                <ContextMenu.Submenu>
+                    <ContextMenu.SubmenuTarget>
+                        <ContextMenu.Item leftIcon="folder" rightIcon="arrowRightS">Категория</ContextMenu.Item>
+                    </ContextMenu.SubmenuTarget>
+                    <ContextMenu.SubmenuContent>
+                        <ContextMenu.Item leftIcon="folder" onSelect={() => onAssignCategory(item, null)}>Без категории</ContextMenu.Item>
+                        {categories.map((category) => (
+                            <ContextMenu.Item key={category.id} leftIcon={item.youtubeSubscription?.category_id === category.id ? 'check' : 'folder'} onSelect={() => onAssignCategory(item, category.id)}>
+                                {category.name}
+                            </ContextMenu.Item>
+                        ))}
+                    </ContextMenu.SubmenuContent>
+                </ContextMenu.Submenu>
+            )}
             <ContextMenu.Item leftIcon="info" onSelect={() => run('info')}>Информация</ContextMenu.Item>
             {!allVideos && <ContextMenu.Item leftIcon="externalLink" onSelect={() => run('open')}>Открыть канал на YouTube</ContextMenu.Item>}
             {!allVideos && <ContextMenu.Divider />}
@@ -121,14 +144,19 @@ export const YoutubeChannelContextMenuContent = ({ item, onAction }: YoutubeChan
 };
 
 export const YoutubeChannelContextMenu = createCallable<ChannelMenuProps, void>(
-    ({ call, event, item, onAction }) => {
+    ({ call, event, item, onAction, categories, onAssignCategory }) => {
         const triggerRef = useOpenAtPointer(event, call);
         return (
             <ContextMenu>
                 <ContextMenu.Target>
                     <div ref={triggerRef} style={{ height: 0, left: 0, pointerEvents: 'none', position: 'absolute', top: 0, width: 0 }} />
                 </ContextMenu.Target>
-                <YoutubeChannelContextMenuContent item={item} onAction={onAction} />
+                <YoutubeChannelContextMenuContent
+                    categories={categories}
+                    item={item}
+                    onAction={onAction}
+                    onAssignCategory={onAssignCategory}
+                />
             </ContextMenu>
         );
     },

@@ -1,4 +1,4 @@
-﻿import { LibraryItem, Playlist, ServerType, Song } from '/@/shared/types/domain-types';
+import { LibraryItem, Playlist, ServerType, Song } from '/@/shared/types/domain-types';
 
 export const YOUTUBE_BRIDGE_SERVER_ID = 'youtube-bridge';
 
@@ -52,14 +52,12 @@ export type YoutubeSubscription = {
     public_video_count?: number | null;
     channel_view_count?: number | null;
     channel_created_at?: string | null;
-    channel_description?: string | null;
-    channel_custom_url?: string | null;
-    channel_country?: string | null;
     last_video_published_at?: string | null;
     known_duration_seconds?: number | null;
     last_checked_at?: string | null;
     item_count?: number;
     added_at?: string | null;
+    category_id?: number | null;
 };
 
 export type YoutubeChannelListItem = Playlist & {

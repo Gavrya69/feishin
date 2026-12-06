@@ -5,7 +5,7 @@ import pytest
 from bridge.config import Settings
 from bridge.database import create_database
 from bridge.services.youtube_cache import YouTubeCache
-from bridge.services.youtube_library import YouTubeLibrary, YouTubeLibraryError, _timestamp_from_info, normalize_channel_url
+from bridge.services.youtube_library import YouTubeLibrary, YouTubeLibraryError, _entry_video_id, _timestamp_from_info, normalize_channel_url
 
 
 def make_library(tmp_path: Path) -> YouTubeLibrary:
@@ -64,7 +64,7 @@ def test_migrates_existing_subscription_table(tmp_path):
     with sqlite3.connect(database_path) as db:
         columns = {row[1] for row in db.execute("PRAGMA table_info(external_subscriptions)")}
 
-    assert {"avatar_url", "subscriber_count", "custom_cover_path", "public_video_count", "channel_view_count", "channel_created_at", "last_video_published_at"} <= columns
+    assert {"avatar_url", "subscriber_count", "custom_cover_path", "public_video_count", "channel_view_count", "channel_created_at", "last_video_published_at", "category_id"} <= columns
 
 
 def _fake_youtube_api(resource, params):
@@ -90,7 +90,7 @@ def _fake_youtube_api(resource, params):
         return {"items": [{
             "id": "abcdefghijk",
             "snippet": {
-                "title": "First mix", "channelTitle": "Example Mixes", "description": "A mix",
+                "title": "First mix", "channelTitle": "Example Mixes", "channelId": "UCabcdefghijk", "description": "A mix",
                 "thumbnails": {"high": {"url": "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"}},
                 "publishedAt": "2026-12-03T00:00:00Z", "tags": ["mix"], "categoryId": "10",
                 "defaultAudioLanguage": "en",
@@ -239,7 +239,7 @@ def test_shorts_are_not_inserted_and_existing_shorts_are_removed(tmp_path, monke
                     "id": video_id,
                     "snippet": {
                         "title": "Old short" if is_short else "First mix",
-                        "channelTitle": "Example Mixes", "description": "A mix",
+                        "channelTitle": "Example Mixes", "channelId": "UCabcdefghijk", "description": "A mix",
                         "thumbnails": {"high": {"url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"}},
                         "publishedAt": "2026-12-03T00:00:00Z", "tags": [], "categoryId": "10",
                     },
@@ -353,3 +353,203 @@ def test_cached_publication_date_is_used_when_library_date_is_missing(tmp_path):
                    ("abcdefghijk", json.dumps({"upload_date": "20261203"})))
     item = library.list_items()["items"][0]
     assert item["published_at"] == "2026-12-03T00:00:00+00:00"
+
+
+def test_youtube_categories_can_be_created_assigned_and_deleted_without_removing_channels(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", _fake_youtube_api)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+
+    category = library.create_category("  Nightcore   Mixes ")
+    assert category["name"] == "Nightcore Mixes"
+    assert library.list_categories()["categories"] == [category]
+
+    assigned = library.set_subscription_category(subscription["id"], category["id"])
+    assert assigned["category_id"] == category["id"]
+    assert library.list_subscriptions()["subscriptions"][0]["category_id"] == category["id"]
+
+    assert library.delete_category(category["id"]) is True
+    assert library.list_categories()["categories"] == []
+    subscriptions = library.list_subscriptions()["subscriptions"]
+    assert len(subscriptions) == 1
+    assert subscriptions[0]["id"] == subscription["id"]
+    assert subscriptions[0]["category_id"] is None
+
+
+def test_youtube_categories_reject_duplicate_names_and_unknown_ids(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", _fake_youtube_api)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    category = library.create_category("Mixes")
+    with pytest.raises(YouTubeLibraryError, match="уже существует"):
+        library.create_category("mixes")
+    with pytest.raises(YouTubeLibraryError, match="Категория не найдена"):
+        library.set_subscription_category(subscription["id"], category["id"] + 100)
+    assert library.delete_category(category["id"] + 100) is False
+
+
+def test_quick_refresh_uses_configured_video_limit(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+    calls = []
+
+    def fake_api(resource, params):
+        calls.append((resource, dict(params)))
+        return _fake_youtube_api(resource, params)
+
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
+    library.cache.update_settings({"quick_refresh_limit": 7})
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    library.refresh_subscription(subscription["id"])
+
+    playlist_request = next(params for resource, params in calls if resource == "playlistItems")
+    assert playlist_request["maxResults"] == 7
+
+
+def test_full_refresh_uses_all_upload_pages(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+    calls = []
+
+    def fake_api(resource, params):
+        calls.append((resource, dict(params)))
+        return _fake_youtube_api(resource, params)
+
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    library.refresh_subscription(subscription["id"], max_items=0)
+
+    playlist_request = next(params for resource, params in calls if resource == "playlistItems")
+    assert playlist_request["maxResults"] == 50
+
+
+def test_empty_api_uploads_playlist_uses_channel_videos_fallback(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+
+    def fake_api(resource, params):
+        if resource == "channels":
+            return _fake_youtube_api(resource, params)
+        if resource == "playlistItems":
+            return {"items": []}
+        return _fake_youtube_api(resource, params)
+
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
+    monkeypatch.setattr(
+        "bridge.services.youtube_library._list_channel_upload_entries",
+        lambda _channel_id, _max_items: [{"id": "abcdefghijk", "upload_date": "20261203"}],
+    )
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", lambda _channel_id, _candidate_ids, _max_items: set())
+
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    result = library.refresh_subscription(subscription["id"], max_items=0)
+
+    assert result["added"] == 1
+    assert library.list_items(subscription["id"])["items"][0]["id"] == "abcdefghijk"
+
+
+def test_fallback_entry_video_id_parsing():
+    assert _entry_video_id({"id": "abcdefghijk"}) == "abcdefghijk"
+    assert _entry_video_id({"url": "https://www.youtube.com/watch?v=abcdefghijk"}) == "abcdefghijk"
+    assert _entry_video_id({"webpage_url": "https://youtu.be/abcdefghijk"}) == "abcdefghijk"
+    assert _entry_video_id({"url": "https://example.com/not-a-video"}) is None
+
+
+def test_refresh_all_selects_quick_or_full_mode(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", _fake_youtube_api)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    calls = []
+
+    def fake_refresh(subscription_id, max_items=None):
+        calls.append((subscription_id, max_items))
+        return {"subscription_id": subscription_id, "added": 0, "updated": 0}
+
+    monkeypatch.setattr(library, "refresh_subscription", fake_refresh)
+    library.refresh_all(all_videos=False)
+    library.refresh_all(all_videos=True)
+
+    assert calls == [(subscription["id"], None), (subscription["id"], 0)]
+
+
+def test_youtube_categories_can_be_reordered(tmp_path):
+    library = make_library(tmp_path)
+    first = library.create_category("Labels")
+    second = library.create_category("Mixes")
+    third = library.create_category("Nightcore")
+
+    result = library.reorder_categories([third["id"], first["id"], second["id"]])
+    assert [item["id"] for item in result["categories"]] == [third["id"], first["id"], second["id"]]
+
+    with pytest.raises(YouTubeLibraryError, match="Порядок категорий"):
+        library.reorder_categories([first["id"], second["id"]])
+
+
+def test_channel_without_shorts_tab_is_refreshed_normally(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+
+    def fake_api(resource, params):
+        payload = _fake_youtube_api(resource, params)
+        if resource == "videos":
+            payload["items"][0]["contentDetails"]["duration"] = "PT2M20S"
+        return payload
+
+    def no_shorts_tab(_channel_id, _candidate_ids, _max_items):
+        raise YouTubeLibraryError("Не удалось получить вкладку Shorts канала. This channel does not have a shorts tab")
+
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
+    monkeypatch.setattr("bridge.services.youtube_library._list_channel_short_ids", no_shorts_tab)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+
+    result = library.refresh_subscription(subscription["id"])
+    assert result["added"] == 1
+    assert library.list_items(subscription["id"])["items"][0]["title"] == "First mix"
+
+
+def test_refresh_can_be_cancelled_by_request(tmp_path):
+    library = make_library(tmp_path)
+    subscription_id = 42
+    library.request_cancel_refresh(subscription_id)
+    with pytest.raises(YouTubeLibraryError, match="остановлено пользователем"):
+        library._check_cancelled(subscription_id)
+
+
+def test_video_blocked_in_configured_region_is_not_added(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+
+    def fake_api(resource, params):
+        payload = _fake_youtube_api(resource, params)
+        if resource == "videos":
+            video = payload["items"][0]
+            video["status"] = {"privacyStatus": "public", "uploadStatus": "processed"}
+            video["contentDetails"]["regionRestriction"] = {"blocked": ["SE"]}
+        return payload
+
+    monkeypatch.setenv("YOUTUBE_REGION_CODE", "SE")
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    result = library.refresh_subscription(subscription["id"])
+
+    assert result["added"] == 0
+    assert library.list_items(subscription["id"])["items"] == []
+
+
+def test_video_with_different_channel_id_is_not_added_to_subscription(tmp_path, monkeypatch):
+    library = make_library(tmp_path)
+
+    def fake_api(resource, params):
+        payload = _fake_youtube_api(resource, params)
+        if resource == "videos":
+            payload["items"][0]["snippet"]["channelId"] = "UCdifferentchannel"
+        return payload
+
+    monkeypatch.setattr("bridge.services.youtube_library._youtube_api", fake_api)
+    subscription = library.add_subscription("https://www.youtube.com/@example")
+    import json
+    with library._connect() as db:
+        db.execute(
+            "INSERT INTO external_items(provider,external_id,subscription_id,title,metadata_json) VALUES('youtube',?,?,?,?)",
+            ("abcdefghijk", subscription["id"], "Stale foreign video", json.dumps({})),
+        )
+    library.refresh_subscription(subscription["id"])
+
+    assert library.list_items(subscription["id"])["items"] == []

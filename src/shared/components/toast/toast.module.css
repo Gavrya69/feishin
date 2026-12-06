@@ -37,3 +37,37 @@
 .close-button {
     background-color: var(--theme-colors-surface);
 }
+
+.auto-width {
+    width: max-content;
+    max-width: min(80vw, 760px);
+}
+
+.fixed-width {
+    width: 380px;
+    max-width: 80vw;
+}
+
+.refresh-message {
+    display: grid;
+    gap: 8px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
+.stop-button {
+    justify-self: start;
+    border: 1px solid var(--theme-colors-border);
+    border-radius: var(--theme-radius-md);
+    padding: 3px 9px;
+    color: var(--theme-colors-text);
+    background: var(--theme-colors-surface);
+    cursor: pointer;
+    font: inherit;
+    font-size: .85em;
+}
+
+.stop-button:disabled {
+    opacity: .65;
+    cursor: wait;
+}
