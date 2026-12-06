@@ -118,57 +118,6 @@ function isSafari() {
     return ua.includes('Safari') && !ua.includes('Chrome') && !ua.includes('Chromium');
 }
 
-const YouTubeQueuePrefetchHook = () => {
-    useEffect(() => {
-        let active = true;
-        let running = false;
-        const attempted = new Set<string>();
-        const prefetch = async () => {
-            if (running || !active) return;
-            running = true;
-            try {
-                const origin = 'http://127.0.0.1:8765/public/youtube';
-                const settingsResponse = await fetch(`${origin}/cache/settings`);
-                if (!settingsResponse.ok) return;
-                const settings = await settingsResponse.json() as { prefetch_count?: number };
-                const count = Math.max(0, Math.min(10, Number(settings.prefetch_count ?? 3)));
-                if (!count) return;
-                const state = usePlayerStoreBase.getState();
-                const queue = state.getQueue().items;
-                const current = state.getCurrentSong();
-                const index = current ? queue.findIndex((song) => song._uniqueId === current._uniqueId) : -1;
-                const next = queue.slice(Math.max(index + 1, 0), Math.max(index + 1, 0) + count)
-                    .filter((song) => song._serverId === 'youtube-bridge');
-                const keep = new Set(next.map((song) => song.id));
-                for (const id of attempted) if (!keep.has(id)) attempted.delete(id);
-                for (const song of next) {
-                    if (attempted.has(song.id)) continue;
-                    attempted.add(song.id);
-                    try {
-                        await fetch(`${origin}/cache`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ video_id: song.id }),
-                        });
-                    } catch {
-                        attempted.delete(song.id);
-                    }
-                }
-            } catch {
-                // Bridge может быть выключен — не мешаем обычному воспроизведению.
-            } finally {
-                running = false;
-            }
-        };
-        const unsubscribe = usePlayerStoreBase.subscribe((state, previous) => {
-            if (state.queue !== previous.queue || state.player.index !== previous.player.index) void prefetch();
-        });
-        void prefetch();
-        return () => { active = false; unsubscribe(); };
-    }, []);
-    return null;
-};
-
 export const AudioPlayers = () => {
     const playbackType = usePlaybackType();
     const serverId = useCurrentServerId();
@@ -184,7 +133,6 @@ export const AudioPlayers = () => {
     }, []);
     return (
         <>
-            <YouTubeQueuePrefetchHook />
             <SleepTimerHook />
             <ScrobbleHook />
             <PowerSaveBlockerHook />

@@ -105,8 +105,7 @@ def test_public_youtube_api_is_origin_restricted(tmp_path: Path, monkeypatch):
 
 
 def test_public_youtube_audio_endpoint_serves_cached_file(tmp_path: Path, monkeypatch):
-    import sqlite3
-    from bridge.database import create_database
+    from bridge.database import create_database, connect_sqlite
 
     data = tmp_path / "data"
     monkeypatch.setenv("BRIDGE_DATA_DIR", str(data))
@@ -118,7 +117,7 @@ def test_public_youtube_audio_endpoint_serves_cached_file(tmp_path: Path, monkey
     audio_file = cache_dir / "abcdefghijk.webm"
     audio_file.write_bytes(b"test audio bytes")
     db_path = data / "bridge.sqlite3"
-    with sqlite3.connect(db_path) as db:
+    with connect_sqlite(db_path) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS youtube_cache (
             video_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', channel_title TEXT NOT NULL DEFAULT '',
             duration_seconds INTEGER, status TEXT NOT NULL DEFAULT 'missing', file_path TEXT,
@@ -176,4 +175,25 @@ def test_user_cancelled_youtube_refresh_returns_success_response(tmp_path: Path,
         assert response.json() == {"added": 2, "updated": 5, "shorts_skipped": 1, "cancelled": True}
     finally:
         client.close()
+        get_settings.cache_clear()
+
+
+def test_bridge_shutdown_endpoint_requires_token_and_requests_graceful_stop(tmp_path: Path, monkeypatch):
+    from bridge import runtime
+
+    monkeypatch.setenv("BRIDGE_API_TOKEN", "test-token")
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(tmp_path / "data"))
+    get_settings.cache_clear()
+    requested: list[bool] = []
+    runtime.register_shutdown_callback(lambda: requested.append(True))
+    client = TestClient(create_app())
+    try:
+        assert client.post("/api/v1/bridge/shutdown").status_code == 401
+        response = client.post("/api/v1/bridge/shutdown", headers={"X-Bridge-Token": "test-token"})
+        assert response.status_code == 200
+        assert response.json() == {"requested": True}
+        assert requested == [True]
+    finally:
+        client.close()
+        runtime.register_shutdown_callback(None)
         get_settings.cache_clear()

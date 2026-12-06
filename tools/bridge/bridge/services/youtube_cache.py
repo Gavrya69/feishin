@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
+import queue
 import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,6 +17,9 @@ from typing import Any
 from urllib.parse import urlparse, parse_qs
 
 from bridge.config import Settings
+from bridge.database import connect_sqlite
+
+logger = logging.getLogger("bridge.youtube_cache")
 
 DEFAULTS: dict[str, Any] = {
     "cache_dir": "tools/bridge/data/cache/youtube",
@@ -61,8 +67,12 @@ class CacheError(Exception):
         return self.message
 
 
+class CacheInterrupted(Exception):
+    """Raised when the Bridge is shutting down while yt-dlp is running."""
+
+
 class YouTubeCache:
-    """Local cache for explicitly requested YouTube videos; downloads are optional and user-triggered."""
+    """Local cache with one worker and a persistent, recoverable download queue."""
 
     def __init__(self, data_dir: Path, database_path: Path, settings: Settings) -> None:
         self.data_dir = data_dir.resolve()
@@ -71,6 +81,9 @@ class YouTubeCache:
         self._lock = threading.RLock()
         self._jobs: dict[str, str] = {}
         self._active: dict[str, int] = {}
+        self._download_queue: queue.Queue[str | None] = queue.Queue()
+        self._shutdown_event = threading.Event()
+        self._worker_thread: threading.Thread | None = None
         self.data_dir.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS youtube_cache (
@@ -90,9 +103,10 @@ class YouTubeCache:
             if "metadata_json" not in cache_columns:
                 db.execute("ALTER TABLE youtube_cache ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'")
             db.execute("CREATE INDEX IF NOT EXISTS idx_youtube_cache_last_used ON youtube_cache(last_used_at)")
+        self._recover_interrupted_jobs()
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.database_path, timeout=15)
+        db = connect_sqlite(self.database_path, timeout=15)
         db.row_factory = sqlite3.Row
         return db
 
@@ -158,21 +172,154 @@ class YouTubeCache:
     def _public_row(row: sqlite3.Row) -> dict[str, Any]:
         return {key: row[key] for key in row.keys() if key not in {"file_path", "metadata_json"}} | {"cached": row["status"] == "ready"}
 
+    def _recover_interrupted_jobs(self) -> None:
+        """Restore queued jobs and reset downloads interrupted by a prior process exit."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT video_id,status FROM youtube_cache WHERE status IN ('queued','downloading') ORDER BY COALESCE(created_at,'')"
+            ).fetchall()
+        if not rows:
+            return
+
+        cache_dir = self._ensure_cache_dir()
+        recovered: list[str] = []
+        for row in rows:
+            video_id = str(row["video_id"])
+            if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+                continue
+            self._remove_partial_files(cache_dir, video_id)
+            recovered.append(video_id)
+        with self._connect() as db:
+            db.executemany(
+                "UPDATE youtube_cache SET status='queued', error=? WHERE video_id=?",
+                [("Загрузка восстановлена после перезапуска Bridge; повторяю загрузку", video_id) for video_id in recovered],
+            )
+        with self._lock:
+            for video_id in recovered:
+                if video_id not in self._jobs:
+                    self._jobs[video_id] = "queued"
+                    self._download_queue.put(video_id)
+        if recovered:
+            logger.warning("Recovered %s unfinished YouTube cache job(s) after restart", len(recovered))
+
+    @staticmethod
+    def _remove_partial_files(cache_dir: Path, video_id: str) -> None:
+        for path in cache_dir.glob(f"{video_id}.*"):
+            if not path.is_file():
+                continue
+            name = path.name.casefold()
+            if name.endswith((".part", ".ytdl", ".temp")) or ".part." in name:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not remove interrupted download fragment: %s", path.name)
+
+    def start_worker(self) -> None:
+        """Start the single download worker. Safe to call across app lifespans."""
+        with self._lock:
+            if self._worker_thread is not None and self._worker_thread.is_alive():
+                return
+            # Test clients and in-process app restarts may reuse the same cache
+            # singleton. Only a new worker may reset the previous shutdown flag.
+            self._shutdown_event.clear()
+            self._worker_thread = threading.Thread(
+                target=self._worker_loop, daemon=True, name="youtube-cache-worker"
+            )
+            self._worker_thread.start()
+            logger.info("YouTube cache worker started; queued=%s", self._download_queue.qsize())
+
+    def _worker_loop(self) -> None:
+        while not self._shutdown_event.is_set():
+            try:
+                video_id = self._download_queue.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            try:
+                if video_id is None or self._shutdown_event.is_set():
+                    if video_id is not None:
+                        with self._lock:
+                            self._jobs[video_id] = "queued"
+                    break
+                with self._lock:
+                    if self._jobs.get(video_id) != "queued":
+                        continue
+                self._download(video_id)
+            except Exception:
+                logger.exception("Unexpected cache worker failure for video %s", video_id)
+                with self._connect() as db:
+                    db.execute(
+                        "UPDATE youtube_cache SET status='error', error=? WHERE video_id=?",
+                        ("Внутренняя ошибка фонового worker-а", video_id),
+                    )
+                with self._lock:
+                    self._jobs.pop(video_id, None)
+            finally:
+                self._download_queue.task_done()
+
+    def shutdown(self, timeout: float = 10.0) -> None:
+        """Stop accepting work and wait briefly for the current child process to exit."""
+        self._shutdown_event.set()
+        worker = self._worker_thread
+        if worker is None:
+            return
+        # The worker polls the shutdown event, so no sentinel is needed. Avoid
+        # leaving a fake queue entry behind when shutdown interrupts an active job.
+        worker.join(max(0.0, timeout))
+        if worker.is_alive():
+            logger.warning("YouTube cache worker did not stop within %.1f seconds", timeout)
+        else:
+            logger.info("YouTube cache worker stopped; pending=%s", self._download_queue.qsize())
+
     def enqueue(self, video_id_or_url: str) -> dict[str, Any]:
         video_id = extract_video_id(video_id_or_url)
         with self._lock:
+            if self._shutdown_event.is_set():
+                raise CacheError("Bridge останавливается; повтори загрузку после перезапуска")
             with self._connect() as db:
                 row = db.execute("SELECT * FROM youtube_cache WHERE video_id=?", (video_id,)).fetchone()
                 if row and row["status"] == "ready" and row["file_path"] and Path(row["file_path"]).is_file():
                     return self._public_row(row)
                 if self._jobs.get(video_id) in {"queued", "downloading"}:
-                    return {"video_id": video_id, "status": self._jobs[video_id]}
+                    # Idempotent enqueue also makes sure a recovered task has a worker
+                    # if a caller reaches this instance before the normal app startup.
+                    status = self._jobs[video_id]
+                    self.start_worker()
+                    return {"video_id": video_id, "status": status}
                 db.execute("""INSERT INTO youtube_cache(video_id,status,error) VALUES(?, 'queued', NULL)
                     ON CONFLICT(video_id) DO UPDATE SET status='queued', error=NULL""", (video_id,))
                 self._jobs[video_id] = "queued"
-        thread = threading.Thread(target=self._download, args=(video_id,), daemon=True, name=f"yt-cache-{video_id}")
-        thread.start()
+                self._download_queue.put(video_id)
+            self.start_worker()
+        logger.info("Queued YouTube audio cache job: %s", video_id)
         return {"video_id": video_id, "status": "queued"}
+
+    def _run_download_command(self, command: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        process = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace",
+        )
+        started = time.monotonic()
+        while True:
+            if self._shutdown_event.is_set():
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                process.communicate()
+                raise CacheInterrupted("Bridge останавливается; загрузка вернётся в очередь при следующем запуске")
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                process.kill()
+                stdout, stderr = process.communicate()
+                raise subprocess.TimeoutExpired(command, timeout, output=stdout, stderr=stderr)
+            try:
+                stdout, stderr = process.communicate(timeout=min(0.25, remaining))
+                return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+            except subprocess.TimeoutExpired:
+                continue
 
     def _download(self, video_id: str) -> None:
         cache_dir = self._ensure_cache_dir()
@@ -193,7 +340,7 @@ class YouTubeCache:
                 "--format", "bestaudio[ext=webm]/bestaudio/best",
                 "--output", output_template, "--print-json", url,
             ]
-            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60 * 60, check=False)
+            result = self._run_download_command(command, timeout=60 * 60)
             if result.returncode != 0:
                 stderr = (result.stderr or "yt-dlp завершился с ошибкой")[-2000:]
                 lowered = stderr.casefold()
@@ -279,17 +426,25 @@ class YouTubeCache:
                     (title, channel, int(duration) if duration else None, str(final_path), size, now, now, json.dumps(audio_metadata), video_id))
             with self._lock:
                 self._jobs.pop(video_id, None)
+            logger.info("YouTube audio cached: %s (%s bytes)", video_id, size)
             self.cleanup()
+        except CacheInterrupted as exc:
+            self._remove_partial_files(cache_dir, video_id)
+            with self._connect() as db:
+                db.execute(
+                    "UPDATE youtube_cache SET status='queued', error=? WHERE video_id=?",
+                    (str(exc)[:2000], video_id),
+                )
+            with self._lock:
+                self._jobs[video_id] = "queued"
+            logger.info("Paused cache job %s for Bridge shutdown", video_id)
         except Exception as exc:
-            for partial in cache_dir.glob(f"{video_id}.*.part"):
-                try:
-                    partial.unlink(missing_ok=True)
-                except OSError:
-                    pass
+            self._remove_partial_files(cache_dir, video_id)
             with self._connect() as db:
                 db.execute("UPDATE youtube_cache SET status='error', error=? WHERE video_id=?", (str(exc)[:2000], video_id))
             with self._lock:
                 self._jobs.pop(video_id, None)
+            logger.warning("YouTube cache job failed for %s: %s", video_id, exc)
 
     def mark_used(self, video_id: str) -> None:
         with self._connect() as db:

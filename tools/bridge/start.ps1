@@ -30,7 +30,7 @@ if (Test-Path $PidFile) {
                 $PythonFullPath,
                 [System.StringComparison]::OrdinalIgnoreCase
             )
-            $IsBridgeProcess = $SamePython -and ($SavedProcess.CommandLine -match '(?i)-m\s+uvicorn\s+bridge\.main:app')
+            $IsBridgeProcess = $SamePython -and ($SavedProcess.CommandLine -match '(?i)-m\s+(uvicorn\s+bridge\.main:app|bridge\.runner)')
         }
 
         if ($IsBridgeProcess) {
@@ -67,7 +67,7 @@ foreach ($LogFile in @($StdOutLog, $StdErrLog)) {
 }
 
 $Process = Start-Process -FilePath $Python `
-    -ArgumentList @('-m', 'uvicorn', 'bridge.main:app', '--host', $HostAddress, '--port', "$Port") `
+    -ArgumentList @('-m', 'bridge.runner') `
     -WorkingDirectory $BridgeRoot `
     -WindowStyle Hidden `
     -RedirectStandardOutput $StdOutLog `
@@ -103,4 +103,4 @@ if (-not $Ready) {
 
 Write-Host "Feishin Bridge запущен (PID $($Process.Id)): http://${HostAddress}:$Port" -ForegroundColor Green
 Write-Host "API: http://${HostAddress}:$Port/docs"
-Write-Host "Остановить: .\stop.ps1"
+Write-Host "Остановить: .\stop.ps1 (с корректным завершением фоновых задач)"

@@ -45,12 +45,12 @@ def test_empty_subscriptions_and_videos(tmp_path):
 
 
 def test_migrates_existing_subscription_table(tmp_path):
-    import sqlite3
+    from bridge.database import connect_sqlite
 
     data = tmp_path / "data"
     data.mkdir()
     database_path = data / "bridge.sqlite3"
-    with sqlite3.connect(database_path) as db:
+    with connect_sqlite(database_path) as db:
         db.execute("""CREATE TABLE external_subscriptions (
             id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, external_id TEXT NOT NULL,
             title TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
@@ -61,7 +61,7 @@ def test_migrates_existing_subscription_table(tmp_path):
     settings = Settings(data_dir=data)
     cache = YouTubeCache(data, database_path, settings)
     YouTubeLibrary(database_path, cache)
-    with sqlite3.connect(database_path) as db:
+    with connect_sqlite(database_path) as db:
         columns = {row[1] for row in db.execute("PRAGMA table_info(external_subscriptions)")}
 
     assert {"avatar_url", "subscriber_count", "custom_cover_path", "public_video_count", "channel_view_count", "channel_created_at", "last_video_published_at", "category_id"} <= columns
@@ -505,12 +505,12 @@ def test_channel_without_shorts_tab_is_refreshed_normally(tmp_path, monkeypatch)
     assert library.list_items(subscription["id"])["items"][0]["title"] == "First mix"
 
 
-def test_refresh_can_be_cancelled_by_request(tmp_path):
+def test_cancel_request_does_not_cancel_a_future_refresh(tmp_path):
     library = make_library(tmp_path)
-    subscription_id = 42
-    library.request_cancel_refresh(subscription_id)
-    with pytest.raises(YouTubeLibraryError, match="остановлено пользователем"):
-        library._check_cancelled(subscription_id)
+    response = library.request_cancel_refresh(42)
+    assert response == {"requested": False, "subscription_id": 42}
+    # Cancellation is token-based and must not leak into a later operation.
+    library._check_cancelled(42)
 
 
 def test_video_blocked_in_configured_region_is_not_added(tmp_path, monkeypatch):
@@ -594,3 +594,77 @@ def test_cancellable_yt_dlp_process_is_terminated_when_stop_requested(monkeypatc
         module._run_yt_dlp_flat_playlist("https://youtube.com/channel/test/shorts", 100, "вкладку Shorts", cancel_check=stop_now)
     assert instance["process"] is not None
     assert instance["process"].terminated
+
+
+def test_refresh_coordinator_prevents_same_channel_overlap_and_isolates_cancellation(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    library = make_library(tmp_path)
+    started = threading.Event()
+    observed_cancel = threading.Event()
+
+    def fake_work(subscription_id, max_items=None):
+        if subscription_id == 1:
+            started.set()
+            while not observed_cancel.is_set():
+                try:
+                    library._check_cancelled(subscription_id)
+                except YouTubeLibraryError:
+                    observed_cancel.set()
+                    raise
+                time.sleep(0.005)
+        library._check_cancelled(subscription_id)
+        return {"subscription_id": subscription_id, "added": 0, "updated": 0}
+
+    monkeypatch.setattr(library, "_refresh_subscription_work", fake_work)
+    errors = []
+
+    def run_first():
+        try:
+            library.refresh_subscription(1)
+        except Exception as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=run_first)
+    worker.start()
+    assert started.wait(1)
+
+    with pytest.raises(YouTubeLibraryError, match="уже обновляется"):
+        library.refresh_subscription(1)
+
+    library.request_cancel_refresh(1)
+    worker.join(timeout=1)
+    assert not worker.is_alive()
+    assert errors and "остановлено пользователем" in str(errors[0]).lower()
+
+    # The cancelled token for channel 1 must not affect a subsequent channel 2 refresh.
+    result = library.refresh_subscription(2)
+    assert result["subscription_id"] == 2
+
+
+def test_refresh_all_rejects_overlap_with_manual_channel_refresh(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    library = make_library(tmp_path)
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_work(subscription_id, max_items=None):
+        started.set()
+        release.wait(1)
+        return {"subscription_id": subscription_id, "added": 0, "updated": 0}
+
+    monkeypatch.setattr(library, "_refresh_subscription_work", fake_work)
+    worker = threading.Thread(target=lambda: library.refresh_subscription(99))
+    worker.start()
+    assert started.wait(1)
+    with pytest.raises(YouTubeLibraryError, match="отдельный канал"):
+        library.refresh_all()
+    scheduled = library.refresh_all(scheduled=True)
+    assert scheduled["skipped"] is True
+    assert scheduled["checked"] == 0
+    release.set()
+    worker.join(timeout=1)
+    assert not worker.is_alive()

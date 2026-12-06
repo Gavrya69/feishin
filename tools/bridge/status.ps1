@@ -23,7 +23,7 @@ if ($ProcessInfo -and $ProcessInfo.ExecutablePath -and $ProcessInfo.CommandLine 
         [System.IO.Path]::GetFullPath($Python),
         [System.StringComparison]::OrdinalIgnoreCase
     )
-    $IsManagedBridge = $SamePython -and ($ProcessInfo.CommandLine -match '(?i)-m\s+uvicorn\s+bridge\.main:app')
+    $IsManagedBridge = $SamePython -and ($ProcessInfo.CommandLine -match '(?i)-m\s+(uvicorn\s+bridge\.main:app|bridge\.runner)')
 }
 
 if (-not $IsManagedBridge) {

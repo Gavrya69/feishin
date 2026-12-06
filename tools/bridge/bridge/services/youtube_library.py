@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -17,7 +18,10 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from bridge.database import connect_sqlite
 from bridge.services.youtube_cache import YouTubeCache
+
+logger = logging.getLogger("bridge.youtube_library")
 
 
 class YouTubeLibraryError(ValueError):
@@ -304,10 +308,12 @@ class YouTubeLibrary:
     def __init__(self, database_path: Path, cache: YouTubeCache) -> None:
         self.database_path = database_path
         self.cache = cache
-        self._progress_lock = threading.Lock()
+        self._progress_lock = threading.RLock()
+        self._coordinator_lock = threading.RLock()
+        self._refresh_context = threading.local()
+        self._active_refreshes: dict[int, threading.Event] = {}
+        self._refresh_all_event: threading.Event | None = None
         self._refresh_progress: dict[int, dict[str, Any]] = {}
-        self._cancelled_refreshes: set[int] = set()
-        self._cancel_refresh_all = threading.Event()
         self._refresh_all_progress: dict[str, Any] = {
             'stage': 'idle', 'message': 'Ожидание', 'active': False, 'done': True,
             'current_index': 0, 'total_channels': 0, 'channels_done': 0,
@@ -374,7 +380,7 @@ class YouTubeLibrary:
                     db.execute(f"ALTER TABLE external_subscriptions ADD COLUMN {name} {sql_type}")
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.database_path, timeout=15)
+        db = connect_sqlite(self.database_path, timeout=15)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         return db
@@ -640,6 +646,11 @@ class YouTubeLibrary:
             row = db.execute("SELECT * FROM external_subscriptions WHERE provider='youtube' AND external_id=?", (channel_id,)).fetchone()
         result = self._public_subscription(row)
         result["_already_exists"] = already_exists
+        logger.info(
+            "YouTube channel %s: subscription_id=%s title=%r",
+            "refreshed existing" if already_exists else "added",
+            result.get("id"), result.get("title"),
+        )
         return result
 
     def delete_subscription(self, subscription_id: int) -> bool:
@@ -653,28 +664,48 @@ class YouTubeLibrary:
 
     def clear_refresh_cancel(self, subscription_id: int) -> None:
         with self._progress_lock:
-            self._cancelled_refreshes.discard(int(subscription_id))
             progress = self._refresh_progress.get(int(subscription_id))
-            if progress is not None:
+            if progress is not None and progress.get("done", True):
                 progress["cancel_requested"] = False
 
     def request_cancel_refresh(self, subscription_id: int | None = None) -> dict[str, Any]:
-        with self._progress_lock:
+        """Cancel only active operations; stale cancel requests never affect a future refresh."""
+        requested = False
+        with self._coordinator_lock:
             if subscription_id is None:
-                self._cancel_refresh_all.set()
-                current_id = self._refresh_all_progress.get("current_subscription_id")
-                if current_id is not None:
-                    self._cancelled_refreshes.add(int(current_id))
-                self._refresh_all_progress["cancel_requested"] = True
+                if self._refresh_all_event is not None:
+                    self._refresh_all_event.set()
+                    requested = True
+                    with self._progress_lock:
+                        self._refresh_all_progress["cancel_requested"] = True
+                elif self._active_refreshes:
+                    for token in self._active_refreshes.values():
+                        token.set()
+                    requested = True
+                if requested:
+                    with self._progress_lock:
+                        for current_id in self._active_refreshes:
+                            progress = self._refresh_progress.setdefault(current_id, {})
+                            progress["cancel_requested"] = True
+                            progress["message"] = "Запрошена остановка…"
             else:
-                self._cancelled_refreshes.add(int(subscription_id))
-                progress = self._refresh_progress.setdefault(int(subscription_id), {})
-                progress["cancel_requested"] = True
-                progress["message"] = "Запрошена остановка…"
-        return {"requested": True, "subscription_id": subscription_id}
+                current_id = int(subscription_id)
+                token = self._active_refreshes.get(current_id)
+                if token is not None:
+                    token.set()
+                    requested = True
+                    with self._progress_lock:
+                        progress = self._refresh_progress.setdefault(current_id, {})
+                        progress["cancel_requested"] = True
+                        progress["message"] = "Запрошена остановка…"
+        return {"requested": requested, "subscription_id": subscription_id}
 
     def _check_cancelled(self, subscription_id: int) -> None:
-        if self._cancel_refresh_all.is_set() or subscription_id in self._cancelled_refreshes:
+        channel_token = getattr(self._refresh_context, "channel_event", None)
+        refresh_all_token = getattr(self._refresh_context, "refresh_all_event", None)
+        if (channel_token is not None and channel_token.is_set()) or (
+            refresh_all_token is not None and refresh_all_token.is_set()
+        ):
             self._set_refresh_progress(
                 subscription_id, stage="cancelled", message="Остановлено пользователем",
                 done=True, cancelled=True,
@@ -708,10 +739,45 @@ class YouTubeLibrary:
         return progress
 
     def refresh_subscription(self, subscription_id: int, max_items: int | None = None) -> dict[str, Any]:
-        with self._progress_lock:
-            previous_progress = self._refresh_progress.get(subscription_id, {})
-            if not self._refresh_all_progress.get("active") and not previous_progress.get("cancel_requested"):
-                self._cancelled_refreshes.discard(subscription_id)
+        subscription_id = int(subscription_id)
+        refresh_all_context = getattr(self._refresh_context, "refresh_all_event", None)
+        with self._coordinator_lock:
+            active_all = self._refresh_all_event
+            internal_refresh_all = active_all is not None and refresh_all_context is active_all
+            if active_all is not None and not internal_refresh_all:
+                raise YouTubeLibraryError("Уже выполняется обновление всех каналов. Повтори попытку после его завершения.")
+            if subscription_id in self._active_refreshes:
+                raise YouTubeLibraryError("Этот канал уже обновляется.")
+            token = threading.Event()
+            self._active_refreshes[subscription_id] = token
+
+        previous_channel = getattr(self._refresh_context, "channel_event", None)
+        self._refresh_context.channel_event = token
+        started_at = time.monotonic()
+        logger.info("Starting YouTube channel refresh: subscription_id=%s mode=%s", subscription_id, "full" if max_items == 0 else "quick")
+        try:
+            result = self._refresh_subscription_work(subscription_id, max_items=max_items)
+            logger.info(
+                "YouTube channel refresh finished: subscription_id=%s added=%s updated=%s elapsed_seconds=%.1f",
+                subscription_id, result.get("added", 0), result.get("updated", 0), time.monotonic() - started_at,
+            )
+            return result
+        except YouTubeLibraryError as exc:
+            if "остановлено пользователем" in str(exc).lower():
+                logger.info("YouTube channel refresh cancelled: subscription_id=%s elapsed_seconds=%.1f", subscription_id, time.monotonic() - started_at)
+            else:
+                logger.warning("YouTube channel refresh failed: subscription_id=%s error=%s", subscription_id, exc)
+            raise
+        except Exception:
+            logger.exception("Unexpected YouTube channel refresh failure: subscription_id=%s", subscription_id)
+            raise
+        finally:
+            self._refresh_context.channel_event = previous_channel
+            with self._coordinator_lock:
+                if self._active_refreshes.get(subscription_id) is token:
+                    self._active_refreshes.pop(subscription_id, None)
+
+    def _refresh_subscription_work(self, subscription_id: int, max_items: int | None = None) -> dict[str, Any]:
         self._check_cancelled(subscription_id)
         if max_items is None:
             max_items = int(self.cache.get_settings().get("quick_refresh_limit", 100))
@@ -991,9 +1057,41 @@ class YouTubeLibrary:
         )
         return result
 
-    def refresh_all(self, all_videos: bool = False) -> dict[str, Any]:
-        self._cancel_refresh_all.clear()
-        self._cancelled_refreshes.clear()
+    def refresh_all(self, all_videos: bool = False, *, scheduled: bool = False) -> dict[str, Any]:
+        with self._coordinator_lock:
+            if self._refresh_all_event is not None:
+                if scheduled:
+                    return {"checked": 0, "cancelled": False, "skipped": True, "reason": "refresh-all already active", "results": []}
+                raise YouTubeLibraryError("Обновление всех каналов уже выполняется.")
+            if self._active_refreshes:
+                if scheduled:
+                    return {"checked": 0, "cancelled": False, "skipped": True, "reason": "a channel refresh is active", "results": []}
+                raise YouTubeLibraryError("Сейчас обновляется отдельный канал. Повтори обновление всех каналов после его завершения.")
+            token = threading.Event()
+            self._refresh_all_event = token
+
+        previous_all = getattr(self._refresh_context, "refresh_all_event", None)
+        self._refresh_context.refresh_all_event = token
+        started_at = time.monotonic()
+        logger.info("Starting YouTube refresh-all: mode=%s scheduled=%s", "full" if all_videos else "quick", scheduled)
+        try:
+            result = self._refresh_all_work(all_videos=all_videos)
+            logger.info(
+                "YouTube refresh-all finished: checked=%s cancelled=%s elapsed_seconds=%.1f",
+                result.get("checked", 0), result.get("cancelled", False), time.monotonic() - started_at,
+            )
+            return result
+        except Exception:
+            logger.exception("YouTube refresh-all failed")
+            raise
+        finally:
+            self._refresh_context.refresh_all_event = previous_all
+            with self._coordinator_lock:
+                if self._refresh_all_event is token:
+                    self._refresh_all_event = None
+
+    def _refresh_all_work(self, all_videos: bool = False) -> dict[str, Any]:
+        refresh_all_token = getattr(self._refresh_context, "refresh_all_event", None)
         with self._connect() as db:
             subscriptions = db.execute(
                 "SELECT id,title FROM external_subscriptions WHERE provider='youtube' AND enabled=1 ORDER BY id"
@@ -1011,7 +1109,7 @@ class YouTubeLibrary:
         added_total = updated_total = errors_total = 0
         cancelled = False
         for index, row in enumerate(subscriptions, start=1):
-            if self._cancel_refresh_all.is_set():
+            if refresh_all_token is not None and refresh_all_token.is_set():
                 cancelled = True
                 break
             subscription_id = int(row["id"])
@@ -1035,8 +1133,9 @@ class YouTubeLibrary:
                 updated_total += int(result.get("updated", 0) or 0)
             except Exception as exc:
                 message = str(exc) or exc.__class__.__name__
-                if "остановлено пользователем" in message.lower() or self._cancel_refresh_all.is_set():
-                    cancelled = True
+                if "остановлено пользователем" in message.lower() or (refresh_all_token is not None and refresh_all_token.is_set()):
+                    if refresh_all_token is not None and refresh_all_token.is_set():
+                        cancelled = True
                     self._set_refresh_progress(subscription_id, stage="cancelled", message="Остановлено пользователем", done=True, cancelled=True)
                     results.append({"subscription_id": subscription_id, "cancelled": True})
                 else:
@@ -1051,15 +1150,14 @@ class YouTubeLibrary:
                 })
         with self._progress_lock:
             self._refresh_all_progress.update({
-                "stage": "cancelled" if cancelled or self._cancel_refresh_all.is_set() else "done",
-                "message": f"Остановлено: обновлено каналов {self._refresh_all_progress.get('channels_done', 0)} из {total}" if cancelled or self._cancel_refresh_all.is_set() else f"Готово: обновлено каналов {total}; новых видео {added_total}",
-                "active": False, "done": True, "cancelled": bool(cancelled or self._cancel_refresh_all.is_set()), "channels_done": self._refresh_all_progress.get('channels_done', 0) if cancelled or self._cancel_refresh_all.is_set() else total,
+                "stage": "cancelled" if cancelled or (refresh_all_token is not None and refresh_all_token.is_set()) else "done",
+                "message": f"Остановлено: обновлено каналов {self._refresh_all_progress.get('channels_done', 0)} из {total}" if cancelled or (refresh_all_token is not None and refresh_all_token.is_set()) else f"Готово: обновлено каналов {total}; новых видео {added_total}",
+                "active": False, "done": True, "cancelled": bool(cancelled or (refresh_all_token is not None and refresh_all_token.is_set())), "channels_done": self._refresh_all_progress.get('channels_done', 0) if cancelled or (refresh_all_token is not None and refresh_all_token.is_set()) else total,
                 "videos_added": added_total, "videos_updated": updated_total, "errors": errors_total,
                 "current_message": "Готово", "current_processed": 0, "current_total": 0,
+                "cancel_requested": False,
             })
-        was_cancelled = bool(cancelled or self._cancel_refresh_all.is_set())
-        self._cancel_refresh_all.clear()
-        self._cancelled_refreshes.clear()
+        was_cancelled = bool(cancelled or (refresh_all_token is not None and refresh_all_token.is_set()))
         return {"checked": self._refresh_all_progress.get("channels_done", 0) if was_cancelled else total, "cancelled": was_cancelled, "results": results}
 
     def list_items(self, subscription_id: int | None = None, limit: int = 500, offset: int = 0) -> dict[str, Any]:

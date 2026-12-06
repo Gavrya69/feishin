@@ -4,6 +4,22 @@ import sqlite3
 from pathlib import Path
 
 
+class ClosingSQLiteConnection(sqlite3.Connection):
+    """Connection whose context manager commits/rolls back and always closes."""
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
+def connect_sqlite(path: Path, *, timeout: float = 10.0) -> sqlite3.Connection:
+    """Open a SQLite connection that is guaranteed to close when used with ``with``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return sqlite3.connect(path, timeout=timeout, factory=ClosingSQLiteConnection)
+
+
 _SCHEMA = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -61,8 +77,7 @@ class Database:
         self.path = path
 
     def connect(self) -> sqlite3.Connection:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.path, timeout=10)
+        connection = connect_sqlite(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         return connection

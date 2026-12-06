@@ -3,9 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+import logging
 from pydantic import BaseModel, Field
 
 from bridge.auth import require_api_token, require_feishin_origin, require_feishin_origin_if_present
+from bridge.runtime import request_shutdown
 from bridge.config import Settings, get_settings
 from bridge.services.library import list_music_roots, resolve_music_file, resolve_music_file_path
 from bridge.services.syncthing import SyncthingClient
@@ -42,6 +44,15 @@ def _resolve(request: FileRequest, settings: Settings) -> Path:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api.post("/bridge/shutdown")
+def bridge_shutdown() -> dict[str, bool]:
+    """Ask the managed local runner to execute the app's graceful shutdown path."""
+    if not request_shutdown():
+        raise HTTPException(status_code=503, detail="Graceful shutdown is unavailable for this runner")
+    logging.getLogger("bridge").info("Graceful shutdown requested through the local admin API")
+    return {"requested": True}
 
 
 @api.get("/status")
@@ -417,8 +428,9 @@ def youtube_subscription_refresh(subscription_id: int, all_videos: bool = False,
     try:
         return library.refresh_subscription(subscription_id, max_items=0 if all_videos else None)
     except YouTubeLibraryError as exc:
-        if "остановлено пользователем" in str(exc).lower():
-            library._set_refresh_progress(subscription_id, stage="cancelled", message=str(exc), done=True, cancelled=True)
+        message = str(exc)
+        if "остановлено пользователем" in message.lower():
+            library._set_refresh_progress(subscription_id, stage="cancelled", message=message, done=True, cancelled=True)
             progress = library.get_refresh_progress(subscription_id)
             # A user-requested stop is a normal outcome, not a failed API request.
             result = {
@@ -429,13 +441,25 @@ def youtube_subscription_refresh(subscription_id: int, all_videos: bool = False,
             }
             library.clear_refresh_cancel(subscription_id)
             return result
-        library._set_refresh_progress(subscription_id, stage="error", message=str(exc), done=True, error=str(exc))
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        library._set_refresh_progress(subscription_id, stage="error", message=message, done=True, error=message)
+        status_code = 409 if any(
+            marker in message.lower()
+            for marker in ("уже обновляется", "уже выполняется", "обновляется отдельный канал")
+        ) else 422
+        raise HTTPException(status_code=status_code, detail=message) from exc
 
 
 @youtube_public.post("/subscriptions/refresh-all")
 def youtube_subscriptions_refresh_all(all_videos: bool = False, settings: Settings = Depends(get_settings)) -> dict:
-    return _youtube_library(settings).refresh_all(all_videos=all_videos)
+    try:
+        return _youtube_library(settings).refresh_all(all_videos=all_videos)
+    except YouTubeLibraryError as exc:
+        message = str(exc)
+        status_code = 409 if any(
+            marker in message.lower()
+            for marker in ("обновление всех каналов уже выполняется", "обновляется отдельный канал")
+        ) else 422
+        raise HTTPException(status_code=status_code, detail=message) from exc
 
 
 @youtube_public.get("/videos")

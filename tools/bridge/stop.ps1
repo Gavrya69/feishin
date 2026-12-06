@@ -31,7 +31,7 @@ if ($ProcessInfo.ExecutablePath -and $ProcessInfo.CommandLine -and (Test-Path $P
         $ExpectedPython,
         [System.StringComparison]::OrdinalIgnoreCase
     )
-    $IsManagedBridge = $SamePython -and ($ProcessInfo.CommandLine -match '(?i)-m\s+uvicorn\s+bridge\.main:app')
+    $IsManagedBridge = $SamePython -and ($ProcessInfo.CommandLine -match '(?i)-m\s+(uvicorn\s+bridge\.main:app|bridge\.runner)')
 }
 
 if (-not $IsManagedBridge) {
@@ -39,10 +39,49 @@ if (-not $IsManagedBridge) {
     throw "PID $SavedPid больше не принадлежит Feishin Bridge. Чужой процесс не завершал; PID-файл удалён."
 }
 
-Stop-Process -Id $SavedPid -Force
-for ($Attempt = 0; $Attempt -lt 20; $Attempt++) {
-    if (-not (Get-Process -Id $SavedPid -ErrorAction SilentlyContinue)) { break }
-    Start-Sleep -Milliseconds 250
+$BaseUrl = 'http://127.0.0.1:8765'
+$Token = $env:BRIDGE_API_TOKEN
+if (-not $Token) {
+    $EnvFile = Join-Path $BridgeRoot '.env'
+    if (Test-Path $EnvFile) {
+        $TokenLine = Get-Content $EnvFile | Where-Object { $_ -match '^\s*BRIDGE_API_TOKEN\s*=' } | Select-Object -Last 1
+        if ($TokenLine) {
+            $Token = ($TokenLine -replace '^\s*BRIDGE_API_TOKEN\s*=\s*', '').Trim()
+            if (($Token.StartsWith('"') -and $Token.EndsWith('"')) -or ($Token.StartsWith("'") -and $Token.EndsWith("'"))) {
+                $Token = $Token.Substring(1, $Token.Length - 2)
+            }
+        }
+    }
+}
+if (-not $Token) {
+    $TokenFile = Join-Path $BridgeRoot 'data\api-token.txt'
+    if (Test-Path $TokenFile) { $Token = (Get-Content $TokenFile -Raw).Trim() }
+}
+
+$GracefulRequested = $false
+if ($Token) {
+    try {
+        $Response = Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/v1/bridge/shutdown" -Headers @{ 'X-Bridge-Token' = $Token } -TimeoutSec 3
+        $GracefulRequested = [bool]$Response.requested
+    } catch {
+        Write-Host 'Graceful shutdown не подтверждён; проверю завершение процесса перед принудительным остановом.' -ForegroundColor Yellow
+    }
+}
+
+if ($GracefulRequested) {
+    for ($Attempt = 0; $Attempt -lt 120; $Attempt++) {
+        if (-not (Get-Process -Id $SavedPid -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
+if (Get-Process -Id $SavedPid -ErrorAction SilentlyContinue) {
+    Write-Host 'Bridge не завершился штатно за отведённое время; останавливаю процесс принудительно.' -ForegroundColor Yellow
+    Stop-Process -Id $SavedPid -Force
+    for ($Attempt = 0; $Attempt -lt 20; $Attempt++) {
+        if (-not (Get-Process -Id $SavedPid -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 250
+    }
 }
 
 if (Get-Process -Id $SavedPid -ErrorAction SilentlyContinue) {

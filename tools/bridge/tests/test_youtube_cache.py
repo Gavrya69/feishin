@@ -84,14 +84,21 @@ def test_download_uses_module_fallback_and_records_completed_file(tmp_path, monk
     monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda _: None)
     captured = {}
 
-    def fake_run(command, **kwargs):
-        captured["command"] = command
-        template = command[command.index("--output") + 1]
-        target = Path(template.replace("%(ext)s", "webm"))
-        target.write_bytes(b"mock audio")
-        return SimpleNamespace(returncode=0, stdout=json.dumps({"id": "abcdefghijk", "title": "Test mix", "channel": "Example", "duration": 90}), stderr="")
+    class FakeProcess:
+        def __init__(self, command, **kwargs):
+            captured["command"] = command
+            template = command[command.index("--output") + 1]
+            target = Path(template.replace("%(ext)s", "webm"))
+            target.write_bytes(b"mock audio")
+            self.returncode = 0
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+        def communicate(self, timeout=None):
+            return (json.dumps({"id": "abcdefghijk", "title": "Test mix", "channel": "Example", "duration": 90}), "")
+
+        def poll(self):
+            return self.returncode
+
+    monkeypatch.setattr(subprocess, "Popen", FakeProcess)
     cache._download("abcdefghijk")
     assert captured["command"][1:3] == ["-m", "yt_dlp"]
     with cache._connect() as db:
@@ -134,3 +141,124 @@ def test_clear_all_removes_cache_but_preserves_playing_and_downloading_items(tmp
     with cache._connect() as db:
         ids = {row[0] for row in db.execute("SELECT video_id FROM youtube_cache")}
     assert ids == {"lmnopqrstuv", "mnopqrstuvw"}
+
+def test_interrupted_cache_jobs_are_recovered_and_partial_files_removed(tmp_path):
+    from bridge.services.youtube_cache import YouTubeCache
+
+    cache = make_cache(tmp_path)
+    cache_dir = cache._ensure_cache_dir()
+    partial = cache_dir / "abcdefghijk.webm.part"
+    partial.write_bytes(b"unfinished")
+    with cache._connect() as db:
+        db.executemany(
+            "INSERT INTO youtube_cache(video_id,status) VALUES(?,?)",
+            [("abcdefghijk", "downloading"), ("lmnopqrstuv", "queued")],
+        )
+
+    restored = YouTubeCache(cache.data_dir, cache.database_path, cache.settings)
+
+    assert restored._jobs == {"abcdefghijk": "queued", "lmnopqrstuv": "queued"}
+    assert restored._download_queue.qsize() == 2
+    assert not partial.exists()
+    with restored._connect() as db:
+        rows = {row["video_id"]: row for row in db.execute(
+            "SELECT video_id,status,error FROM youtube_cache WHERE video_id IN (?,?)",
+            ("abcdefghijk", "lmnopqrstuv"),
+        )}
+    assert rows["abcdefghijk"]["status"] == "queued"
+    assert "восстановлена" in rows["abcdefghijk"]["error"]
+    assert rows["lmnopqrstuv"]["status"] == "queued"
+    restored.shutdown()
+
+
+def test_cache_worker_is_singleton_and_processes_jobs_serially(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    cache = make_cache(tmp_path)
+    active = 0
+    max_active = 0
+    lock = threading.Lock()
+    completed = threading.Event()
+    count = 0
+
+    def fake_download(video_id):
+        nonlocal active, max_active, count
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.03)
+        with lock:
+            active -= 1
+            count += 1
+            cache._jobs.pop(video_id, None)
+            if count == 2:
+                completed.set()
+
+    monkeypatch.setattr(cache, "_download", fake_download)
+    cache.enqueue("abcdefghijk")
+    cache.enqueue("lmnopqrstuv")
+    cache.start_worker()
+    first_worker = cache._worker_thread
+    cache.start_worker()
+
+    assert cache._worker_thread is first_worker
+    assert completed.wait(2)
+    assert max_active == 1
+    cache.shutdown()
+
+
+def test_download_command_is_terminated_when_bridge_shuts_down(tmp_path, monkeypatch):
+    import threading
+    import time
+    import subprocess
+    from bridge.services.youtube_cache import CacheInterrupted
+
+    cache = make_cache(tmp_path)
+    waiting = threading.Event()
+    terminated = threading.Event()
+
+    class SlowProcess:
+        def __init__(self, _command, **_kwargs):
+            self.returncode = None
+
+        def communicate(self, timeout=None):
+            if not terminated.is_set():
+                waiting.set()
+                raise subprocess.TimeoutExpired("yt-dlp", timeout)
+            return ("", "terminated")
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.returncode = -15
+            terminated.set()
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+            terminated.set()
+
+    monkeypatch.setattr(subprocess, "Popen", SlowProcess)
+    exceptions = []
+
+    def run():
+        try:
+            cache._run_download_command(["yt-dlp", "video"], timeout=30)
+        except Exception as exc:
+            exceptions.append(exc)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert waiting.wait(1)
+    cache._shutdown_event.set()
+    worker.join(timeout=1)
+
+    assert not worker.is_alive()
+    assert terminated.is_set()
+    assert len(exceptions) == 1 and isinstance(exceptions[0], CacheInterrupted)
+    cache._shutdown_event.clear()
+
