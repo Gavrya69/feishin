@@ -318,3 +318,34 @@ def test_auto_refresh_scheduler_reacts_to_live_settings_change(tmp_path: Path, m
             assert called.wait(timeout=2), "scheduler did not apply the new startup delay"
     finally:
         get_settings.cache_clear()
+
+
+def test_public_youtube_cached_mp3_download_streams_and_cleans_temp_file(tmp_path: Path, monkeypatch):
+    from bridge.services.youtube_cache import YouTubeCache
+
+    data_dir = tmp_path / "data"
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+    export_file = tmp_path / "cached-export.mp3"
+    export_file.write_bytes(b"mock mp3 audio")
+
+    monkeypatch.setattr(
+        YouTubeCache,
+        "create_mp3_export",
+        lambda _self, video_id: (export_file, "Test / Title"),
+    )
+
+    try:
+        with TestClient(create_app()) as client:
+            response = client.get(
+                "/public/youtube/cache/abcdefghijk/download",
+                headers={"Origin": "http://127.0.0.1:9181"},
+            )
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("audio/mpeg")
+            assert "filename*=utf-8''Test%20_%20Title.mp3" in response.headers["content-disposition"]
+            assert response.content == b"mock mp3 audio"
+        assert not export_file.exists()
+    finally:
+        get_settings.cache_clear()

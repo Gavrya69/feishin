@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -296,6 +297,7 @@ class YouTubeSubscriptionCategoryRequest(BaseModel):
 
 class YouTubeCachePublicRequest(BaseModel):
     video_id: str = Field(min_length=11, max_length=11)
+    priority: bool = False
 
 
 def _youtube_library(settings: Settings) -> YouTubeLibrary:
@@ -519,7 +521,7 @@ def youtube_video_state(video_id: str, request: YouTubeItemStateRequest, setting
 @youtube_public.post("/cache")
 def youtube_cache_public_enqueue(request: YouTubeCachePublicRequest, settings: Settings = Depends(get_settings)) -> dict:
     try:
-        return _youtube_library(settings).cache_video(request.video_id)
+        return _youtube_library(settings).cache_video(request.video_id, priority=request.priority)
     except YouTubeLibraryError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -622,6 +624,25 @@ def youtube_cache_public_clear(settings: Settings = Depends(get_settings)) -> di
         return _youtube_cache(settings).clear_all()
     except CacheError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@youtube_audio_public.get("/cache/{video_id}/download")
+def youtube_cache_download_mp3(video_id: str, settings: Settings = Depends(get_settings)):
+    try:
+        video_id = __import__("bridge.services.youtube_cache", fromlist=["validate_video_id"]).validate_video_id(video_id)
+        path, title = _youtube_cache(settings).create_mp3_export(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except CacheError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    safe_title = re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", title).strip(" .")[:160] or video_id
+    return FileResponse(
+        path,
+        media_type="audio/mpeg",
+        filename=f"{safe_title}.mp3",
+        background=BackgroundTask(path.unlink, missing_ok=True),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @youtube_audio_public.get("/cache/{video_id}/audio")

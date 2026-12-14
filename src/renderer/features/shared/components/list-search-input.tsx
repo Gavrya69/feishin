@@ -11,7 +11,7 @@ function navigationIdFromState(state: unknown): string | undefined {
     return undefined;
 }
 
-export const ListSearchInput = () => {
+export const ListSearchInput = ({ fillContainer = false }: { fillContainer?: boolean } = {}) => {
     const { searchTerm, setSearchTerm } = useSearchTermFilter();
     const { state } = useLocation();
     const navigationId = navigationIdFromState(state);
@@ -19,6 +19,7 @@ export const ListSearchInput = () => {
     return (
         <SearchInput
             defaultValue={searchTerm}
+            fillContainer={fillContainer}
             key={navigationId ?? 'list-search-input'}
             onChange={(e) => setSearchTerm(e.target.value || null)}
         />

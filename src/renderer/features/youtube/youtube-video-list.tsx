@@ -14,7 +14,7 @@ import {
 } from '/@/renderer/components/item-list/item-table-list/item-table-list-column';
 import { useGridRows } from '/@/renderer/components/item-list/helpers/use-grid-rows';
 import { ItemControls } from '/@/renderer/components/item-list/types';
-import { useGeneralSettings, useListSettings } from '/@/renderer/store';
+import { useGeneralSettings, useListSettings, usePlayerSong } from '/@/renderer/store';
 import { LibraryItem } from '/@/shared/types/domain-types';
 import { ItemListKey, ListDisplayType, ListPaginationType, TableColumn } from '/@/shared/types/types';
 import { useYoutubeTableActions } from '/@/renderer/features/youtube/youtube-table-context';
@@ -22,7 +22,7 @@ import { Icon } from '/@/shared/components/icon/icon';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Rating } from '/@/shared/components/rating/rating';
 import { openModal } from '/@/shared/components/modal/modal';
-import { YoutubeSong, YoutubeVideoData } from '/@/renderer/features/youtube/youtube-types';
+import { YOUTUBE_BRIDGE_SERVER_ID, YoutubeSong, YoutubeVideoData } from '/@/renderer/features/youtube/youtube-types';
 import { YOUTUBE_SONG_TABLE_COLUMNS } from '/@/renderer/components/item-list/item-table-list/default-columns';
 import { useItemDragDropState } from '/@/renderer/components/item-list/item-table-list/hooks/use-item-drag-drop-state';
 
@@ -164,6 +164,8 @@ interface YoutubeVideoListProps {
 
 export const YoutubeVideoList = ({ controls, onLoadMore, hasMore = false, loadingMore = false, songs }: YoutubeVideoListProps) => {
     const settings = useListSettings(ItemListKey.YOUTUBE_SONG);
+    const currentSong = usePlayerSong();
+    const activeRowId = currentSong?._serverId === YOUTUBE_BRIDGE_SERVER_ID ? currentSong.id : undefined;
     const { currentPage, onChange: onPageChange } = useItemListPagination();
     const isPaginated = settings.pagination === ListPaginationType.PAGINATED;
     const pageCount = Math.max(1, Math.ceil(songs.length / settings.itemsPerPage));
@@ -211,6 +213,7 @@ export const YoutubeVideoList = ({ controls, onLoadMore, hasMore = false, loadin
 
     const table = (
         <ItemTableList
+            activeRowId={activeRowId}
             autoFitColumns={settings.table.autoFitColumns}
             CellComponent={YoutubeTableColumn}
             columns={columns}

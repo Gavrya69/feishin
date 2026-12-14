@@ -38,6 +38,7 @@ import { connectYoutubeChannel, fetchAllYoutubeVideos, fetchYoutubeVideoPage, is
 import { openYoutubeConnectChannelModal } from '/@/renderer/features/youtube/components/youtube-connect-channel-modal';
 import { useYoutubeCategories, YOUTUBE_DISABLED_CATEGORY_IDS_KEY, YOUTUBE_GROUP_BY_CATEGORY_KEY } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
 import { openYoutubeCacheSettingsModal, YoutubeGroupingConfigPanel } from '/@/renderer/features/youtube/components/youtube-settings-modals';
+import { YoutubeFiltersModal } from '/@/renderer/features/youtube/components/youtube-filters-modal';
 import type { YoutubeCacheInfo, YoutubeCacheSettings } from '/@/renderer/features/youtube/components/youtube-settings-modals';
 import {
     YoutubeChannelListItem,
@@ -63,7 +64,7 @@ import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { toast } from '/@/shared/components/toast/toast';
-import { watchYouTubeCache } from '/@/renderer/features/youtube/api/youtube-audio';
+import { downloadYouTubeAudioMp3, watchYouTubeCache } from '/@/renderer/features/youtube/api/youtube-audio';
 import { FileButton } from '/@/shared/components/file-button/file-button';
 
 const BRIDGE_SERVER_ID = 'youtube-bridge';
@@ -201,7 +202,7 @@ const YouTubeRoute = () => {
     const navigate = useNavigate();
     const player = usePlayer();
     const defaultPlayBehavior = usePlayButtonBehavior();
-    const [channelFilter, setChannelFilter] = useState('all');
+    const [channelFilter, setChannelFilter] = useState<string[]>([]);
     const [availabilityFilter, setAvailabilityFilter] = useState('all');
     const [watchedFilter, setWatchedFilter] = useState('all');
     const [favoriteFilter, setFavoriteFilter] = useState('all');
@@ -233,6 +234,11 @@ const YouTubeRoute = () => {
     const [headerCollapsed, setHeaderCollapsed] = useLocalStorage<boolean>({ defaultValue: false, key: 'playlist-header-collapsed' });
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    useEffect(() => {
+        if (!error) return;
+        toast.error({ message: error });
+        setError('');
+    }, [error]);
     const { searchTerm } = useSearchTermFilter('');
     const { sortBy: channelSortBy, setSortBy: setChannelSortBy } = useSortByFilter<string>(PlaylistListSort.NAME, ItemListKey.YOUTUBE_CHANNEL);
     const { sortOrder: channelSortOrder } = useSortOrderFilter(SortOrder.ASC, ItemListKey.YOUTUBE_CHANNEL);
@@ -605,7 +611,6 @@ const YouTubeRoute = () => {
             openYoutubeCacheSettingsModal(loaded.settings, loaded.cache, saveCacheSettings, clearCache);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Не удалось загрузить настройки кэша');
-            toast.error({ message: e instanceof Error ? e.message : 'Не удалось загрузить настройки кэша' });
         }
     }, [cacheInfo, cacheSettings, clearCache, loadCacheSettings, saveCacheSettings]);
 
@@ -752,7 +757,7 @@ const YouTubeRoute = () => {
         let list = rootSongs;
         if (searchTerm) list = searchLibraryItems(list, searchTerm, LibraryItem.SONG) as Song[];
         let filtered = list as YoutubeSong[];
-        if (channelFilter !== 'all') filtered = filtered.filter((song) => String(song.youtubeData.subscription_id ?? 'none') === channelFilter);
+        if (channelFilter.length > 0) filtered = filtered.filter((song) => channelFilter.includes(String(song.youtubeData.subscription_id ?? 'none')));
         if (availabilityFilter === 'available') filtered = filtered.filter((song) => song.youtubeData.cache.status !== 'unavailable');
         if (availabilityFilter === 'unavailable') filtered = filtered.filter((song) => song.youtubeData.cache.status === 'unavailable' || /video unavailable|video is not available|not available/i.test(song.youtubeData.cache.error || ''));
         if (watchedFilter === 'yes') filtered = filtered.filter((song) => song.youtubeData.watched);
@@ -777,6 +782,9 @@ const YouTubeRoute = () => {
             case 'cache':
                 if (video.cache.cached) void removeCachedVideo(video);
                 else void cacheVideo(video);
+                break;
+            case 'download':
+                void downloadYouTubeAudioMp3(video.id, video.title);
                 break;
             case 'open':
                 window.open(video.url, '_blank', 'noopener,noreferrer');
@@ -904,7 +912,6 @@ const YouTubeRoute = () => {
                                 </Group>
                             </Group>
                         </FilterBar>
-                        {error && <div className={styles.error}>{error}</div>}
                         {channelItems.length === 0 ? (
                             <div className={styles.empty}>{subscriptions.length ? 'Каналы не найдены.' : 'Подключи YouTube-канал, чтобы начать.'}</div>
                         ) : (
@@ -961,15 +968,19 @@ const YouTubeRoute = () => {
                         <PageHeader>
                             <LibraryHeaderBar ignoreMaxWidth>
                                 <LibraryHeaderBar.PlayButton itemType={LibraryItem.SONG} songs={visibleSongs} />
-                                <LibraryHeaderBar.Title><span style={{ display: 'block', flex: '1 1 0%', minWidth: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedSubscription ? <a href={youtubeChannelUrl(selectedSubscription)} rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }} target="_blank">{headerTitle}</a> : headerTitle}</span></LibraryHeaderBar.Title>
+                                <div style={{ flex: '1 1 0%', minWidth: 0, overflow: 'hidden' }}>
+                                    <LibraryHeaderBar.Title><span style={{ display: 'block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedSubscription ? <a href={youtubeChannelUrl(selectedSubscription)} rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }} target="_blank">{headerTitle}</a> : headerTitle}</span></LibraryHeaderBar.Title>
+                                </div>
                                 {selectedSubscription?.subscriber_count != null && (
                                     <LibraryHeaderBar.Badge>
                                         {Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(selectedSubscription.subscriber_count)}
                                     </LibraryHeaderBar.Badge>
                                 )}
                                 <LibraryHeaderBar.Badge>{selectedSubscription?.public_video_count ?? selectedSubscription?.item_count ?? visibleSongs.length}</LibraryHeaderBar.Badge>
+                                <div style={{ flex: '1 1 260px', marginLeft: 'auto', minWidth: 140 }}>
+                                    <ListSearchInput fillContainer />
+                                </div>
                             </LibraryHeaderBar>
-                            <ListSearchInput />
                         </PageHeader>
                     ) : (
                         <LibraryHeader
@@ -1017,26 +1028,27 @@ const YouTubeRoute = () => {
                                 <ListSortByDropdownControlled filters={YOUTUBE_VIDEO_SORT_FILTERS} itemType={LibraryItem.SONG} setSortBy={(value) => setSongSortBy(typeof value === 'function' ? value(songSortBy) : value)} sortBy={songSortBy} />
                                 <Divider orientation="vertical" />
                                 <ListSortOrderToggleButton defaultSortOrder={SortOrder.DESC} listKey={ItemListKey.YOUTUBE_SONG} />
-                                <select aria-label="Канал" value={channelFilter} onChange={(e) => setChannelFilter(e.target.value)} style={{ maxWidth: 170 }}>
-                                    <option value="all">Все каналы</option>
-                                    {subscriptions.map((channel) => <option key={channel.id} value={String(channel.id)}>{channel.title}</option>)}
-                                </select>
-                                <select aria-label="Доступность видео" value={availabilityFilter} onChange={(e) => setAvailabilityFilter(e.target.value)}>
-                                    <option value="all">Доступность: любая</option><option value="available">Доступные</option><option value="unavailable">Недоступные</option>
-                                </select>
-                                <select aria-label="Прослушано" value={watchedFilter} onChange={(e) => setWatchedFilter(e.target.value)}>
-                                    <option value="all">Прослушано: любое</option><option value="yes">Прослушано</option><option value="no">Не прослушано</option>
-                                </select>
-                                <select aria-label="Избранное" value={favoriteFilter} onChange={(e) => setFavoriteFilter(e.target.value)}>
-                                    <option value="all">Избранное: любое</option><option value="yes">Избранное</option><option value="no">Не избранное</option>
-                                </select>
-                                <input aria-label="От длительности, минут" placeholder="Мин. мин" type="number" min="0" value={minDuration} onChange={(e) => setMinDuration(e.target.value)} style={{ width: 76 }} />
-                                <input aria-label="До длительности, минут" placeholder="Макс. мин" type="number" min="0" value={maxDuration} onChange={(e) => setMaxDuration(e.target.value)} style={{ width: 76 }} />
-                                <input aria-label="Дата публикации с" title="Дата публикации с" type="date" value={publishedFrom} onChange={(e) => setPublishedFrom(e.target.value)} />
-                                <input aria-label="Дата публикации по" title="Дата публикации по" type="date" value={publishedTo} onChange={(e) => setPublishedTo(e.target.value)} />
-                                <select aria-label="Минимальный рейтинг" value={minimumRating} onChange={(e) => setMinimumRating(e.target.value)}>
-                                    <option value="">Рейтинг: любой</option><option value="1">От 1 звезды</option><option value="2">От 2 звёзд</option><option value="3">От 3 звёзд</option><option value="4">От 4 звёзд</option><option value="5">5 звёзд</option>
-                                </select>
+                                <YoutubeFiltersModal
+                                    channels={subscriptions.map((channel) => ({ label: channel.title, value: String(channel.id) }))}
+                                    channelFilter={channelFilter}
+                                    setChannelFilter={setChannelFilter}
+                                    availabilityFilter={availabilityFilter as 'all' | 'available' | 'unavailable'}
+                                    setAvailabilityFilter={(value) => setAvailabilityFilter(value)}
+                                    watchedFilter={watchedFilter as 'all' | 'yes' | 'no'}
+                                    setWatchedFilter={(value) => setWatchedFilter(value)}
+                                    favoriteFilter={favoriteFilter as 'all' | 'yes' | 'no'}
+                                    setFavoriteFilter={(value) => setFavoriteFilter(value)}
+                                    minDuration={minDuration}
+                                    setMinDuration={setMinDuration}
+                                    maxDuration={maxDuration}
+                                    setMaxDuration={setMaxDuration}
+                                    publishedFrom={publishedFrom}
+                                    setPublishedFrom={setPublishedFrom}
+                                    publishedTo={publishedTo}
+                                    setPublishedTo={setPublishedTo}
+                                    minimumRating={minimumRating}
+                                    setMinimumRating={setMinimumRating}
+                                />
                                 <YoutubeRefreshButton disabled={loading} loading={loading} onQuickRefresh={() => { if (selectedSubscription) void refreshChannel(selectedSubscription, false); else void refreshAllChannels(false); }} onFullRefresh={() => { if (selectedSubscription) void refreshChannel(selectedSubscription, true); else void refreshAllChannels(true); }} />
                                 <MoreButton onClick={openCurrentChannelMenu} />
                             </Group>
@@ -1055,7 +1067,6 @@ const YouTubeRoute = () => {
                             </Group>
                         </Group>
                     </FilterBar>
-                    {error && <div className={styles.error}>{error}</div>}
                     <div className={styles.videoListContent}>
                         {visibleSongs.length === 0 ? (
                             <div className={styles.empty}>{isAllVideosRoute ? 'Пока нет видео. Обнови каналы, чтобы получить публикации.' : 'В этом канале пока нет видео. Обнови канал, чтобы получить публикации.'}</div>

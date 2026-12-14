@@ -1,5 +1,5 @@
 import { toast } from '/@/shared/components/toast/toast';
-import { YOUTUBE_API_BASE, youtubeRequest as request } from '/@/renderer/features/youtube/api/youtube-client';
+import { YOUTUBE_API_BASE, youtubeRequest as request, youtubeRequestRaw } from '/@/renderer/features/youtube/api/youtube-client';
 
 type CacheStatus = {
     video_id?: string;
@@ -157,8 +157,35 @@ export async function ensureYouTubeAudio(videoId: string, title?: string): Promi
     return `${YOUTUBE_API_BASE}/cache/${id}/audio`;
 }
 
-export async function enqueueYouTubeCache(videoId: string): Promise<void> {
+export async function enqueueYouTubeCache(videoId: string, priority = false): Promise<void> {
     const id = videoId.replace(/^youtube-/, '');
-    const result = await request<CacheStatus>('/cache', { method: 'POST', body: JSON.stringify({ video_id: id }) });
+    const result = await request<CacheStatus>('/cache', { method: 'POST', body: JSON.stringify({ video_id: id, priority }) });
     publishStatus(id, { ...result, video_id: id, status: result.status || 'queued' });
+}
+
+
+export async function downloadYouTubeAudioMp3(videoId: string, title?: string): Promise<void> {
+    const id = videoId.replace(/^youtube-/, '');
+    const displayName = title?.trim() || id;
+    const notificationId = toast.info({ autoClose: false, message: `Подготовка MP3: ${displayName}` });
+    try {
+        const response = await youtubeRequestRaw(`/cache/${encodeURIComponent(id)}/download`);
+        const blob = await response.blob();
+        if (!blob.size) throw new Error('Bridge вернул пустой MP3-файл.');
+        const safeName = displayName.replace(/[\x00-\x1f<>:"/\\|?*]/g, '_').trim().replace(/[ .]+$/g, '').slice(0, 160) || id;
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = `${safeName}.mp3`;
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+        toast.hide(notificationId);
+        toast.success({ message: `Скачивание MP3 подготовлено: ${safeName}.mp3` });
+    } catch (error) {
+        toast.hide(notificationId);
+        toast.error({ message: error instanceof Error ? error.message : `Не удалось скачать «${displayName}»` });
+    }
 }

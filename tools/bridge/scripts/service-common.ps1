@@ -28,6 +28,271 @@ function Test-FeishinBridgeServiceOwnership {
     return [string]::Equals($actual, $expected, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
+function Wait-FeishinBridgeServiceState {
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('Running','Stopped')][string]$DesiredState,
+        [Parameter(Mandatory = $false)][ValidateRange(1,300)][int]$TimeoutSeconds = 90
+    )
+
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $service = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+        if (-not $service) { return $null }
+        if ([string]$service.Status -eq $DesiredState) { return $service }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+
+    return Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+}
+
+function Start-FeishinBridgeService {
+    param([Parameter(Mandatory = $true)][string]$BridgeRoot)
+
+    if (-not (Test-FeishinBridgeServiceOwnership -BridgeRoot $BridgeRoot)) {
+        throw 'Служба FeishinBridge не принадлежит текущей папке проекта. Не буду запускать неизвестную службу.'
+    }
+    $service = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+    if (-not $service) { throw 'Служба FeishinBridge не зарегистрирована. Установи её через scripts\install-service.ps1.' }
+
+    if ($service.Status -eq 'Running') {
+        Write-Host 'Служба FeishinBridge уже запущена.' -ForegroundColor Green
+        return
+    }
+    if ($service.Status -eq 'StartPending') {
+        $service = Wait-FeishinBridgeServiceState -DesiredState 'Running' -TimeoutSeconds 75
+        if ($service -and $service.Status -eq 'Running') { return }
+        throw "Служба FeishinBridge застряла в состоянии $($service.Status). Проверь data\logs\service и data\logs\bridge.log."
+    }
+    if ($service.Status -eq 'StopPending') {
+        $service = Wait-FeishinBridgeServiceState -DesiredState 'Stopped' -TimeoutSeconds 90
+        if (-not $service -or $service.Status -ne 'Stopped') {
+            throw "Служба FeishinBridge не завершила остановку (состояние: $($service.Status)). Не отправляю повторную команду Start."
+        }
+    }
+    if ($service.Status -eq 'Paused') {
+        try { Resume-Service -Name 'FeishinBridge' -ErrorAction Stop }
+        catch { throw "Не удалось возобновить службу FeishinBridge: $($_.Exception.Message). Для выдачи прав запусти grant-service-control.ps1." }
+    } else {
+        try { Start-Service -Name 'FeishinBridge' -ErrorAction Stop }
+        catch {
+            $latest = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+            if ($latest -and $latest.Status -eq 'StartPending') {
+                $latest = Wait-FeishinBridgeServiceState -DesiredState 'Running' -TimeoutSeconds 75
+                if ($latest -and $latest.Status -eq 'Running') { return }
+            }
+            if (Test-FeishinBridgeAccessDenied -ErrorRecord $_) {
+                throw "Нет права запускать службу FeishinBridge. Один раз выполни .\tools\bridge\scripts\grant-service-control.ps1; после этого запуск и остановка будут работать из обычного PowerShell. Исходная ошибка: $($_.Exception.Message)"
+            }
+            throw "Не удалось запустить службу FeishinBridge (состояние: $($latest.Status)): $($_.Exception.Message)"
+        }
+    }
+
+    $service = Wait-FeishinBridgeServiceState -DesiredState 'Running' -TimeoutSeconds 75
+    if (-not $service -or $service.Status -ne 'Running') {
+        throw "Служба FeishinBridge не запустилась за 75 секунд (состояние: $($service.Status)). Проверь data\logs\service и data\logs\bridge.log."
+    }
+}
+
+function Stop-FeishinBridgeService {
+    param([Parameter(Mandatory = $true)][string]$BridgeRoot)
+
+    if (-not (Test-FeishinBridgeServiceOwnership -BridgeRoot $BridgeRoot)) {
+        throw 'Служба FeishinBridge не принадлежит текущей папке проекта. Не буду останавливать неизвестную службу.'
+    }
+    $service = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+    if (-not $service) {
+        Write-Host 'Служба FeishinBridge не зарегистрирована.' -ForegroundColor Yellow
+        return
+    }
+    if ($service.Status -eq 'Stopped') {
+        Write-Host 'Служба FeishinBridge уже остановлена.' -ForegroundColor Green
+        return
+    }
+
+    # SCM принимает STOP только после выхода из StartPending. Не посылаем команды WinSW
+    # параллельным процессом: это конфликтовало с блокировкой wrapper.log.
+    if ($service.Status -eq 'StartPending') {
+        Write-Host 'Служба ещё запускается; жду устойчивого состояния перед остановкой...' -ForegroundColor Yellow
+        $service = Wait-FeishinBridgeServiceState -DesiredState 'Running' -TimeoutSeconds 75
+        if (-not $service -or $service.Status -ne 'Running') {
+            $service = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+            if ($service -and $service.Status -eq 'Stopped') {
+                Write-Host 'Служба FeishinBridge остановлена.' -ForegroundColor Green
+                return
+            }
+            throw "Служба FeishinBridge не вышла из состояния StartPending (текущее состояние: $($service.Status)). Проверь логи службы."
+        }
+    }
+    if ($service.Status -eq 'StopPending') {
+        $service = Wait-FeishinBridgeServiceState -DesiredState 'Stopped' -TimeoutSeconds 90
+        if ($service -and $service.Status -eq 'Stopped') {
+            Write-Host 'Служба FeishinBridge остановлена.' -ForegroundColor Green
+            return
+        }
+        throw "Служба FeishinBridge остаётся в состоянии StopPending. Проверь data\logs\service и data\logs\bridge.log."
+    }
+    if ($service.Status -ne 'Running') {
+        throw "Нельзя безопасно остановить FeishinBridge из состояния $($service.Status)."
+    }
+
+    try { Stop-Service -Name 'FeishinBridge' -ErrorAction Stop }
+    catch {
+        $latest = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+        if ($latest -and $latest.Status -eq 'StopPending') {
+            $latest = Wait-FeishinBridgeServiceState -DesiredState 'Stopped' -TimeoutSeconds 90
+            if ($latest -and $latest.Status -eq 'Stopped') { return }
+        }
+        if (Test-FeishinBridgeAccessDenied -ErrorRecord $_) {
+            throw "Нет права останавливать службу FeishinBridge. Один раз выполни .\tools\bridge\scripts\grant-service-control.ps1; после этого запуск и остановка будут работать из обычного PowerShell. Исходная ошибка: $($_.Exception.Message)"
+        }
+        throw "Не удалось отправить команду остановки FeishinBridge (состояние: $($latest.Status)): $($_.Exception.Message)"
+    }
+
+    $service = Wait-FeishinBridgeServiceState -DesiredState 'Stopped' -TimeoutSeconds 90
+    if (-not $service -or $service.Status -ne 'Stopped') {
+        throw "Служба FeishinBridge не остановилась за 90 секунд (состояние: $($service.Status)). Не завершал посторонние процессы. Проверь data\logs\service и data\logs\bridge.log."
+    }
+    Write-Host 'Служба FeishinBridge остановлена.' -ForegroundColor Green
+}
+
+function Test-FeishinBridgeControlAce {
+    param(
+        [Parameter(Mandatory = $true)][string]$Dacl,
+        [Parameter(Mandatory = $true)][string]$UserSid
+    )
+
+    $requiredMask = 0x34 # SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP
+    $aceMatches = [regex]::Matches($Dacl, '\(([^()]*)\)')
+    foreach ($match in $aceMatches) {
+        $parts = $match.Groups[1].Value.Split(';')
+        if ($parts.Length -lt 6 -or $parts[0] -ne 'A' -or $parts[5] -ne $UserSid) { continue }
+
+        $rights = $parts[2]
+        [long]$mask = 0
+        if ($rights -match '^0x[0-9A-Fa-f]+$') {
+            try { $mask = [Convert]::ToInt64($rights.Substring(2), 16) } catch { continue }
+        } else {
+            # SDDL service access aliases; ignore unrelated rights but recognize
+            # all three permissions required by Start-Service/Stop-Service.
+            for ($offset = 0; $offset + 1 -lt $rights.Length; $offset += 2) {
+                $token = $rights.Substring($offset, 2)
+                switch ($token) {
+                    'LC' { $mask = $mask -bor 0x4 }
+                    'RP' { $mask = $mask -bor 0x10 }
+                    'WP' { $mask = $mask -bor 0x20 }
+                    'CC' { $mask = $mask -bor 0x1 }
+                    'DC' { $mask = $mask -bor 0x2 }
+                    'SW' { $mask = $mask -bor 0x8 }
+                    'DT' { $mask = $mask -bor 0x40 }
+                    'LO' { $mask = $mask -bor 0x80 }
+                    'CR' { $mask = $mask -bor 0x100 }
+                    'SD' { $mask = $mask -bor 0x10000 }
+                    'RC' { $mask = $mask -bor 0x20000 }
+                    'WD' { $mask = $mask -bor 0x40000 }
+                    'WO' { $mask = $mask -bor 0x80000 }
+                }
+            }
+        }
+        if (($mask -band $requiredMask) -eq $requiredMask) { return $true }
+    }
+    return $false
+}
+
+function Grant-FeishinBridgeServiceControl {
+    param(
+        [Parameter(Mandatory = $true)][string]$BridgeRoot,
+        [Parameter(Mandatory = $true)][string]$UserSid
+    )
+
+    if (-not (Test-FeishinBridgeServiceOwnership -BridgeRoot $BridgeRoot)) {
+        throw 'Служба FeishinBridge не принадлежит текущей папке проекта; права не изменены.'
+    }
+    if ($UserSid -notmatch '^S-\d-\d+(?:-\d+)+$') {
+        throw "Некорректный SID пользователя: $UserSid"
+    }
+
+    $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
+    $showOutput = & $sc sdshow 'FeishinBridge' 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "Не удалось прочитать права службы FeishinBridge (sc.exe sdshow, код $LASTEXITCODE): $($showOutput -join ' ')"
+    }
+
+    $sddlLine = $showOutput |
+        ForEach-Object { ([string]$_).Trim() } |
+        Where-Object { $_ -match '^(?:O:|G:|D:|S:)' } |
+        Select-Object -Last 1
+    if (-not $sddlLine) {
+        $joined = ($showOutput -join "`n")
+        $match = [regex]::Match($joined, '(?m)^\s*((?:O:|G:|D:).+)$')
+        if ($match.Success) { $sddlLine = $match.Groups[1].Value.Trim() }
+    }
+    if (-not $sddlLine) {
+        throw "Не удалось извлечь SDDL дескриптор службы FeishinBridge. Вывод sc.exe: $($showOutput -join ' ')"
+    }
+
+    $daclStart = $sddlLine.IndexOf('D:', [System.StringComparison]::OrdinalIgnoreCase)
+    if ($daclStart -lt 0) { throw "В SDDL службы отсутствует DACL: $sddlLine" }
+    $saclStart = $sddlLine.IndexOf('S:', $daclStart + 2, [System.StringComparison]::OrdinalIgnoreCase)
+    if ($saclStart -ge 0) { $daclEnd = $saclStart } else { $daclEnd = $sddlLine.Length }
+    $daclBodyStart = $daclStart + 2
+    $dacl = $sddlLine.Substring($daclBodyStart, $daclEnd - $daclBodyStart)
+    if ($dacl.StartsWith('NO_ACCESS_CONTROL', [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw 'У службы FeishinBridge отключён DACL. Автоматически менять такую конфигурацию небезопасно.'
+    }
+    if ($dacl -notmatch '\(') { throw "Не удалось найти ACE в DACL службы: $sddlLine" }
+
+    if (Test-FeishinBridgeControlAce -Dacl $dacl -UserSid $UserSid) {
+        Write-Host "Права запроса состояния, запуска и остановки уже выданы SID $UserSid." -ForegroundColor Green
+        return
+    }
+
+    # Добавляем только QUERY_STATUS (0x4), START (0x10) и STOP (0x20).
+    # SDDL разбирается как текст, чтобы избежать несовместимости типов
+    # .NET security-объектов между версиями Windows PowerShell.
+    $aceToAdd = "(A;;0x34;;;$UserSid)"
+    $insertAt = $dacl.Length
+    $aceMatches = [regex]::Matches($dacl, '\(([^()]*)\)')
+    foreach ($aceMatch in $aceMatches) {
+        $parts = $aceMatch.Groups[1].Value.Split(';')
+        if ($parts.Length -ge 2 -and $parts[1].Contains('ID')) {
+            # Explicit ACEs precede inherited ACEs in a canonical DACL.
+            $insertAt = $aceMatch.Index
+            break
+        }
+    }
+    $updatedDacl = $dacl.Insert($insertAt, $aceToAdd)
+    $updatedSddl = $sddlLine.Substring(0, $daclBodyStart) + $updatedDacl + $sddlLine.Substring($daclEnd)
+
+    $setOutput = & $sc sdset 'FeishinBridge' $updatedSddl 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "Не удалось обновить права службы FeishinBridge (sc.exe sdset, код $LASTEXITCODE): $($setOutput -join ' ')"
+    }
+
+    $verifyOutput = & $sc sdshow 'FeishinBridge' 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Права записаны, но контрольное чтение sdshow завершилось ошибкой: $($verifyOutput -join ' ')" }
+    $verifySddl = $verifyOutput |
+        ForEach-Object { ([string]$_).Trim() } |
+        Where-Object { $_ -match '^(?:O:|G:|D:|S:)' } |
+        Select-Object -Last 1
+    if (-not $verifySddl) { throw "Не удалось проверить сохранённые права службы: $($verifyOutput -join ' ')" }
+    $verifyDaclStart = $verifySddl.IndexOf('D:', [System.StringComparison]::OrdinalIgnoreCase)
+    if ($verifyDaclStart -lt 0) { throw "Контрольный SDDL не содержит DACL: $verifySddl" }
+    $verifySaclStart = $verifySddl.IndexOf('S:', $verifyDaclStart + 2, [System.StringComparison]::OrdinalIgnoreCase)
+    if ($verifySaclStart -ge 0) { $verifyDaclEnd = $verifySaclStart } else { $verifyDaclEnd = $verifySddl.Length }
+    $verifyDacl = $verifySddl.Substring($verifyDaclStart + 2, $verifyDaclEnd - ($verifyDaclStart + 2))
+    if (-not (Test-FeishinBridgeControlAce -Dacl $verifyDacl -UserSid $UserSid)) {
+        throw "Windows не подтвердил выдачу прав SERVICE_QUERY_STATUS/START/STOP для SID $UserSid. Контрольный SDDL: $verifySddl"
+    }
+
+    Write-Host "Разрешены запрос состояния, запуск и остановка FeishinBridge для SID $UserSid." -ForegroundColor Green
+}
+
+function Test-FeishinBridgeAccessDenied {
+    param([Parameter(Mandatory = $true)][System.Management.Automation.ErrorRecord]$ErrorRecord)
+    $message = [string]$ErrorRecord.Exception.Message
+    return ($message -match '(?i)access is denied|отказано в доступе|доступ запрещ|не удалось открыть службу|cannot open .* service|service.*computer')
+}
+
 function Get-FeishinBridgeWrapperPath {
     param([Parameter(Mandatory = $true)][string]$BridgeRoot)
     $path = Join-Path $BridgeRoot 'FeishinBridge.exe'
@@ -42,6 +307,23 @@ function Invoke-FeishinBridgeWrapper {
         [Parameter(Mandatory = $true)][string]$BridgeRoot,
         [Parameter(Mandatory = $true)][ValidateSet('install','uninstall','start','stop','restart','status')][string]$Command
     )
+
+    switch ($Command) {
+        'start' { Start-FeishinBridgeService -BridgeRoot $BridgeRoot; return }
+        'stop' { Stop-FeishinBridgeService -BridgeRoot $BridgeRoot; return }
+        'restart' {
+            Stop-FeishinBridgeService -BridgeRoot $BridgeRoot
+            Start-FeishinBridgeService -BridgeRoot $BridgeRoot
+            return
+        }
+        'status' {
+            $service = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+            if ($service) { $service; return }
+            throw 'Служба FeishinBridge не зарегистрирована.'
+        }
+        default { }
+    }
+
     $wrapper = Get-FeishinBridgeWrapperPath -BridgeRoot $BridgeRoot
     & $wrapper $Command
     $exitCode = $LASTEXITCODE

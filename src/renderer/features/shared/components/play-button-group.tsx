@@ -112,6 +112,7 @@ export const PlayTooltip = ({
 };
 
 interface PlayButtonGroupPopoverProps extends PlayButtonGroupProps {
+    closeOnSelect?: boolean;
     onClose?: () => void;
     position?: 'bottom' | 'left' | 'right' | 'top';
     triggerRef?: React.RefObject<HTMLElement | null>;
@@ -319,6 +320,7 @@ const getArchOffset = (index: number, position: PopoverPosition): { x?: number; 
 };
 
 export const PlayButtonGroupPopover = ({
+    closeOnSelect = false,
     loading,
     onClose,
     onPlay,
@@ -401,10 +403,14 @@ export const PlayButtonGroupPopover = ({
                                     icon={button.icon}
                                     isSecondary={button.secondary}
                                     loading={loading === button.type}
-                                    onClick={() => onPlay(button.type)}
-                                    onLongPress={() =>
-                                        onPlay(LONG_PRESS_PLAY_BEHAVIOR[button.type])
-                                    }
+                                    onClick={() => {
+                                        onPlay(button.type);
+                                        if (closeOnSelect) onClose?.();
+                                    }}
+                                    onLongPress={() => {
+                                        onPlay(LONG_PRESS_PLAY_BEHAVIOR[button.type]);
+                                        if (closeOnSelect) onClose?.();
+                                    }}
                                 />
                             </Tooltip>
                         </motion.div>

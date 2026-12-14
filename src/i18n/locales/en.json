@@ -1394,7 +1394,9 @@
     "sidebarSyncthingUrl": "Syncthing web address",
     "sidebarSyncthingUrl_description": "Address opened by the link in the status panel.",
     "playAddedImmediately": "Play added tracks immediately",
-    "playAddedImmediately_description": "When tracks are added to the queue, start playing them immediately instead of waiting for the current track."
+    "playAddedImmediately_description": "When tracks are added to the queue, start playing them immediately instead of waiting for the current track.",
+    "closePlayButtonGroupAfterAction": "Hide play options after selection",
+    "closePlayButtonGroupAfterAction_description": "Automatically close the play options menu after selecting an action."
   },
   "table": {
     "column": {

@@ -7,7 +7,7 @@ import styles from './library-header-bar.module.css';
 import { useIsPlayerFetching, usePlayer } from '/@/renderer/features/player/context/player-context';
 import { DefaultPlayButton } from '/@/renderer/features/shared/components/play-button';
 import { PlayButtonGroupPopover } from '/@/renderer/features/shared/components/play-button-group';
-import { useCurrentServerId } from '/@/renderer/store';
+import { useCurrentServerId, useGeneralSettings } from '/@/renderer/store';
 import { Badge, BadgeProps } from '/@/shared/components/badge/badge';
 import { Spinner } from '/@/shared/components/spinner/spinner';
 import { TextTitle } from '/@/shared/components/text-title/text-title';
@@ -55,6 +55,7 @@ const HeaderPlayButton = ({
 }: HeaderPlayButtonProps) => {
     const serverId = useCurrentServerId();
     const player = usePlayer();
+    const closePlayButtonGroupAfterAction = useGeneralSettings().closePlayButtonGroupAfterAction;
 
     const handlePlay = useCallback(
         (playType: Play) => {
@@ -89,6 +90,7 @@ const HeaderPlayButton = ({
             <AnimatePresence>
                 {isOpen && (
                     <PlayButtonGroupPopover
+                        closeOnSelect={closePlayButtonGroupAfterAction}
                         loading={isPlayerFetching}
                         onClose={() => setIsOpen(false)}
                         onPlay={handlePlay}

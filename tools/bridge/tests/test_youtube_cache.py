@@ -364,3 +364,59 @@ def test_unavailable_video_is_persistently_marked_unavailable(tmp_path, monkeypa
         row = db.execute("SELECT status,error FROM youtube_cache WHERE video_id=?", ("abcdefghijk",)).fetchone()
     assert row["status"] == "unavailable"
     assert "Video unavailable" in row["error"]
+
+
+def test_unavailable_video_is_not_enqueued_again(tmp_path, monkeypatch):
+    cache = make_cache(tmp_path)
+    monkeypatch.setattr(cache, "start_worker", lambda: None)
+    with cache._connect() as db:
+        db.execute(
+            "INSERT INTO youtube_cache(video_id,title,status,error) VALUES(?, ?, 'unavailable', ?)",
+            ("abcdefghijk", "Unavailable video", "Video unavailable"),
+        )
+
+    result = cache.enqueue("abcdefghijk", priority=True)
+
+    assert result["status"] == "unavailable"
+    assert cache._download_queue.empty()
+    with cache._connect() as db:
+        row = db.execute("SELECT status,error FROM youtube_cache WHERE video_id=?", ("abcdefghijk",)).fetchone()
+    assert row["status"] == "unavailable"
+    assert row["error"] == "Video unavailable"
+
+
+def test_priority_enqueue_moves_pending_job_to_front(tmp_path, monkeypatch):
+    cache = make_cache(tmp_path)
+    monkeypatch.setattr(cache, "start_worker", lambda: None)
+
+    cache.enqueue("abcdefghijk")
+    cache.enqueue("lmnopqrstuv")
+    cache.enqueue("lmnopqrstuv", priority=True)
+
+    assert list(cache._download_queue.queue) == ["lmnopqrstuv", "abcdefghijk"]
+
+
+def test_create_mp3_export_converts_ready_cache_file(tmp_path, monkeypatch):
+    import subprocess
+
+    cache = make_cache(tmp_path)
+    source = cache._ensure_cache_dir() / "abcdefghijk.webm"
+    source.write_bytes(b"mock webm")
+    with cache._connect() as db:
+        db.execute(
+            "INSERT INTO youtube_cache(video_id,title,status,file_path,file_size) VALUES(?, ?, 'ready', ?, ?)",
+            ("abcdefghijk", "Test title", str(source), source.stat().st_size),
+        )
+
+    monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda name: "ffmpeg.exe" if name == "ffmpeg" else None)
+
+    def fake_run(command, **_kwargs):
+        Path(command[-1]).write_bytes(b"mock mp3")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    output, title = cache.create_mp3_export("abcdefghijk")
+
+    assert title == "Test title"
+    assert output.suffix == ".mp3"
+    assert output.read_bytes() == b"mock mp3"

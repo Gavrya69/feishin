@@ -18,7 +18,7 @@ if ($WindowsService -and -not (Test-FeishinBridgeServiceOwnership -BridgeRoot $B
 }
 if ($WindowsService) {
     if ($WindowsService.Status -ne 'Running') {
-        Invoke-FeishinBridgeWrapper -BridgeRoot $BridgeRoot -Command 'start'
+        Start-FeishinBridgeService -BridgeRoot $BridgeRoot
     }
     $Ready = $false
     for ($Attempt = 0; $Attempt -lt 60; $Attempt++) {

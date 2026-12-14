@@ -15,6 +15,7 @@ import { ShareAction } from '/@/renderer/features/context-menu/actions/share-act
 import { ShowInFileExplorerAction } from '/@/renderer/features/context-menu/actions/show-in-file-explorer-action';
 import { ShuffleItemsAction } from '/@/renderer/features/context-menu/actions/shuffle-items-action';
 import { ContextMenuPreview } from '/@/renderer/features/context-menu/components/context-menu-preview';
+import { downloadYouTubeAudioMp3 } from '/@/renderer/features/youtube/api/youtube-audio';
 import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 import { LibraryItem, QueueSong } from '/@/shared/types/domain-types';
 
@@ -23,9 +24,10 @@ interface QueueContextMenuProps {
 }
 
 export const QueueContextMenu = ({ items }: QueueContextMenuProps) => {
-    const { ids } = useMemo(() => {
+    const { ids, isYouTubeSelection, containsYouTube } = useMemo(() => {
         const ids = items.map((item) => item.id);
-        return { ids };
+        const youtubeCount = items.filter((item) => item._serverId === 'youtube-bridge').length;
+        return { ids, isYouTubeSelection: items.length > 0 && youtubeCount === items.length, containsYouTube: youtubeCount > 0 };
     }, [items]);
 
     return (
@@ -45,7 +47,18 @@ export const QueueContextMenu = ({ items }: QueueContextMenuProps) => {
             <SetFavoriteAction ids={ids} itemType={LibraryItem.SONG} />
             <SetRatingAction ids={ids} itemType={LibraryItem.SONG} />
             <ContextMenu.Divider />
-            <DownloadAction ids={ids} />
+            {isYouTubeSelection ? (
+                <ContextMenu.Item
+                    disabled={items.length !== 1}
+                    leftIcon="download"
+                    onSelect={() => {
+                        const item = items[0];
+                        if (item) void downloadYouTubeAudioMp3(item.id, item.name);
+                    }}
+                >
+                    Скачать MP3
+                </ContextMenu.Item>
+            ) : !containsYouTube ? <DownloadAction ids={ids} /> : null}
             <ShareAction ids={ids} itemType={LibraryItem.SONG} />
             <ContextMenu.Divider />
             <GoToAction items={items} />

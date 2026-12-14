@@ -29,7 +29,7 @@ import {
 } from '/@/renderer/store';
 import { toast } from '/@/shared/components/toast/toast';
 import { QueueSong } from '/@/shared/types/domain-types';
-import { CrossfadeStyle, PlayerRepeat, PlayerStatus, PlayerStyle } from '/@/shared/types/types';
+import { CrossfadeStyle, PlayerRepeat, PlayerShuffle, PlayerStatus, PlayerStyle } from '/@/shared/types/types';
 
 const PLAY_PAUSE_FADE_DURATION = 300;
 const PLAY_PAUSE_FADE_INTERVAL = 10;
@@ -592,8 +592,27 @@ export function WebPlayer() {
         const store = usePlayerStoreBase.getState();
         const currentSong = store.getCurrentSong();
         if (currentSong?._serverId === 'youtube-bridge') {
-            toast.error({ message: `Не удалось воспроизвести видео «${currentSong.name}». Пропускаю его.` });
-            store.mediaNext(false);
+            toast.error({ message: `Не удалось воспроизвести видео «${currentSong.name}». Удаляю его из очереди и пропускаю.` });
+            const queue = store.getQueueOrder().items;
+            const currentQueueIndex = queue.findIndex((song) => song._uniqueId === currentSong._uniqueId);
+            const playbackOrder = store.player.shuffle === PlayerShuffle.TRACK && store.queue.shuffled.length > 0
+                ? store.queue.shuffled
+                : queue.map((_, index) => index);
+            const playbackIndex = playbackOrder.indexOf(currentQueueIndex);
+            let nextQueueIndex = playbackIndex >= 0 ? playbackOrder[playbackIndex + 1] : undefined;
+            if (nextQueueIndex === undefined && store.player.repeat === PlayerRepeat.ALL) {
+                nextQueueIndex = playbackOrder[0];
+            }
+            const nextSong = nextQueueIndex === undefined || nextQueueIndex === currentQueueIndex
+                ? undefined
+                : queue[nextQueueIndex];
+
+            store.clearSelected([currentSong]);
+            const nextIndex = nextSong
+                ? store.getQueueOrder().items.findIndex((song) => song._uniqueId === nextSong._uniqueId)
+                : -1;
+            if (nextIndex >= 0) store.mediaPlayByIndex(nextIndex);
+            else store.mediaStop();
             return;
         }
         mediaPause();

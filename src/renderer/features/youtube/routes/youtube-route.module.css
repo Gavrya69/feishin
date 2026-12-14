@@ -6,7 +6,6 @@
 .addChannel button:disabled, .videoActions button:disabled { opacity: .5; cursor: not-allowed; }
 .iconButton { border: 0; background: transparent; color: var(--theme-colors-text); border-radius: var(--theme-radius-md); padding: .5rem; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .iconButton:hover { background: var(--theme-colors-surface); }
-.error { padding: .7rem .9rem; border-radius: var(--theme-radius-md); margin-bottom: .75rem; overflow-wrap: anywhere; background: rgba(220, 38, 38, .12); color: var(--theme-colors-danger, #dc2626); }
 .settings { padding: 1rem; border: 1px solid var(--theme-colors-border); border-radius: var(--theme-radius-lg); margin-bottom: 1rem; }
 .settings h2, .sectionHeading h2 { font-size: 1rem; font-weight: 600; margin: 0; }
 .settingsGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: .75rem; }
@@ -75,10 +74,6 @@
   margin: .5rem 1rem;
   max-height: 35vh;
   overflow: auto;
-}
-.error {
-  flex: 0 0 auto;
-  margin: .25rem 1rem;
 }
 .empty {
   margin: 1rem;

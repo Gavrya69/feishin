@@ -1171,8 +1171,8 @@ class YouTubeLibrary:
             db.execute("UPDATE external_items SET metadata_json=? WHERE provider='youtube' AND external_id=?", (json.dumps(metadata, ensure_ascii=False), video_id))
         return {"id": video_id, "watched": bool(metadata.get("watched", False)), "resume_seconds": metadata.get("resume_seconds"), "favorite": bool(metadata.get("favorite", False)), "rating": metadata.get("rating"), "play_count": int(metadata.get("play_count", 0) or 0), "last_played_at": metadata.get("last_played_at")}
 
-    def cache_video(self, video_id: str) -> dict[str, Any]:
+    def cache_video(self, video_id: str, priority: bool = False) -> dict[str, Any]:
         try:
-            return self.cache.enqueue(video_id)
+            return self.cache.enqueue(video_id, priority=priority)
         except ValueError as exc:
             raise YouTubeLibraryError(str(exc)) from exc

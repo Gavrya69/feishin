@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -283,7 +284,7 @@ class YouTubeCache:
         else:
             logger.info("YouTube cache worker stopped; pending=%s", self._download_queue.qsize())
 
-    def enqueue(self, video_id_or_url: str) -> dict[str, Any]:
+    def enqueue(self, video_id_or_url: str, priority: bool = False) -> dict[str, Any]:
         video_id = extract_video_id(video_id_or_url)
         with self._lock:
             if self._shutdown_event.is_set():
@@ -292,19 +293,39 @@ class YouTubeCache:
                 row = db.execute("SELECT * FROM youtube_cache WHERE video_id=?", (video_id,)).fetchone()
                 if row and row["status"] == "ready" and row["file_path"] and Path(row["file_path"]).is_file():
                     return self._public_row(row)
+                # Недоступность — конечное состояние: не ставим ролик в очередь
+                # повторно при каждом событии очереди проигрывателя.
+                if row and row["status"] == "unavailable":
+                    return self._public_row(row)
                 if self._jobs.get(video_id) in {"queued", "downloading"}:
-                    # Idempotent enqueue also makes sure a recovered task has a worker
-                    # if a caller reaches this instance before the normal app startup.
                     status = self._jobs[video_id]
+                    if priority and status == "queued":
+                        self._promote_queued(video_id)
+                    # Idempotent enqueue also makes sure a recovered task has a worker.
                     self.start_worker()
                     return {"video_id": video_id, "status": status}
                 db.execute("""INSERT INTO youtube_cache(video_id,status,error) VALUES(?, 'queued', NULL)
                     ON CONFLICT(video_id) DO UPDATE SET status='queued', error=NULL""", (video_id,))
                 self._jobs[video_id] = "queued"
                 self._download_queue.put(video_id)
+                if priority:
+                    self._promote_queued(video_id)
             self.start_worker()
         logger.info("Queued YouTube audio cache job: %s", video_id)
         return {"video_id": video_id, "status": "queued"}
+
+    def _promote_queued(self, video_id: str) -> None:
+        """Move a pending item to the head without changing Queue's task counter."""
+        with self._download_queue.mutex:
+            pending = self._download_queue.queue
+            try:
+                pending.remove(video_id)
+            except ValueError:
+                # The worker may already have taken this item; a running download
+                # cannot be pre-empted, but later pending jobs remain untouched.
+                return
+            pending.appendleft(video_id)
+            self._download_queue.not_empty.notify()
 
     def _run_download_command(self, command: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
         process = subprocess.Popen(
@@ -469,6 +490,59 @@ class YouTubeCache:
                 logger.info("YouTube video marked unavailable: %s: %s", video_id, message)
             else:
                 logger.warning("YouTube cache job failed for %s: %s", video_id, exc)
+
+    def create_mp3_export(self, video_id: str) -> tuple[Path, str]:
+        """Convert a cached YouTube audio file to a temporary MP3 for browser download."""
+        video_id = validate_video_id(video_id)
+        cache_dir = self._ensure_cache_dir()
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT title,file_path,status FROM youtube_cache WHERE video_id=?",
+                (video_id,),
+            ).fetchone()
+        if not row or row["status"] != "ready" or not row["file_path"]:
+            raise CacheError("Видео ещё не закэшировано. Сначала добавьте его в кэш.")
+
+        source = Path(row["file_path"]).resolve()
+        if cache_dir not in source.parents or not source.is_file():
+            raise CacheError("Исходный файл кэша не найден.")
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise CacheError("Для скачивания MP3 требуется ffmpeg. Установите ffmpeg и добавьте его в системный PATH.")
+
+        export_dir = cache_dir / "exports"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(prefix=f"{video_id}_", suffix=".mp3", dir=export_dir, delete=False) as handle:
+            output = Path(handle.name)
+        self.mark_used(video_id)
+        self.acquire(video_id)
+        try:
+            result = subprocess.run(
+                [
+                    ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                    "-i", str(source), "-map", "0:a:0", "-vn", "-codec:a", "libmp3lame",
+                    "-b:a", "192k", "-id3v2_version", "3", str(output),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=600,
+                check=False,
+            )
+            if result.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
+                detail = (result.stderr or "ffmpeg не создал MP3-файл").strip()[-1500:]
+                raise CacheError(f"Не удалось преобразовать аудио в MP3: {detail}")
+            title = str(row["title"] or video_id)
+            return output, title
+        except (OSError, subprocess.SubprocessError) as exc:
+            output.unlink(missing_ok=True)
+            raise CacheError(f"Ошибка ffmpeg при создании MP3: {exc}") from exc
+        except Exception:
+            output.unlink(missing_ok=True)
+            raise
+        finally:
+            self.release(video_id)
 
     def mark_used(self, video_id: str) -> None:
         with self._connect() as db:

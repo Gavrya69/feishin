@@ -10,7 +10,7 @@ import {
 } from '/@/renderer/features/youtube/youtube-types';
 import { YoutubeCategory } from '/@/renderer/features/youtube/hooks/use-youtube-categories';
 
-export type YoutubeVideoAction = 'play' | 'next' | 'last' | 'shuffle' | 'cache' | 'open' | 'info';
+export type YoutubeVideoAction = 'play' | 'next' | 'last' | 'shuffle' | 'cache' | 'download' | 'open' | 'info';
 export type YoutubeChannelAction =
     | 'play'
     | 'next'
@@ -83,6 +83,7 @@ export const YoutubeVideoContextMenu = createCallable<VideoMenuProps, void>(
                     <ContextMenu.Item leftIcon={video.cache.cached ? 'delete' : 'download'} onSelect={() => run('cache')}>
                         {video.cache.cached ? 'Удалить из кэша' : video.cache.status === 'queued' || video.cache.status === 'downloading' ? 'Загрузка в кэш…' : 'Загрузить в кэш'}
                     </ContextMenu.Item>
+                    <ContextMenu.Item disabled={!video.cache.cached} leftIcon="download" onSelect={() => run('download')}>Скачать MP3</ContextMenu.Item>
                     <ContextMenu.Divider />
                     <ContextMenu.Item leftIcon="info" onSelect={() => run('info')}>Информация</ContextMenu.Item>
                     <ContextMenu.Item leftIcon="externalLink" onSelect={() => run('open')}>Открыть на YouTube</ContextMenu.Item>

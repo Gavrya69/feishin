@@ -214,6 +214,17 @@ export const ControlSettings = memo(() => {
         {
             control: (
                 <Switch
+                    checked={settings.closePlayButtonGroupAfterAction}
+                    onChange={(e) => setSettings({ general: { ...settings, closePlayButtonGroupAfterAction: e.currentTarget.checked } })}
+                />
+            ),
+            description: t('setting.closePlayButtonGroupAfterAction', { context: 'description' }),
+            isHidden: false,
+            title: t('setting.closePlayButtonGroupAfterAction'),
+        },
+        {
+            control: (
+                <Switch
                     aria-label="Up Next queue"
                     defaultChecked={settings.upNextQueue}
                     onChange={(e) =>
