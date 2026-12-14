@@ -52,6 +52,7 @@ const CUSTOM_COLUMNS = new Set<TableColumn>([
     TableColumn.BIT_RATE,
     TableColumn.SIZE,
     TableColumn.COMMENT,
+    TableColumn.TITLE,
 ]);
 
 type SharedColumnProps = ComponentProps<typeof SharedTableColumn>;
@@ -96,6 +97,12 @@ const YoutubeCustomTableColumn = ({ column, ...props }: SharedColumnProps & { co
                 variant="subtle"
             />
         );
+    } else if (column === TableColumn.TITLE) {
+        const unavailable = video.cache.status === 'unavailable' || /video unavailable|video is not available|this video is not available/i.test(video.cache.error || '');
+        content = <span style={{ alignItems: 'center', display: 'inline-flex', gap: 7, minWidth: 0 }} title={unavailable ? `Недоступно на YouTube: ${video.cache.error || 'видео недоступно'}` : video.title}>
+            {unavailable && <Icon color="error" icon="error" size="md" />}
+            <span style={{ color: unavailable ? 'var(--mantine-color-red-6)' : undefined, overflow: 'hidden', textOverflow: 'ellipsis' }}>{video.title}</span>
+        </span>;
     } else if (column === TableColumn.USER_RATING) {
         content = (
             <Rating

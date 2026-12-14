@@ -453,11 +453,22 @@ class YouTubeCache:
             logger.info("Paused cache job %s for Bridge shutdown", video_id)
         except Exception as exc:
             self._remove_partial_files(cache_dir, video_id)
+            message = str(exc)[:2000]
+            lowered = message.casefold()
+            unavailable = any(marker in lowered for marker in (
+                "video unavailable", "video is not available", "this video is not available",
+                "private video", "has been removed", "video has been removed",
+                "this video is unavailable",
+            ))
+            status = "unavailable" if unavailable else "error"
             with self._connect() as db:
-                db.execute("UPDATE youtube_cache SET status='error', error=? WHERE video_id=?", (str(exc)[:2000], video_id))
+                db.execute("UPDATE youtube_cache SET status=?, error=? WHERE video_id=?", (status, message, video_id))
             with self._lock:
                 self._jobs.pop(video_id, None)
-            logger.warning("YouTube cache job failed for %s: %s", video_id, exc)
+            if unavailable:
+                logger.info("YouTube video marked unavailable: %s: %s", video_id, message)
+            else:
+                logger.warning("YouTube cache job failed for %s: %s", video_id, exc)
 
     def mark_used(self, video_id: str) -> None:
         with self._connect() as db:

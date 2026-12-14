@@ -203,6 +203,17 @@ export const ControlSettings = memo(() => {
         {
             control: (
                 <Switch
+                    checked={settings.playAddedImmediately}
+                    onChange={(e) => setSettings({ general: { ...settings, playAddedImmediately: e.currentTarget.checked } })}
+                />
+            ),
+            description: t('setting.playAddedImmediately', { context: 'description' }),
+            isHidden: false,
+            title: t('setting.playAddedImmediately'),
+        },
+        {
+            control: (
+                <Switch
                     aria-label="Up Next queue"
                     defaultChecked={settings.upNextQueue}
                     onChange={(e) =>

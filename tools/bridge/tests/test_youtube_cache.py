@@ -341,3 +341,26 @@ def test_concurrent_partial_cache_setting_updates_are_not_lost(tmp_path):
     settings = cache.get_settings()
     assert settings["auto_refresh_interval_hours"] == 12
     assert settings["retention_days"] == 21
+
+
+def test_unavailable_video_is_persistently_marked_unavailable(tmp_path, monkeypatch):
+    import subprocess
+
+    cache = make_cache(tmp_path)
+    with cache._connect() as db:
+        db.execute("INSERT INTO youtube_cache(video_id,status) VALUES(?, 'queued')", ("abcdefghijk",))
+
+    monkeypatch.setattr(
+        cache,
+        "_run_download_command",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            [], 1, "", "ERROR: [youtube] abcdefghijk: Video unavailable. This video is not available"
+        ),
+    )
+
+    cache._download("abcdefghijk")
+
+    with cache._connect() as db:
+        row = db.execute("SELECT status,error FROM youtube_cache WHERE video_id=?", ("abcdefghijk",)).fetchone()
+    assert row["status"] == "unavailable"
+    assert "Video unavailable" in row["error"]

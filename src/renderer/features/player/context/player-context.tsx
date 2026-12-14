@@ -277,7 +277,12 @@ export const PlayerProvider = ({ children }: { children: React.ReactNode }) => {
             contextPlaylistId?: null | string,
             skipConfirmation?: boolean,
         ) => {
-            const filters = useSettingsStore.getState().playback.filters;
+            const settings = useSettingsStore.getState();
+            // При включённой настройке добавление в очередь сразу начинает воспроизведение.
+            if (settings.general.playAddedImmediately && (type === Play.NEXT || type === Play.LAST)) {
+                type = Play.NOW;
+            }
+            const filters = settings.playback.filters;
             let filteredData = filterSongsByPlayerFilters(data, filters);
             const resolvedContextId =
                 contextPlaylistId ??

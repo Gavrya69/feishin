@@ -1392,7 +1392,9 @@
     "sidebarSyncthingChangeCount": "Number of recent changes",
     "sidebarSyncthingChangeCount_description": "Maximum number of recent events to display.",
     "sidebarSyncthingUrl": "Syncthing web address",
-    "sidebarSyncthingUrl_description": "Address opened by the link in the status panel."
+    "sidebarSyncthingUrl_description": "Address opened by the link in the status panel.",
+    "playAddedImmediately": "Play added tracks immediately",
+    "playAddedImmediately_description": "When tracks are added to the queue, start playing them immediately instead of waiting for the current track."
   },
   "table": {
     "column": {

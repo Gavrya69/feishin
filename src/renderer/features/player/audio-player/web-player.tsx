@@ -589,10 +589,15 @@ export function WebPlayer() {
     );
 
     const handleOnErrorPause = useCallback(() => {
+        const store = usePlayerStoreBase.getState();
+        const currentSong = store.getCurrentSong();
+        if (currentSong?._serverId === 'youtube-bridge') {
+            toast.error({ message: `Не удалось воспроизвести видео «${currentSong.name}». Пропускаю его.` });
+            store.mediaNext(false);
+            return;
+        }
         mediaPause();
-        toast.error({
-            message: t('error.playbackPausedDueToError'),
-        });
+        toast.error({ message: t('error.playbackPausedDueToError') });
     }, [mediaPause, t]);
 
     const loopPlayer1 = repeat === PlayerRepeat.ONE && num === 1;

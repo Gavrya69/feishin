@@ -3,7 +3,7 @@ import { YOUTUBE_API_BASE, youtubeRequest as request } from '/@/renderer/feature
 
 type CacheStatus = {
     video_id?: string;
-    status: 'missing' | 'queued' | 'downloading' | 'ready' | 'error';
+    status: 'missing' | 'queued' | 'downloading' | 'ready' | 'error' | 'unavailable';
     cached?: boolean;
     title?: string;
     file_size?: number;
@@ -93,10 +93,12 @@ async function runCacheStatusPoller() {
                     }
                     if (status.status === 'ready' && status.cached) {
                         settleWatcher(id, entry, status);
-                    } else if (status.status === 'error' || status.status === 'missing') {
+                    } else if (status.status === 'error' || status.status === 'unavailable' || status.status === 'missing') {
                         settleWatcher(id, entry, undefined, new Error(status.error || (status.status === 'missing'
                             ? `Загрузка не была запущена для ${entry.title || id}`
-                            : `Не удалось загрузить ${entry.title || id}`)));
+                            : status.status === 'unavailable'
+                                ? `Видео недоступно на YouTube: ${entry.title || id}`
+                                : `Не удалось загрузить ${entry.title || id}`)));
                     } else if (Date.now() - entry.startedAt > 2 * 60 * 60 * 1000) {
                         settleWatcher(id, entry, undefined, new Error(`Истекло время ожидания кэша: ${entry.title || id}`));
                     }
