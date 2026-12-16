@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
 import re
 import shutil
@@ -21,6 +22,115 @@ from bridge.config import Settings
 from bridge.database import Database, connect_sqlite
 
 logger = logging.getLogger("bridge.youtube_cache")
+
+
+def _read_windows_path_entries() -> list[str]:
+    """Return PATH entries visible to Windows users as well as the service account.
+
+    Windows services usually run with the machine PATH, while an interactive user
+    can have FFmpeg installed only in their per-user PATH. Read loaded user hives
+    so that those installations remain discoverable by the service.
+    """
+    if os.name != "nt":
+        return []
+
+    try:
+        import winreg
+    except ImportError:
+        return []
+
+    entries: list[str] = []
+    env: dict[str, str] = {key.casefold(): value for key, value in os.environ.items()}
+    path_values: list[tuple[str, dict[str, str]]] = []
+
+    def read_key(root: Any, subkey: str) -> dict[str, str]:
+        values: dict[str, str] = {}
+        try:
+            with winreg.OpenKey(root, subkey) as key:
+                index = 0
+                while True:
+                    try:
+                        name, value, _kind = winreg.EnumValue(key, index)
+                    except OSError:
+                        break
+                    values[name.casefold()] = str(value)
+                    index += 1
+        except OSError:
+            pass
+        return values
+
+    system_env = read_key(
+        winreg.HKEY_LOCAL_MACHINE,
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+    )
+    env.update(system_env)
+    if "path" in system_env:
+        path_values.append((system_env["path"], dict(env)))
+
+    current_user_env = read_key(winreg.HKEY_CURRENT_USER, "Environment")
+    current_user_env.update(read_key(winreg.HKEY_CURRENT_USER, r"Volatile Environment"))
+    if "path" in current_user_env:
+        expanded_env = dict(env)
+        expanded_env.update(current_user_env)
+        path_values.append((current_user_env["path"], expanded_env))
+
+    # A service commonly runs as LocalSystem. Its HKCU is not the user who
+    # installed FFmpeg, so inspect loaded interactive user profiles too.
+    try:
+        hive_index = 0
+        while True:
+            try:
+                sid = winreg.EnumKey(winreg.HKEY_USERS, hive_index)
+            except OSError:
+                break
+            hive_index += 1
+            if not sid.startswith("S-1-5-21-"):
+                continue
+            user_env = read_key(winreg.HKEY_USERS, sid + r"\Environment")
+            volatile_env = read_key(winreg.HKEY_USERS, sid + r"\Volatile Environment")
+            expanded_env = dict(env)
+            expanded_env.update(user_env)
+            expanded_env.update(volatile_env)
+            if "path" in user_env:
+                path_values.append((user_env["path"], expanded_env))
+    except OSError:
+        pass
+
+    def expand_registry_vars(value: str, values: dict[str, str]) -> str:
+        pattern = re.compile(r"%([^%]+)%")
+        expanded = value
+        for _ in range(8):
+            new_value = pattern.sub(lambda match: values.get(match.group(1).casefold(), match.group(0)), expanded)
+            if new_value == expanded:
+                break
+            expanded = new_value
+        return expanded
+
+    for raw_path, values in path_values:
+        expanded = expand_registry_vars(raw_path, values)
+        entries.extend(item.strip().strip('"') for item in expanded.split(";") if item.strip())
+
+    # The current process PATH is useful even if registry reads are denied.
+    entries.extend(item.strip().strip('"') for item in os.environ.get("PATH", "").split(os.pathsep) if item.strip())
+    # Deduplicate without changing priority (user/machine PATH precedes fallback).
+    unique: list[str] = []
+    seen: set[str] = set()
+    for entry in entries:
+        key = os.path.normcase(os.path.normpath(entry)).casefold()
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(entry)
+    return unique
+
+
+def _find_executable_in_path_entries(entries: list[str], executable_names: tuple[str, ...]) -> str | None:
+    for entry in entries:
+        directory = Path(os.path.expandvars(entry.strip().strip('"').strip("'"))).expanduser()
+        for name in executable_names:
+            candidate = directory / name
+            if candidate.is_file():
+                return str(candidate.resolve())
+    return None
 
 DEFAULTS: dict[str, Any] = {
     "cache_dir": "tools/bridge/data/cache/youtube",
@@ -491,6 +601,28 @@ class YouTubeCache:
             else:
                 logger.warning("YouTube cache job failed for %s: %s", video_id, exc)
 
+    def _resolve_ffmpeg_executable(self) -> str | None:
+        """Find FFmpeg even when Bridge runs as a service with a different PATH."""
+        configured = (getattr(self.settings, "ffmpeg_path", "") or "").strip().strip('"').strip("'")
+        if configured:
+            candidate = Path(os.path.expandvars(configured)).expanduser()
+            if candidate.is_dir():
+                candidate = candidate / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+            if candidate.is_file():
+                return str(candidate.resolve())
+            logger.warning("BRIDGE_FFMPEG_PATH is set but does not point to an existing file: %s", configured)
+
+        for executable in (("ffmpeg.exe", "ffmpeg") if os.name == "nt" else ("ffmpeg",)):
+            found = shutil.which(executable)
+            if found and Path(found).is_file():
+                return str(Path(found).resolve())
+
+        names = ("ffmpeg.exe", "ffmpeg") if os.name == "nt" else ("ffmpeg",)
+        found = _find_executable_in_path_entries(_read_windows_path_entries(), names)
+        if found:
+            return found
+        return None
+
     def create_mp3_export(self, video_id: str) -> tuple[Path, str]:
         """Convert a cached YouTube audio file to a temporary MP3 for browser download."""
         video_id = validate_video_id(video_id)
@@ -506,9 +638,13 @@ class YouTubeCache:
         source = Path(row["file_path"]).resolve()
         if cache_dir not in source.parents or not source.is_file():
             raise CacheError("Исходный файл кэша не найден.")
-        ffmpeg = shutil.which("ffmpeg")
+        ffmpeg = self._resolve_ffmpeg_executable()
         if not ffmpeg:
-            raise CacheError("Для скачивания MP3 требуется ffmpeg. Установите ffmpeg и добавьте его в системный PATH.")
+            raise CacheError(
+                "Bridge не видит ffmpeg.exe в своём PATH. Windows-служба может не видеть "
+                "пользовательский PATH. Укажите полный путь к ffmpeg.exe в "
+                "tools/bridge/.env: BRIDGE_FFMPEG_PATH=C:/путь/к/ffmpeg/bin/ffmpeg.exe"
+            )
 
         export_dir = cache_dir / "exports"
         export_dir.mkdir(parents=True, exist_ok=True)

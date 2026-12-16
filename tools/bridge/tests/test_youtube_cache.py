@@ -408,7 +408,9 @@ def test_create_mp3_export_converts_ready_cache_file(tmp_path, monkeypatch):
             ("abcdefghijk", "Test title", str(source), source.stat().st_size),
         )
 
-    monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda name: "ffmpeg.exe" if name == "ffmpeg" else None)
+    fake_ffmpeg = tmp_path / "ffmpeg.exe"
+    fake_ffmpeg.write_bytes(b"mock executable")
+    monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda name: str(fake_ffmpeg) if name == "ffmpeg" else None)
 
     def fake_run(command, **_kwargs):
         Path(command[-1]).write_bytes(b"mock mp3")
@@ -419,4 +421,63 @@ def test_create_mp3_export_converts_ready_cache_file(tmp_path, monkeypatch):
 
     assert title == "Test title"
     assert output.suffix == ".mp3"
+    assert output.read_bytes() == b"mock mp3"
+
+
+def test_create_mp3_export_uses_configured_ffmpeg_path(tmp_path, monkeypatch):
+    import subprocess
+
+    cache = make_cache(tmp_path)
+    source = cache._ensure_cache_dir() / "abcdefghijk.webm"
+    source.write_bytes(b"mock webm")
+    with cache._connect() as db:
+        db.execute(
+            "INSERT INTO youtube_cache(video_id,title,status,file_path,file_size) VALUES(?, ?, 'ready', ?, ?)",
+            ("abcdefghijk", "Test title", str(source), source.stat().st_size),
+        )
+
+    fake_ffmpeg = tmp_path / "ffmpeg-bin" / "ffmpeg.exe"
+    fake_ffmpeg.parent.mkdir()
+    fake_ffmpeg.write_bytes(b"mock executable")
+    cache.settings.ffmpeg_path = str(fake_ffmpeg)
+    monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda _name: None)
+
+    def fake_run(command, **_kwargs):
+        assert command[0] == str(fake_ffmpeg.resolve())
+        Path(command[-1]).write_bytes(b"mock mp3")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    output, title = cache.create_mp3_export("abcdefghijk")
+    assert title == "Test title"
+    assert output.read_bytes() == b"mock mp3"
+
+
+def test_create_mp3_export_finds_ffmpeg_in_registry_path_entries(tmp_path, monkeypatch):
+    import subprocess
+    import bridge.services.youtube_cache as youtube_cache_module
+
+    cache = make_cache(tmp_path)
+    source = cache._ensure_cache_dir() / "abcdefghijk.webm"
+    source.write_bytes(b"mock webm")
+    with cache._connect() as db:
+        db.execute(
+            "INSERT INTO youtube_cache(video_id,title,status,file_path,file_size) VALUES(?, ?, 'ready', ?, ?)",
+            ("abcdefghijk", "Test title", str(source), source.stat().st_size),
+        )
+
+    fake_ffmpeg = tmp_path / "user-path" / "ffmpeg"
+    fake_ffmpeg.parent.mkdir()
+    fake_ffmpeg.write_bytes(b"mock executable")
+    cache.settings.ffmpeg_path = ""
+    monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda _name: None)
+    monkeypatch.setattr(youtube_cache_module, "_read_windows_path_entries", lambda: [str(fake_ffmpeg.parent)])
+
+    def fake_run(command, **_kwargs):
+        assert command[0] == str(fake_ffmpeg.resolve())
+        Path(command[-1]).write_bytes(b"mock mp3")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    output, _title = cache.create_mp3_export("abcdefghijk")
     assert output.read_bytes() == b"mock mp3"
