@@ -50,7 +50,7 @@ import {
 
 import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
 import { useElementSize } from '/@/shared/hooks/use-element-size';
-import { useListSettings, usePlayButtonBehavior } from '/@/renderer/store/settings.store';
+import { useGeneralSettings, useListSettings, usePlayButtonBehavior } from '/@/renderer/store/settings.store';
 import { openModal } from '/@/shared/components/modal/modal';
 import { LibraryItem, PlaylistListSort, SongListSort, SortOrder, Song } from '/@/shared/types/domain-types';
 import { AppRoute } from '/@/renderer/router/routes';
@@ -201,6 +201,7 @@ const YouTubeRoute = () => {
     const { subscriptionId: routeSubscriptionId } = useParams();
     const navigate = useNavigate();
     const player = usePlayer();
+    const generalSettings = useGeneralSettings();
     const defaultPlayBehavior = usePlayButtonBehavior();
     const [channelFilter, setChannelFilter] = useState<string[]>([]);
     const [availabilityFilter, setAvailabilityFilter] = useState('all');
@@ -533,6 +534,20 @@ const YouTubeRoute = () => {
     const playVideo = useCallback(async (video: YoutubeVideoData, playType: Play = Play.NOW) => {
         setError('');
         try {
+            // Mirror the generic item-list behavior for YouTube videos: if this
+            // video is already queued, jump to that exact queue entry without
+            // rebuilding or clearing the queue.
+            if (generalSettings.playExistingQueueItem) {
+                const queueEntry = player.getQueue().find((queuedSong) => {
+                    const queuedYoutubeId = (queuedSong as YoutubeSong).youtubeData?.id;
+                    return queuedSong._serverId === BRIDGE_SERVER_ID
+                        && (queuedSong.id === video.id || queuedYoutubeId === video.id);
+                });
+                if (queueEntry?._uniqueId) {
+                    player.mediaPlay(queueEntry._uniqueId);
+                    return;
+                }
+            }
             if (video.cache.status === 'unavailable' || /video unavailable|video is not available|this video is not available/i.test(video.cache.error || '')) {
                 throw new Error('Видео помечено как недоступное на YouTube и не будет добавлено в очередь.');
             }
@@ -560,7 +575,7 @@ const YouTubeRoute = () => {
         } finally {
             await loadVideos().catch(() => undefined);
         }
-    }, [loadVideos, player]);
+    }, [generalSettings.playExistingQueueItem, loadVideos, player]);
 
     const removeChannel = useCallback(async (item: YoutubeChannelListItem) => {
         const subscription = item.youtubeSubscription;
@@ -963,24 +978,28 @@ const YouTubeRoute = () => {
     return (
         <AnimatedPage key={`youtube-detail-${routeSubscriptionId}`}>
             <ListContext.Provider value={listContextValue}>
-                <Stack gap={0} style={{ height: '100%', minHeight: 0 }}>
+                <Stack gap={0}>
                     {headerCollapsed ? (
                         <PageHeader>
                             <LibraryHeaderBar ignoreMaxWidth>
                                 <LibraryHeaderBar.PlayButton itemType={LibraryItem.SONG} songs={visibleSongs} />
-                                <div style={{ flex: '1 1 0%', minWidth: 0, overflow: 'hidden' }}>
-                                    <LibraryHeaderBar.Title><span style={{ display: 'block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedSubscription ? <a href={youtubeChannelUrl(selectedSubscription)} rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }} target="_blank">{headerTitle}</a> : headerTitle}</span></LibraryHeaderBar.Title>
-                                </div>
-                                {selectedSubscription?.subscriber_count != null && (
-                                    <LibraryHeaderBar.Badge>
-                                        {Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(selectedSubscription.subscriber_count)}
-                                    </LibraryHeaderBar.Badge>
-                                )}
-                                <LibraryHeaderBar.Badge>{selectedSubscription?.public_video_count ?? selectedSubscription?.item_count ?? visibleSongs.length}</LibraryHeaderBar.Badge>
-                                <div style={{ flex: '1 1 260px', marginLeft: 'auto', minWidth: 140 }}>
-                                    <ListSearchInput fillContainer />
-                                </div>
+                                <LibraryHeaderBar.Title>
+                                    {selectedSubscription ? (
+                                        <a
+                                            href={youtubeChannelUrl(selectedSubscription)}
+                                            rel="noreferrer"
+                                            style={{ color: 'inherit', textDecoration: 'none' }}
+                                            target="_blank"
+                                        >
+                                            {headerTitle}
+                                        </a>
+                                    ) : headerTitle}
+                                </LibraryHeaderBar.Title>
+                                <LibraryHeaderBar.Badge>
+                                    {selectedSubscription?.public_video_count ?? selectedSubscription?.item_count ?? visibleSongs.length}
+                                </LibraryHeaderBar.Badge>
                             </LibraryHeaderBar>
+                            <ListSearchInput />
                         </PageHeader>
                     ) : (
                         <LibraryHeader
@@ -1052,7 +1071,7 @@ const YouTubeRoute = () => {
                                 <YoutubeRefreshButton disabled={loading} loading={loading} onQuickRefresh={() => { if (selectedSubscription) void refreshChannel(selectedSubscription, false); else void refreshAllChannels(false); }} onFullRefresh={() => { if (selectedSubscription) void refreshChannel(selectedSubscription, true); else void refreshAllChannels(true); }} />
                                 <MoreButton onClick={openCurrentChannelMenu} />
                             </Group>
-                            <Group gap="sm" wrap="nowrap">
+                            <Group gap="sm" wrap="wrap">
                                 <Button onClick={openCacheSettings} variant="subtle"><Icon icon="settings" /> Кэш</Button>
                                 <Tooltip label={headerCollapsed ? 'Развернуть заголовок' : 'Свернуть заголовок'}>
                                     <ActionIcon
@@ -1067,16 +1086,16 @@ const YouTubeRoute = () => {
                             </Group>
                         </Group>
                     </FilterBar>
-                    <div className={styles.videoListContent}>
-                        {visibleSongs.length === 0 ? (
-                            <div className={styles.empty}>{isAllVideosRoute ? 'Пока нет видео. Обнови каналы, чтобы получить публикации.' : 'В этом канале пока нет видео. Обнови канал, чтобы получить публикации.'}</div>
-                        ) : (
-                            <YoutubeTableActionsProvider value={rowActions}>
-                                <YoutubeVideoList controls={videoControls} hasMore={hasMoreVideos} loadingMore={loadingMoreVideos} onLoadMore={loadMoreVideos} songs={visibleSongs} />
-                            </YoutubeTableActionsProvider>
-                        )}
-                    </div>
                 </Stack>
+                <div className={styles.videoListContent}>
+                    {visibleSongs.length === 0 ? (
+                        <div className={styles.empty}>{isAllVideosRoute ? 'Пока нет видео. Обнови каналы, чтобы получить публикации.' : 'В этом канале пока нет видео. Обнови канал, чтобы получить публикации.'}</div>
+                    ) : (
+                        <YoutubeTableActionsProvider value={rowActions}>
+                            <YoutubeVideoList controls={videoControls} hasMore={hasMoreVideos} loadingMore={loadingMoreVideos} onLoadMore={loadMoreVideos} songs={visibleSongs} />
+                        </YoutubeTableActionsProvider>
+                    )}
+                </div>
             </ListContext.Provider>
         </AnimatedPage>
     );

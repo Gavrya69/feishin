@@ -124,6 +124,39 @@ def test_public_youtube_api_is_origin_restricted(tmp_path: Path, monkeypatch):
         get_settings.cache_clear()
 
 
+def test_public_youtube_state_patch_preflight_allows_patch(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+    try:
+        response = client.options(
+            "/public/youtube/videos/vaTIaafTSdE/state",
+            headers={
+                "Origin": "http://127.0.0.1:9181",
+                "Access-Control-Request-Method": "PATCH",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:9181"
+        assert "PATCH" in response.headers["access-control-allow-methods"]
+        assert "content-type" in response.headers["access-control-allow-headers"].lower()
+
+        rejected = client.options(
+            "/public/youtube/videos/vaTIaafTSdE/state",
+            headers={
+                "Origin": "http://malicious.example",
+                "Access-Control-Request-Method": "PATCH",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert rejected.status_code == 400
+    finally:
+        client.close()
+        get_settings.cache_clear()
+
+
 def test_public_youtube_audio_endpoint_serves_cached_file(tmp_path: Path, monkeypatch):
     from bridge.database import create_database, connect_sqlite
 
