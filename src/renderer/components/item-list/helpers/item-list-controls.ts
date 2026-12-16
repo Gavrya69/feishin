@@ -8,7 +8,7 @@ import { ContextMenuController } from '/@/renderer/features/context-menu/context
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { useSetFavorite } from '/@/renderer/features/shared/hooks/use-set-favorite';
 import { useSetRating } from '/@/renderer/features/shared/hooks/use-set-rating';
-import { useAppStore } from '/@/renderer/store';
+import { useAppStore, useGeneralSettings } from '/@/renderer/store';
 import { LibraryItem, QueueSong, Song } from '/@/shared/types/domain-types';
 import { Play, TableColumn } from '/@/shared/types/types';
 
@@ -35,6 +35,7 @@ const itemTypeMapping = {
 
 export const useDefaultItemListControls = (args?: UseDefaultItemListControlsArgs) => {
     const player = usePlayer();
+    const generalSettings = useGeneralSettings();
     const navigate = useNavigate();
     const navigateRef = useRef(navigate);
     const setFavorite = useSetFavorite();
@@ -273,6 +274,17 @@ export const useDefaultItemListControls = (args?: UseDefaultItemListControlsArgs
                         return;
                     }
 
+                    if (generalSettings.playExistingQueueItem) {
+                        const queueEntry = playerRef.current.getQueue().find((queuedSong) =>
+                            queuedSong.id === item.id
+                            && (!item._serverId || queuedSong._serverId === item._serverId),
+                        );
+                        if (queueEntry?._uniqueId) {
+                            playerRef.current.mediaPlay(queueEntry._uniqueId);
+                            return;
+                        }
+                    }
+
                     playerRef.current.addToQueueByData(songsToAdd, playType, item.id);
                     return;
                 }
@@ -401,6 +413,17 @@ export const useDefaultItemListControls = (args?: UseDefaultItemListControlsArgs
                     return;
                 }
 
+                if (generalSettings.playExistingQueueItem) {
+                    const queueEntry = playerRef.current.getQueue().find((queuedSong) =>
+                        queuedSong.id === item.id
+                        && (!item._serverId || queuedSong._serverId === item._serverId),
+                    );
+                    if (queueEntry?._uniqueId) {
+                        playerRef.current.mediaPlay(queueEntry._uniqueId);
+                        return;
+                    }
+                }
+
                 playerRef.current.addToQueueByFetch(item._serverId, [item.id], itemType, playType);
             },
 
@@ -432,7 +455,7 @@ export const useDefaultItemListControls = (args?: UseDefaultItemListControlsArgs
 
             ...overrides,
         };
-    }, [enableMultiSelect, overrides, onColumnReordered, onColumnResized]);
+    }, [enableMultiSelect, overrides, onColumnReordered, onColumnResized, generalSettings.playExistingQueueItem]);
 
     return controls;
 };

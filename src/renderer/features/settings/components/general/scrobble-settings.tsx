@@ -14,6 +14,7 @@ import {
 import { NumberInput } from '/@/shared/components/number-input/number-input';
 import { Select } from '/@/shared/components/select/select';
 import { Slider } from '/@/shared/components/slider/slider';
+import { TextInput } from '/@/shared/components/text-input/text-input';
 import { Switch } from '/@/shared/components/switch/switch';
 import { toast } from '/@/shared/components/toast/toast';
 
@@ -45,6 +46,30 @@ export const ScrobbleSettings = memo(() => {
                 context: 'description',
             }),
             title: t('setting.scrobble'),
+        },
+        {
+            control: (
+                <Switch
+                    checked={settings.scrobble.youtubeEnabled}
+                    onChange={(e) => setSettings({ playback: { scrobble: { youtubeEnabled: e.currentTarget.checked } } })}
+                />
+            ),
+            description: t('setting.youtubeScrobble', { context: 'description' }),
+            title: t('setting.youtubeScrobble'),
+        },
+        {
+            control: (
+                <TextInput
+                    autoComplete="off"
+                    onChange={(e) => setSettings({ playback: { scrobble: { listenBrainzToken: e.currentTarget.value.trim() } } })}
+                    placeholder={t('setting.listenBrainzToken_placeholder')}
+                    type="password"
+                    value={settings.scrobble.listenBrainzToken}
+                />
+            ),
+            description: t('setting.listenBrainzToken', { context: 'description' }),
+            title: t('setting.listenBrainzToken'),
+            isHidden: !settings.scrobble.youtubeEnabled,
         },
         {
             control: (

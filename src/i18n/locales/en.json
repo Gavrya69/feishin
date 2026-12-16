@@ -1396,7 +1396,14 @@
     "playAddedImmediately": "Play added tracks immediately",
     "playAddedImmediately_description": "When tracks are added to the queue, start playing them immediately instead of waiting for the current track.",
     "closePlayButtonGroupAfterAction": "Hide play options after selection",
-    "closePlayButtonGroupAfterAction_description": "Automatically close the play options menu after selecting an action."
+    "closePlayButtonGroupAfterAction_description": "Automatically close the play options menu after selecting an action.",
+    "youtubeScrobble": "Scrobble YouTube videos",
+    "youtubeScrobble_description": "Submit YouTube videos to ListenBrainz after they meet the configured scrobble threshold.",
+    "listenBrainzToken": "ListenBrainz user token",
+    "listenBrainzToken_description": "Required to submit YouTube listens directly to ListenBrainz. Copy it from your ListenBrainz settings.",
+    "listenBrainzToken_placeholder": "Paste ListenBrainz token",
+    "playExistingQueueItem": "Play from the current queue",
+    "playExistingQueueItem_description": "If the selected track is already in the queue, switch to that queue entry without clearing or modifying the queue."
   },
   "table": {
     "column": {

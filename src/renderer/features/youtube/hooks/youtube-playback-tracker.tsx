@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
-import { usePlayerSong } from '/@/renderer/store';
+import { usePlayerSong, useSettingsStore } from '/@/renderer/store';
 import type { QueueSong } from '/@/shared/types/domain-types';
 import { youtubeRequest as request } from '/@/renderer/features/youtube/api/youtube-client';
 const BRIDGE_SERVER_ID = 'youtube-bridge';
@@ -16,6 +16,13 @@ type ActiveYoutubeTrack = {
     duration: number;
     completed: boolean;
     lastWrite: number;
+    startedAt: number;
+    lastTimestamp: number | null;
+    listenedSeconds: number;
+    scrobbled: boolean;
+    title: string;
+    artist: string;
+    url: string;
 };
 
 async function updateVideoState(id: string, patch: Record<string, unknown>) {
@@ -38,6 +45,7 @@ function getYoutubeVideoId(song: YoutubeTrack | undefined): string | null {
 
 export const YouTubePlaybackTracker = () => {
     const currentSong = usePlayerSong();
+    const scrobbleSettings = useSettingsStore((state) => state.playback.scrobble);
     const activeRef = useRef<ActiveYoutubeTrack | null>(null);
 
     const onCurrentSongChange = useCallback(({ song }: { index: number; song: QueueSong | undefined }) => {
@@ -57,6 +65,13 @@ export const YouTubePlaybackTracker = () => {
             duration: Number(youtubeSong.duration) || 0,
             completed: false,
             lastWrite: 0,
+            startedAt: Math.floor(Date.now() / 1000),
+            lastTimestamp: null,
+            listenedSeconds: 0,
+            scrobbled: false,
+            title: String(youtubeSong.name || 'YouTube video'),
+            artist: String(youtubeSong.albumArtistName || youtubeSong.artistName || 'YouTube'),
+            url: `https://www.youtube.com/watch?v=${id}`,
         };
         activeRef.current = active;
         void updateVideoState(id, {
@@ -70,17 +85,60 @@ export const YouTubePlaybackTracker = () => {
         if (!active || !Number.isFinite(timestamp) || timestamp < 0) return;
         const now = Date.now();
         const durationSeconds = active.duration > 0 ? active.duration / 1000 : 0;
-        const complete = durationSeconds > 0 && timestamp >= durationSeconds * 0.99;
-        if (complete && active.completed) return;
-        if (!complete && now - active.lastWrite < 10000) return;
+        const complete = durationSeconds > 0 && timestamp >= Math.max(0, durationSeconds - 5);
 
-        active.lastWrite = now;
-        if (complete) active.completed = true;
-        void updateVideoState(active.id, {
-            resume_seconds: complete ? 0 : timestamp,
-            ...(complete ? { watched: true } : {}),
+        // Progress callbacks are in seconds. Ignore seeks and large discontinuities
+        // so jumping through a video does not count as listening time.
+        if (active.lastTimestamp !== null) {
+            const delta = timestamp - active.lastTimestamp;
+            if (delta > 0 && delta <= 5) active.listenedSeconds += delta;
+        }
+        active.lastTimestamp = timestamp;
+
+        if (complete && !active.completed) {
+            active.completed = true;
+            void updateVideoState(active.id, { resume_seconds: 0, watched: true }).catch(() => undefined);
+        } else if (!complete && now - active.lastWrite >= 10000) {
+            active.lastWrite = now;
+            void updateVideoState(active.id, { resume_seconds: timestamp }).catch(() => undefined);
+        }
+
+        const token = scrobbleSettings.listenBrainzToken.trim();
+        if (!scrobbleSettings.enabled || !scrobbleSettings.youtubeEnabled || !token || active.scrobbled) return;
+        const percentage = durationSeconds > 0 ? (active.listenedSeconds / durationSeconds) * 100 : 0;
+        const reachedBySeconds = active.listenedSeconds >= scrobbleSettings.scrobbleAtDuration;
+        const reachedByPercentage = percentage >= scrobbleSettings.scrobbleAtPercentage;
+        const shouldSubmit = scrobbleSettings.minimumMode === 'seconds'
+            ? reachedBySeconds
+            : scrobbleSettings.minimumMode === 'percentage'
+                ? reachedByPercentage
+                : reachedBySeconds || reachedByPercentage;
+        if (!shouldSubmit) return;
+        active.scrobbled = true;
+        void fetch('https://api.listenbrainz.org/1/submit-listens', {
+            method: 'POST',
+            headers: { Authorization: `Token ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                listen_type: 'single',
+                payload: [{
+                    listened_at: active.startedAt,
+                    track_metadata: {
+                        artist_name: active.artist,
+                        track_name: active.title,
+                        additional_info: {
+                            duration_ms: active.duration || undefined,
+                            media_player: 'Feishin',
+                            music_service: 'youtube.com',
+                            origin_url: active.url,
+                            submission_client: 'Feishin YouTube scrobbler',
+                        },
+                    },
+                }],
+            }),
+        }).then((response) => {
+            if (!response.ok) throw new Error(`ListenBrainz HTTP ${response.status}`);
         }).catch(() => undefined);
-    }, []);
+    }, [scrobbleSettings]);
 
     usePlayerEvents({ onCurrentSongChange, onPlayerProgress }, [onCurrentSongChange, onPlayerProgress]);
 

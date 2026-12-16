@@ -1466,7 +1466,14 @@
     "upNextQueue": "Очередь «Следующие»",
     "upNextQueue_description": "Команда «Следующим» добавляет треки в отдельный раздел после текущего трека в порядке добавления. Этот раздел сохраняет приоритет при перемешивании или замене очереди. Если выключить настройку, каждый трек будет вставляться сразу после текущего.",
     "closePlayButtonGroupAfterAction": "Скрывать кнопки воспроизведения после выбора",
-    "closePlayButtonGroupAfterAction_description": "Автоматически закрывать меню вариантов воспроизведения после выбора действия."
+    "closePlayButtonGroupAfterAction_description": "Автоматически закрывать меню вариантов воспроизведения после выбора действия.",
+    "youtubeScrobble": "Скробблинг YouTube-видео",
+    "youtubeScrobble_description": "Отправлять прослушивания YouTube в ListenBrainz после достижения заданного порога скробблинга.",
+    "listenBrainzToken": "Токен пользователя ListenBrainz",
+    "listenBrainzToken_description": "Нужен для прямой отправки прослушиваний YouTube в ListenBrainz. Скопируй его в настройках ListenBrainz.",
+    "listenBrainzToken_placeholder": "Вставь токен ListenBrainz",
+    "playExistingQueueItem": "Воспроизводить из текущей очереди",
+    "playExistingQueueItem_description": "Если выбранный трек уже есть в очереди, переключиться на него без очистки или изменения очереди."
   },
   "releaseType": {
     "secondary": {
