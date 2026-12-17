@@ -164,12 +164,52 @@ export async function enqueueYouTubeCache(videoId: string, priority = false): Pr
 }
 
 
+type YouTubeAutoTagResult = {
+    status: 'matched' | 'partial' | 'not_found' | 'error';
+    message: string;
+    confidence: number;
+    recording_id?: string | null;
+    tags: Record<string, string>;
+    matched_recording?: { title: string; artist: string; id: string | null };
+};
+
 export async function downloadYouTubeAudioMp3(videoId: string, title?: string): Promise<void> {
     const id = videoId.replace(/^youtube-/, '');
     const displayName = title?.trim() || id;
-    const notificationId = toast.info({ autoClose: false, message: `Подготовка MP3: ${displayName}` });
+    const notificationId = toast.info({ autoClose: false, message: `Ищу музыкальные теги в MusicBrainz: ${displayName}` });
     try {
-        const response = await youtubeRequestRaw(`/cache/${encodeURIComponent(id)}/download`);
+        // Поиск вынесен в отдельный запрос, чтобы пользователь видел реальный статус,
+        // а скачивание не зависело от доступности MusicBrainz.
+        let tagging: YouTubeAutoTagResult;
+        try {
+            tagging = await request<YouTubeAutoTagResult>(`/cache/${encodeURIComponent(id)}/autotag`, { method: 'POST' });
+        } catch (error) {
+            tagging = {
+                status: 'error',
+                message: error instanceof Error ? error.message : 'Не удалось найти теги',
+                confidence: 0,
+                tags: {},
+            };
+        }
+
+        const nextMessage = tagging.status === 'matched' && tagging.matched_recording
+            ? `Найдены теги «${tagging.matched_recording.title} — ${tagging.matched_recording.artist}». Записываю теги и готовлю MP3…`
+            : tagging.status === 'error'
+                ? 'MusicBrainz недоступен. Сохраняю базовые теги и готовлю MP3…'
+                : 'Точного совпадения не найдено. Сохраняю базовые теги и готовлю MP3…';
+        toast.update({ id: notificationId, message: nextMessage, autoClose: false });
+
+        // Даже если поиск закончился ошибкой, экспорт продолжается с базовыми тегами.
+        const response = await youtubeRequestRaw(`/cache/${encodeURIComponent(id)}/download`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                tags: tagging.tags ?? {},
+                tagging_status: tagging.status,
+                recording_id: tagging.recording_id ?? null,
+                confidence: tagging.confidence ?? 0,
+            }),
+        });
         const blob = await response.blob();
         if (!blob.size) throw new Error('Bridge вернул пустой MP3-файл.');
         const safeName = displayName.replace(/[\x00-\x1f<>:"/\\|?*]/g, '_').trim().replace(/[ .]+$/g, '').slice(0, 160) || id;
@@ -183,7 +223,17 @@ export async function downloadYouTubeAudioMp3(videoId: string, title?: string): 
         anchor.remove();
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
         toast.hide(notificationId);
-        toast.success({ message: `Скачивание MP3 подготовлено: ${safeName}.mp3` });
+
+        const tagsWritten = response.headers.get('X-Feishin-Autotag-Written') !== 'false';
+        if (!tagsWritten) {
+            toast.warn({ message: `MP3 скачан, но записать ID3-теги не удалось: ${safeName}.mp3` });
+        } else if (tagging.status === 'matched') {
+            toast.success({ message: `MP3 скачан с музыкальными тегами: ${tagging.tags.title || safeName} — ${tagging.tags.artist || 'исполнитель не указан'}` });
+        } else if (tagging.status === 'error') {
+            toast.warn({ message: `MP3 скачан с базовыми тегами. Поиск MusicBrainz не удался: ${safeName}.mp3` });
+        } else {
+            toast.success({ message: `MP3 скачан с базовыми тегами: ${safeName}.mp3` });
+        }
     } catch (error) {
         toast.hide(notificationId);
         toast.error({ message: error instanceof Error ? error.message : `Не удалось скачать «${displayName}»` });

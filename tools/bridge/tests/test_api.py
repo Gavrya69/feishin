@@ -368,6 +368,9 @@ def test_public_youtube_cached_mp3_download_streams_and_cleans_temp_file(tmp_pat
         "create_mp3_export",
         lambda _self, video_id: (export_file, "Test / Title"),
     )
+    # This route test uses a byte fixture, not a real MP3; test the HTTP download
+    # contract independently from the ID3 writer, covered by test_youtube_autotag.py.
+    monkeypatch.setattr("bridge.api.routes.write_mp3_tags", lambda **_kwargs: None)
 
     try:
         with TestClient(create_app()) as client:
@@ -381,4 +384,94 @@ def test_public_youtube_cached_mp3_download_streams_and_cleans_temp_file(tmp_pat
             assert response.content == b"mock mp3 audio"
         assert not export_file.exists()
     finally:
+        get_settings.cache_clear()
+
+
+def test_public_youtube_autotag_search_endpoint_returns_candidate(tmp_path: Path, monkeypatch):
+    from bridge.api import routes
+    from bridge.database import connect_sqlite, create_database
+
+    data_dir = tmp_path / "data"
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+    create_database(data_dir).initialize()
+    cache_dir = data_dir / "cache" / "youtube"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    audio_file = cache_dir / "abcdefghijk.webm"
+    audio_file.write_bytes(b"mock audio")
+    with connect_sqlite(data_dir / "bridge.sqlite3") as db:
+        db.execute(
+            "INSERT OR REPLACE INTO youtube_cache(video_id,title,channel_title,duration_seconds,status,file_path,file_size) "
+            "VALUES(?,?,?,?,?,?,?)",
+            ("abcdefghijk", "Artist - Track (Official Video)", "Artist", 200, "ready", str(audio_file), audio_file.stat().st_size),
+        )
+
+    monkeypatch.setattr(routes, "search_musicbrainz_tags", lambda **kwargs: {
+        "status": "matched", "message": "match", "confidence": 0.94, "recording_id": "recording-1",
+        "query": "Track", "tags": {"title": "Track", "artist": "Artist"},
+        "matched_recording": {"title": "Track", "artist": "Artist", "id": "recording-1"},
+    })
+    routes._YOUTUBE_CACHE_INSTANCES.clear()
+    try:
+        with TestClient(create_app()) as client:
+            response = client.post(
+                "/public/youtube/cache/abcdefghijk/autotag",
+                headers={"Origin": "http://127.0.0.1:9181"},
+            )
+            assert response.status_code == 200
+            assert response.json()["status"] == "matched"
+            assert response.json()["tags"]["artist"] == "Artist"
+    finally:
+        routes._YOUTUBE_CACHE_INSTANCES.clear()
+        get_settings.cache_clear()
+
+
+def test_public_youtube_mp3_post_download_applies_tags_and_exposes_status(tmp_path: Path, monkeypatch):
+    from bridge.api import routes
+    from bridge.database import connect_sqlite, create_database
+    from bridge.services.youtube_cache import YouTubeCache
+
+    data_dir = tmp_path / "data"
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+    create_database(data_dir).initialize()
+    cache_dir = data_dir / "cache" / "youtube"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    audio_file = cache_dir / "abcdefghijk.webm"
+    audio_file.write_bytes(b"mock audio")
+    with connect_sqlite(data_dir / "bridge.sqlite3") as db:
+        db.execute(
+            "INSERT OR REPLACE INTO youtube_cache(video_id,title,channel_title,duration_seconds,status,file_path,file_size) "
+            "VALUES(?,?,?,?,?,?,?)",
+            ("abcdefghijk", "Artist - Track", "Artist", 200, "ready", str(audio_file), audio_file.stat().st_size),
+        )
+    export_file = tmp_path / "export.mp3"
+    export_file.write_bytes(b"fake mp3 bytes")
+    monkeypatch.setattr(YouTubeCache, "create_mp3_export", lambda _self, _video_id: (export_file, "Artist - Track"))
+    recorded = {}
+
+    def fake_write_mp3_tags(**kwargs):
+        recorded.update(kwargs)
+
+    monkeypatch.setattr(routes, "write_mp3_tags", fake_write_mp3_tags)
+    routes._YOUTUBE_CACHE_INSTANCES.clear()
+    try:
+        with TestClient(create_app()) as client:
+            response = client.post(
+                "/public/youtube/cache/abcdefghijk/download",
+                headers={"Origin": "http://127.0.0.1:9181", "Content-Type": "application/json"},
+                json={"tags": {"title": "Track", "artist": "Artist"}, "tagging_status": "matched",
+                      "recording_id": "recording-1", "confidence": 0.95},
+            )
+            assert response.status_code == 200
+            assert response.content == b"fake mp3 bytes"
+            assert response.headers["x-feishin-autotag-status"] == "matched"
+            assert response.headers["x-feishin-autotag-written"] == "true"
+            assert "x-feishin-autotag-written" in response.headers["access-control-expose-headers"].lower()
+            assert recorded["tags"]["title"] == "Track"
+            assert recorded["recording_id"] == "recording-1"
+    finally:
+        routes._YOUTUBE_CACHE_INSTANCES.clear()
         get_settings.cache_clear()

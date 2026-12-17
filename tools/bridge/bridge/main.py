@@ -178,6 +178,7 @@ def create_app() -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Bridge-Token"],
+        expose_headers=["X-Feishin-Autotag-Status", "X-Feishin-Autotag-Written"],
     )
     application.include_router(api)
     application.include_router(syncthing_public)
