@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 import logging
@@ -623,8 +623,45 @@ class YouTubeCache:
             return found
         return None
 
-    def create_mp3_export(self, video_id: str) -> tuple[Path, str]:
-        """Convert a cached YouTube audio file to a temporary MP3 for browser download."""
+    def _download_best_audio_for_export(self, video_id: str, destination_dir: Path) -> Path:
+        """Download a fresh bestaudio source for a high-quality MP3 export."""
+        destination_dir.mkdir(parents=True, exist_ok=True)
+        output_template = str(destination_dir / f"{video_id}.%(ext)s")
+        url = f"https://www.youtube.com/watch?v={video_id}"
+        executable = shutil.which("yt-dlp")
+        command = ([executable] if executable else [sys.executable, "-m", "yt_dlp"])
+        cookies_path = Path(__file__).resolve().parents[2] / "cookies.txt"
+        if cookies_path.is_file():
+            command += ["--cookies", str(cookies_path)]
+        network_proxy = (getattr(self.settings, "network_proxy", "") or "").strip()
+        if network_proxy:
+            command += ["--proxy", network_proxy]
+        command += [
+            "--no-playlist", "--no-warnings", "--no-progress",
+            "--format", "bestaudio/best",
+            "--output", output_template,
+            "--print-json", url,
+        ]
+        result = self._run_download_command(command, timeout=60 * 60)
+        if result.returncode != 0:
+            detail = (result.stderr or "yt-dlp завершился с ошибкой")[-1800:]
+            raise CacheError(f"Не удалось повторно скачать исходное аудио в лучшем доступном качестве: {detail}")
+        candidates = [
+            path for path in destination_dir.glob(f"{video_id}.*")
+            if path.is_file() and not path.name.endswith((".part", ".ytdl", ".json"))
+            and path.suffix.lower() not in {".description", ".jpg", ".webp", ".png"}
+        ]
+        if not candidates:
+            raise CacheError("yt-dlp не создал файл исходного аудио для экспорта")
+        return max(candidates, key=lambda path: path.stat().st_mtime)
+
+    def create_mp3_export(self, video_id: str) -> tuple[Path, str, str]:
+        """Download best available source, then encode a 320-kbit/s MP3.
+
+        The maintained cache is not replaced. If YouTube cannot be reached for a
+        fresh source, the existing cache is used as a fallback and the caller is
+        told about the fallback through the returned source marker.
+        """
         video_id = validate_video_id(video_id)
         cache_dir = self._ensure_cache_dir()
         with self._connect() as db:
@@ -635,8 +672,8 @@ class YouTubeCache:
         if not row or row["status"] != "ready" or not row["file_path"]:
             raise CacheError("Видео ещё не закэшировано. Сначала добавьте его в кэш.")
 
-        source = Path(row["file_path"]).resolve()
-        if cache_dir not in source.parents or not source.is_file():
+        cached_source = Path(row["file_path"]).resolve()
+        if cache_dir not in cached_source.parents or not cached_source.is_file():
             raise CacheError("Исходный файл кэша не найден.")
         ffmpeg = self._resolve_ffmpeg_executable()
         if not ffmpeg:
@@ -650,30 +687,47 @@ class YouTubeCache:
         export_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(prefix=f"{video_id}_", suffix=".mp3", dir=export_dir, delete=False) as handle:
             output = Path(handle.name)
+        output.unlink(missing_ok=True)
         self.mark_used(video_id)
         self.acquire(video_id)
         try:
-            result = subprocess.run(
-                [
-                    ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                    "-i", str(source), "-map", "0:a:0", "-vn", "-codec:a", "libmp3lame",
-                    "-b:a", "192k", "-id3v2_version", "3", str(output),
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=600,
-                check=False,
-            )
-            if result.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
-                detail = (result.stderr or "ffmpeg не создал MP3-файл").strip()[-1500:]
-                raise CacheError(f"Не удалось преобразовать аудио в MP3: {detail}")
-            title = str(row["title"] or video_id)
-            return output, title
+            with tempfile.TemporaryDirectory(prefix=f"{video_id}_source_", dir=export_dir) as temporary_source_dir:
+                source_used = "fresh"
+                try:
+                    source = self._download_best_audio_for_export(video_id, Path(temporary_source_dir))
+                except CacheInterrupted:
+                    raise
+                except (CacheError, OSError, subprocess.SubprocessError) as exc:
+                    # Don't make downloads unusable if YouTube is temporarily
+                    # unreachable; explain that the previous cached source was used.
+                    logger.warning("Fresh high-quality source download failed for %s; using cache: %s", video_id, exc)
+                    source = cached_source
+                    source_used = "cache-fallback"
+
+                result = subprocess.run(
+                    [
+                        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                        "-i", str(source), "-map", "0:a:0", "-vn", "-codec:a", "libmp3lame",
+                        "-b:a", "320k", "-id3v2_version", "3", str(output),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60 * 60,
+                    check=False,
+                )
+                if result.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
+                    detail = (result.stderr or "ffmpeg не создал MP3-файл").strip()[-1500:]
+                    raise CacheError(f"Не удалось преобразовать аудио в MP3 320 кбит/с: {detail}")
+                title = str(row["title"] or video_id)
+                return output, title, source_used
+        except CacheInterrupted as exc:
+            output.unlink(missing_ok=True)
+            raise CacheError(str(exc)) from exc
         except (OSError, subprocess.SubprocessError) as exc:
             output.unlink(missing_ok=True)
-            raise CacheError(f"Ошибка ffmpeg при создании MP3: {exc}") from exc
+            raise CacheError(f"Ошибка при подготовке MP3 320 кбит/с: {exc}") from exc
         except Exception:
             output.unlink(missing_ok=True)
             raise

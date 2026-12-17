@@ -1,4 +1,4 @@
-from pathlib import Path
+﻿from pathlib import Path
 import wave
 
 from fastapi.testclient import TestClient
@@ -412,6 +412,7 @@ def test_public_youtube_autotag_search_endpoint_returns_candidate(tmp_path: Path
         "query": "Track", "tags": {"title": "Track", "artist": "Artist"},
         "matched_recording": {"title": "Track", "artist": "Artist", "id": "recording-1"},
     })
+    monkeypatch.setattr(routes, "enrich_youtube_autotag_result", lambda result, **_kwargs: result)
     routes._YOUTUBE_CACHE_INSTANCES.clear()
     try:
         with TestClient(create_app()) as client:
@@ -456,6 +457,7 @@ def test_public_youtube_mp3_post_download_applies_tags_and_exposes_status(tmp_pa
         recorded.update(kwargs)
 
     monkeypatch.setattr(routes, "write_mp3_tags", fake_write_mp3_tags)
+    monkeypatch.setattr(routes, "download_cover_art", lambda *_args, **_kwargs: (b"\xff\xd8\xfftest", "image/jpeg"))
     routes._YOUTUBE_CACHE_INSTANCES.clear()
     try:
         with TestClient(create_app()) as client:
@@ -463,7 +465,8 @@ def test_public_youtube_mp3_post_download_applies_tags_and_exposes_status(tmp_pa
                 "/public/youtube/cache/abcdefghijk/download",
                 headers={"Origin": "http://127.0.0.1:9181", "Content-Type": "application/json"},
                 json={"tags": {"title": "Track", "artist": "Artist"}, "tagging_status": "matched",
-                      "recording_id": "recording-1", "confidence": 0.95},
+                      "recording_id": "recording-1", "confidence": 0.95, "lyrics": "Lyrics line 1\nLyrics line 2",
+                      "lyrics_source": "Genius", "cover_urls": ["https://images.genius.com/cover.jpg"]},
             )
             assert response.status_code == 200
             assert response.content == b"fake mp3 bytes"
@@ -472,6 +475,12 @@ def test_public_youtube_mp3_post_download_applies_tags_and_exposes_status(tmp_pa
             assert "x-feishin-autotag-written" in response.headers["access-control-expose-headers"].lower()
             assert recorded["tags"]["title"] == "Track"
             assert recorded["recording_id"] == "recording-1"
+            assert recorded["lyrics"] == "Lyrics line 1\nLyrics line 2"
+            assert recorded["lyrics_source"] == "Genius"
+            assert recorded["cover_art"] == b"\xff\xd8\xfftest"
+            assert response.headers["x-feishin-output-bitrate"] == "320k"
+            assert response.headers["x-feishin-cover-written"] == "true"
+            assert response.headers["x-feishin-audio-source"] == "cache-fallback"
     finally:
         routes._YOUTUBE_CACHE_INSTANCES.clear()
         get_settings.cache_clear()

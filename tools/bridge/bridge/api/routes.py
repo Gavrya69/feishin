@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import logging
 import re
@@ -156,7 +156,9 @@ def tags_write_path(request: TagPathWriteRequest, settings: Settings = Depends(g
 
 # YouTube cache foundation: metadata/cache management is independent from Navidrome.
 from bridge.services.youtube_cache import YouTubeCache, CacheError
-from bridge.services.youtube_autotag import search_musicbrainz_tags, write_mp3_tags
+from bridge.services.youtube_autotag import (
+    download_cover_art, enrich_youtube_autotag_result, search_musicbrainz_tags, write_mp3_tags,
+)
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
@@ -186,6 +188,9 @@ class YouTubeMp3DownloadRequest(BaseModel):
     tagging_status: Literal["matched", "partial", "not_found", "error"] = "not_found"
     recording_id: str | None = Field(default=None, max_length=64)
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    lyrics: str | None = Field(default=None, max_length=100_000)
+    lyrics_source: str | None = Field(default=None, max_length=32)
+    cover_urls: list[str] = Field(default_factory=list, max_length=4)
 
 
 _YOUTUBE_CACHE_INSTANCES: dict[str, YouTubeCache] = {}
@@ -650,7 +655,7 @@ def _youtube_video_metadata(cache: YouTubeCache, video_id: str) -> dict:
     }
 
 
-def _youtube_autotag_result(cache: YouTubeCache, video_id: str) -> dict:
+def _youtube_autotag_result(cache: YouTubeCache, video_id: str, settings: Settings) -> dict:
     metadata = _youtube_video_metadata(cache, video_id)
     if metadata["status"] not in {"ready", "missing"}:
         raise HTTPException(status_code=409, detail="Видео ещё не готово для скачивания.")
@@ -663,11 +668,19 @@ def _youtube_autotag_result(cache: YouTubeCache, video_id: str) -> dict:
             "query": video_id,
             "tags": {"title": video_id},
         }
-    return search_musicbrainz_tags(
+    result = search_musicbrainz_tags(
         title=metadata["title"],
         video_id=video_id,
         channel_title=metadata["channel_title"],
         duration_seconds=metadata["duration_seconds"],
+        proxy=settings.network_proxy,
+    )
+    return enrich_youtube_autotag_result(
+        result,
+        title=metadata["title"],
+        duration_seconds=metadata["duration_seconds"],
+        genius_access_token=settings.genius_access_token,
+        proxy=settings.network_proxy,
     )
 
 
@@ -675,15 +688,28 @@ def _tag_and_serve_mp3(
     cache: YouTubeCache,
     video_id: str,
     tag_result: dict,
+    proxy: str = "",
 ):
     try:
-        path, title = cache.create_mp3_export(video_id)
+        export_result = cache.create_mp3_export(video_id)
+        if len(export_result) >= 3:
+            path, title, audio_source = export_result
+        else:  # compatibility with injected cache implementations in tests/extensions
+            path, title = export_result
+            audio_source = "cache-fallback"
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except CacheError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     metadata = _youtube_video_metadata(cache, video_id)
+    cover = None
+    try:
+        cover = download_cover_art(tag_result.get("cover_urls") or [], proxy=proxy)
+    except Exception:
+        logging.getLogger("bridge.youtube_autotag").exception(
+            "Failed to download artwork for exported YouTube video %s; continuing without cover", video_id
+        )
     written = True
     try:
         write_mp3_tags(
@@ -693,6 +719,10 @@ def _tag_and_serve_mp3(
             channel_title=metadata["channel_title"],
             tags=tag_result.get("tags") if isinstance(tag_result.get("tags"), dict) else {},
             recording_id=tag_result.get("recording_id"),
+            lyrics=tag_result.get("lyrics") if isinstance(tag_result.get("lyrics"), str) else None,
+            lyrics_source=str(tag_result.get("lyrics_source") or "Lyrics"),
+            cover_art=cover[0] if cover else None,
+            cover_mime=cover[1] if cover else "image/jpeg",
         )
     except Exception:
         written = False
@@ -711,6 +741,10 @@ def _tag_and_serve_mp3(
             "Cache-Control": "no-store",
             "X-Feishin-Autotag-Status": status,
             "X-Feishin-Autotag-Written": "true" if written else "false",
+            "X-Feishin-Lyrics-Written": "true" if tag_result.get("lyrics") and written else "false",
+            "X-Feishin-Cover-Written": "true" if cover and written else "false",
+            "X-Feishin-Audio-Source": str(audio_source),
+            "X-Feishin-Output-Bitrate": "320k",
         },
     )
 
@@ -722,7 +756,7 @@ def youtube_cache_autotag_search(video_id: str, settings: Settings = Depends(get
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     cache = _youtube_cache(settings)
-    return _youtube_autotag_result(cache, video_id)
+    return _youtube_autotag_result(cache, video_id, settings)
 
 
 @youtube_audio_public.post("/cache/{video_id}/download")
@@ -735,7 +769,7 @@ def youtube_cache_download_mp3_with_tags(
         video_id = __import__("bridge.services.youtube_cache", fromlist=["validate_video_id"]).validate_video_id(video_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return _tag_and_serve_mp3(_youtube_cache(settings), video_id, request.model_dump())
+    return _tag_and_serve_mp3(_youtube_cache(settings), video_id, request.model_dump(), proxy=settings.network_proxy)
 
 
 @youtube_audio_public.get("/cache/{video_id}/download")
@@ -746,8 +780,8 @@ def youtube_cache_download_mp3(video_id: str, settings: Settings = Depends(get_s
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     cache = _youtube_cache(settings)
-    tag_result = _youtube_autotag_result(cache, video_id)
-    return _tag_and_serve_mp3(cache, video_id, tag_result)
+    tag_result = _youtube_autotag_result(cache, video_id, settings)
+    return _tag_and_serve_mp3(cache, video_id, tag_result, proxy=settings.network_proxy)
 
 
 @youtube_audio_public.get("/cache/{video_id}/audio")

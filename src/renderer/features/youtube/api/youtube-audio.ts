@@ -171,12 +171,18 @@ type YouTubeAutoTagResult = {
     recording_id?: string | null;
     tags: Record<string, string>;
     matched_recording?: { title: string; artist: string; id: string | null };
+    lyrics?: string;
+    lyrics_status?: 'found' | 'not_found' | 'error';
+    lyrics_source?: string;
+    cover_urls?: string[];
+    cover_status?: 'found' | 'not_found' | 'error';
+    cover_source?: string;
 };
 
 export async function downloadYouTubeAudioMp3(videoId: string, title?: string): Promise<void> {
     const id = videoId.replace(/^youtube-/, '');
     const displayName = title?.trim() || id;
-    const notificationId = toast.info({ autoClose: false, message: `Ищу музыкальные теги в MusicBrainz: ${displayName}` });
+    const notificationId = toast.info({ autoClose: false, message: `Ищу теги в MusicBrainz, текст (сначала Genius) и обложку: ${displayName}` });
     try {
         // Поиск вынесен в отдельный запрос, чтобы пользователь видел реальный статус,
         // а скачивание не зависело от доступности MusicBrainz.
@@ -192,11 +198,16 @@ export async function downloadYouTubeAudioMp3(videoId: string, title?: string): 
             };
         }
 
-        const nextMessage = tagging.status === 'matched' && tagging.matched_recording
-            ? `Найдены теги «${tagging.matched_recording.title} — ${tagging.matched_recording.artist}». Записываю теги и готовлю MP3…`
+        const tagSummary = tagging.status === 'matched' && tagging.matched_recording
+            ? `Найдены теги «${tagging.matched_recording.title} — ${tagging.matched_recording.artist}».`
             : tagging.status === 'error'
-                ? 'MusicBrainz недоступен. Сохраняю базовые теги и готовлю MP3…'
-                : 'Точного совпадения не найдено. Сохраняю базовые теги и готовлю MP3…';
+                ? 'MusicBrainz временно недоступен; использую базовые теги.'
+                : 'Точного совпадения в MusicBrainz не найдено; использую базовые теги.';
+        const lyricsSummary = tagging.lyrics_status === 'found'
+            ? `Текст найден (${tagging.lyrics_source || 'внешний источник'}).`
+            : 'Текст не найден.';
+        const coverSummary = tagging.cover_urls?.length ? 'Обложка найдена.' : 'Обложка не найдена.';
+        const nextMessage = `${tagSummary} ${lyricsSummary} ${coverSummary} Повторно загружаю аудио в лучшем доступном качестве и создаю MP3 320 кбит/с…`;
         toast.update({ id: notificationId, message: nextMessage, autoClose: false });
 
         // Даже если поиск закончился ошибкой, экспорт продолжается с базовыми тегами.
@@ -208,6 +219,9 @@ export async function downloadYouTubeAudioMp3(videoId: string, title?: string): 
                 tagging_status: tagging.status,
                 recording_id: tagging.recording_id ?? null,
                 confidence: tagging.confidence ?? 0,
+                lyrics: tagging.lyrics ?? null,
+                lyrics_source: tagging.lyrics_source ?? null,
+                cover_urls: tagging.cover_urls ?? [],
             }),
         });
         const blob = await response.blob();
@@ -225,14 +239,26 @@ export async function downloadYouTubeAudioMp3(videoId: string, title?: string): 
         toast.hide(notificationId);
 
         const tagsWritten = response.headers.get('X-Feishin-Autotag-Written') !== 'false';
+        const lyricsWritten = response.headers.get('X-Feishin-Lyrics-Written') === 'true';
+        const coverWritten = response.headers.get('X-Feishin-Cover-Written') === 'true';
+        const audioSource = response.headers.get('X-Feishin-Audio-Source');
         if (!tagsWritten) {
-            toast.warn({ message: `MP3 скачан, но записать ID3-теги не удалось: ${safeName}.mp3` });
+            toast.warn({ message: `MP3 320 кбит/с скачан, но записать ID3-теги не удалось: ${safeName}.mp3` });
         } else if (tagging.status === 'matched') {
-            toast.success({ message: `MP3 скачан с музыкальными тегами: ${tagging.tags.title || safeName} — ${tagging.tags.artist || 'исполнитель не указан'}` });
+            toast.success({ message: `MP3 320 кбит/с скачан с тегами: ${tagging.tags.title || safeName} — ${tagging.tags.artist || 'исполнитель не указан'}` });
         } else if (tagging.status === 'error') {
-            toast.warn({ message: `MP3 скачан с базовыми тегами. Поиск MusicBrainz не удался: ${safeName}.mp3` });
+            toast.warn({ message: `MP3 320 кбит/с скачан с базовыми тегами. Поиск MusicBrainz не удался: ${safeName}.mp3` });
         } else {
-            toast.success({ message: `MP3 скачан с базовыми тегами: ${safeName}.mp3` });
+            toast.success({ message: `MP3 320 кбит/с скачан: ${safeName}.mp3` });
+        }
+        if (tagging.lyrics_status === 'found' && !lyricsWritten) {
+            toast.warn({ message: `Текст найден, но не удалось записать его в MP3: ${safeName}.mp3` });
+        }
+        if (tagging.cover_urls?.length && !coverWritten) {
+            toast.warn({ message: `Не удалось скачать или встроить обложку для ${safeName}.mp3` });
+        }
+        if (audioSource === 'cache-fallback') {
+            toast.warn({ message: `YouTube не удалось скачать повторно; MP3 320 закодирован из имеющегося кэша. Это не повышает качество исходника.` });
         }
     } catch (error) {
         toast.hide(notificationId);

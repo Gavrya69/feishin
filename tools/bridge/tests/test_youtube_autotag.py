@@ -1,9 +1,11 @@
 from pathlib import Path
 
-from mutagen.id3 import ID3, COMM, TXXX
+from mutagen.id3 import APIC, ID3, COMM, TXXX, USLT
 
 from bridge.services import youtube_autotag
-from bridge.services.youtube_autotag import clean_youtube_title, search_musicbrainz_tags, write_mp3_tags
+from bridge.services.youtube_autotag import (
+    clean_youtube_title, download_cover_art, enrich_youtube_autotag_result, parse_genius_lyrics, search_musicbrainz_tags, write_mp3_tags,
+)
 
 
 def test_clean_youtube_title_and_parse_artist():
@@ -99,6 +101,10 @@ def test_write_mp3_tags_writes_id3_and_preserves_source(tmp_path: Path):
         "a-ha",
         {"title": "Take On Me", "artist": "a-ha", "album": "Hunting High and Low", "date": "1985"},
         "recording-mbid-123",
+        lyrics="We're talking away\nI don't know what I'm to say",
+        lyrics_source="Genius",
+        cover_art=b"\xff\xd8\xffmock-jpeg-data",
+        cover_mime="image/jpeg",
     )
 
     tags = ID3(path)
@@ -109,3 +115,62 @@ def test_write_mp3_tags_writes_id3_and_preserves_source(tmp_path: Path):
     assert any("youtube.com/watch?v=abcdefghijk" in str(frame.text[0]) for frame in tags.getall("COMM"))
     assert any(str(frame.text[0]) == "recording-mbid-123" for frame in tags.getall("TXXX:MusicBrainz Recording Id"))
     assert any(str(frame.text[0]) == "abcdefghijk" for frame in tags.getall("TXXX:YouTube Video ID"))
+    assert str(tags.getall("USLT")[0].text).startswith("We're talking away")
+    assert tags.getall("APIC")[0].data.startswith(b"\xff\xd8\xff")
+
+
+def test_parse_genius_lyrics_html():
+    html = '<div data-lyrics-container="true">First line<br/>Second <i>line</i></div>'
+    assert parse_genius_lyrics(html) == "First line\nSecond line"
+
+
+def test_autotag_enrichment_prefers_genius_lyrics_and_musicbrainz_artwork(monkeypatch):
+    monkeypatch.setattr(youtube_autotag, "_search_genius_song", lambda *_args, **_kwargs: {
+        "url": "https://genius.com/artist-track-lyrics", "song_art_image_url": "https://images.genius.com/cover.jpg"
+    })
+    monkeypatch.setattr(youtube_autotag, "_download_genius_lyrics", lambda *_args, **_kwargs: "Lyrics from Genius")
+    monkeypatch.setattr(youtube_autotag, "_search_lrclib_lyrics", lambda *_args, **_kwargs: "Lyrics from LRCLIB")
+    source = {
+        "status": "matched", "confidence": 0.95, "recording_id": "recording-1",
+        "cover_release_id": "12345678-1234-1234-1234-123456789abc",
+        "tags": {"title": "Song", "artist": "Artist"},
+    }
+    result = enrich_youtube_autotag_result(source, "Artist - Song", 180)
+    assert result["lyrics"] == "Lyrics from Genius"
+    assert result["lyrics_source"] == "Genius"
+    assert result["cover_urls"][0].startswith("https://coverartarchive.org/release/")
+    assert result["cover_urls"][1] == "https://images.genius.com/cover.jpg"
+
+
+def test_autotag_enrichment_falls_back_to_lrclib_when_genius_page_unavailable(monkeypatch):
+    monkeypatch.setattr(youtube_autotag, "_search_genius_song", lambda *_args, **_kwargs: {
+        "url": "https://genius.com/artist-track-lyrics", "song_art_image_url": ""
+    })
+    monkeypatch.setattr(youtube_autotag, "_download_genius_lyrics", lambda *_args, **_kwargs: "")
+    monkeypatch.setattr(youtube_autotag, "_search_lrclib_lyrics", lambda *_args, **_kwargs: "Fallback lyrics")
+    result = enrich_youtube_autotag_result({"status": "not_found", "tags": {"title": "Song", "artist": "Artist"}}, "Artist - Song")
+    assert result["lyrics"] == "Fallback lyrics"
+    assert result["lyrics_source"] == "LRCLIB"
+    assert result["lyrics_status"] == "found"
+
+
+def test_cover_download_skips_untrusted_url_and_accepts_genius_jpeg(monkeypatch):
+    class Response:
+        status_code = 200
+        content = b"\xff\xd8\xfftest-cover"
+        url = "https://images.genius.com/cover.jpg"
+        def raise_for_status(self):
+            return None
+
+    calls = []
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return Response()
+
+    monkeypatch.setattr(youtube_autotag.httpx, "get", fake_get)
+    result = download_cover_art([
+        "https://example.invalid/evil.jpg",
+        "https://images.genius.com/cover.jpg",
+    ])
+    assert calls == ["https://images.genius.com/cover.jpg"]
+    assert result == (b"\xff\xd8\xfftest-cover", "image/jpeg")

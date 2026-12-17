@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     music_roots_raw: str = Field(default="", validation_alias="BRIDGE_MUSIC_ROOTS")
     data_dir: Path = Field(default=Path("./data"), validation_alias="BRIDGE_DATA_DIR")
     ffmpeg_path: str = Field(default="", validation_alias="BRIDGE_FFMPEG_PATH")
+    genius_access_token: str = Field(default="", validation_alias="BRIDGE_GENIUS_ACCESS_TOKEN")
+    network_proxy: str = Field(default="", validation_alias="BRIDGE_HTTP_PROXY")
     syncthing_url: str = Field(
         default="http://127.0.0.1:8384", validation_alias="BRIDGE_SYNCTHING_URL"
     )

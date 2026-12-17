@@ -1,4 +1,4 @@
-# Feishin Bridge
+﻿# Feishin Bridge
 
 Локальный backend для web-версии Feishin. Bridge предоставляет редактирование тегов, статус Syncthing и интеграцию YouTube. Метаданные каналов и видео получает через YouTube Data API v3; `yt-dlp` используется для загрузки аудио в отдельный локальный кэш и для резервного извлечения списка публикаций, когда API не возвращает uploads-плейлист.
 
@@ -127,3 +127,9 @@ Bridge ищет FFmpeg в PATH процесса, а также в системн
 ```
 
 Установка/обновление зависимостей выполняется из `tools/bridge/requirements.txt`. Описание миграций, структуры проекта и правил ведения документации находится в `docs/development.md`.
+
+### YouTube MP3 export and automatic tags
+
+MP3 export performs a fresh `yt-dlp` best-audio download, then encodes the result at 320 kbit/s. If YouTube cannot be reached for a fresh source, Bridge falls back to the existing cache and returns a warning; re-encoding a low-bitrate source cannot restore lost detail. The maintained playback cache is not replaced by the export source.
+
+Autotagging searches MusicBrainz for recording metadata, Genius first for a song/lyrics page and artwork, then LRCLIB for lyrics if Genius lyrics cannot be retrieved. Covers are preferred from Cover Art Archive for a matched MusicBrainz release, with Genius artwork as fallback. Genius search can work without a token through its public search endpoint; for improved results, `BRIDGE_GENIUS_ACCESS_TOKEN` may be set in `.env`. If service connectivity to these sites is unreliable, configure `BRIDGE_HTTP_PROXY` (for example `http://127.0.0.1:7890`) and restart the Bridge service. MusicBrainz requests are retried on transient failures and rate-limited to approximately one request per second.

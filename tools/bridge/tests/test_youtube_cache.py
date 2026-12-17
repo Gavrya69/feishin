@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from bridge.config import Settings
-from bridge.services.youtube_cache import YouTubeCache, extract_video_id
+from bridge.services.youtube_cache import CacheError, YouTubeCache, extract_video_id
 
 
 def make_cache(tmp_path: Path) -> YouTubeCache:
@@ -410,18 +410,56 @@ def test_create_mp3_export_converts_ready_cache_file(tmp_path, monkeypatch):
 
     fake_ffmpeg = tmp_path / "ffmpeg.exe"
     fake_ffmpeg.write_bytes(b"mock executable")
-    monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda name: str(fake_ffmpeg) if name == "ffmpeg" else None)
+    monkeypatch.setattr(cache, "_download_best_audio_for_export", lambda *_args: (_ for _ in ()).throw(CacheError("offline")))
+    monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda name: str(fake_ffmpeg) if name in {"ffmpeg", "ffmpeg.exe"} else None)
 
+    command_holder = []
     def fake_run(command, **_kwargs):
+        command_holder.append(command)
         Path(command[-1]).write_bytes(b"mock mp3")
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    output, title = cache.create_mp3_export("abcdefghijk")
+    output, title, source_used = cache.create_mp3_export("abcdefghijk")
 
     assert title == "Test title"
+    assert source_used == "cache-fallback"
+    assert "-b:a" in command_holder[0] and command_holder[0][command_holder[0].index("-b:a") + 1] == "320k"
     assert output.suffix == ".mp3"
     assert output.read_bytes() == b"mock mp3"
+
+
+def test_create_mp3_export_downloads_fresh_best_audio_and_encodes_320(tmp_path, monkeypatch):
+    import subprocess
+
+    cache = make_cache(tmp_path)
+    cached = cache._ensure_cache_dir() / "abcdefghijk.webm"
+    cached.write_bytes(b"old cached source")
+    with cache._connect() as db:
+        db.execute(
+            "INSERT INTO youtube_cache(video_id,title,status,file_path,file_size) VALUES(?, ?, 'ready', ?, ?)",
+            ("abcdefghijk", "Test title", str(cached), cached.stat().st_size),
+        )
+    fake_ffmpeg = tmp_path / "ffmpeg.exe"
+    fake_ffmpeg.write_bytes(b"mock executable")
+    fresh = tmp_path / "fresh.webm"
+    fresh.write_bytes(b"fresh best audio")
+    monkeypatch.setattr(cache, "_download_best_audio_for_export", lambda _video, _dir: fresh)
+    monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda name: str(fake_ffmpeg) if name in {"ffmpeg", "ffmpeg.exe"} else None)
+    captured = {}
+
+    def fake_run(command, **_kwargs):
+        captured["command"] = command
+        Path(command[-1]).write_bytes(b"320k mp3")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    output, title, source_used = cache.create_mp3_export("abcdefghijk")
+    assert source_used == "fresh"
+    assert title == "Test title"
+    assert captured["command"][captured["command"].index("-i") + 1] == str(fresh)
+    assert captured["command"][captured["command"].index("-b:a") + 1] == "320k"
+    assert output.read_bytes() == b"320k mp3"
 
 
 def test_create_mp3_export_uses_configured_ffmpeg_path(tmp_path, monkeypatch):
@@ -440,6 +478,7 @@ def test_create_mp3_export_uses_configured_ffmpeg_path(tmp_path, monkeypatch):
     fake_ffmpeg.parent.mkdir()
     fake_ffmpeg.write_bytes(b"mock executable")
     cache.settings.ffmpeg_path = str(fake_ffmpeg)
+    monkeypatch.setattr(cache, "_download_best_audio_for_export", lambda *_args: (_ for _ in ()).throw(CacheError("offline")))
     monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda _name: None)
 
     def fake_run(command, **_kwargs):
@@ -448,8 +487,9 @@ def test_create_mp3_export_uses_configured_ffmpeg_path(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    output, title = cache.create_mp3_export("abcdefghijk")
+    output, title, source_used = cache.create_mp3_export("abcdefghijk")
     assert title == "Test title"
+    assert source_used == "cache-fallback"
     assert output.read_bytes() == b"mock mp3"
 
 
@@ -470,6 +510,7 @@ def test_create_mp3_export_finds_ffmpeg_in_registry_path_entries(tmp_path, monke
     fake_ffmpeg.parent.mkdir()
     fake_ffmpeg.write_bytes(b"mock executable")
     cache.settings.ffmpeg_path = ""
+    monkeypatch.setattr(cache, "_download_best_audio_for_export", lambda *_args: (_ for _ in ()).throw(CacheError("offline")))
     monkeypatch.setattr("bridge.services.youtube_cache.shutil.which", lambda _name: None)
     monkeypatch.setattr(youtube_cache_module, "_read_windows_path_entries", lambda: [str(fake_ffmpeg.parent)])
 
@@ -479,5 +520,6 @@ def test_create_mp3_export_finds_ffmpeg_in_registry_path_entries(tmp_path, monke
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    output, _title = cache.create_mp3_export("abcdefghijk")
+    output, _title, source_used = cache.create_mp3_export("abcdefghijk")
+    assert source_used == "cache-fallback"
     assert output.read_bytes() == b"mock mp3"

@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import asyncio
@@ -178,7 +178,11 @@ def create_app() -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Bridge-Token"],
-        expose_headers=["X-Feishin-Autotag-Status", "X-Feishin-Autotag-Written"],
+        expose_headers=[
+            "X-Feishin-Autotag-Status", "X-Feishin-Autotag-Written",
+            "X-Feishin-Lyrics-Written", "X-Feishin-Cover-Written",
+            "X-Feishin-Audio-Source", "X-Feishin-Output-Bitrate",
+        ],
     )
     application.include_router(api)
     application.include_router(syncthing_public)
