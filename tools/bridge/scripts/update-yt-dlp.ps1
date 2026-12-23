@@ -13,59 +13,120 @@ if ($service -and $service.Status -ne 'Stopped') {
 
 Write-Host 'Обновляю yt-dlp и компоненты решения YouTube JavaScript challenge в окружении Bridge...' -ForegroundColor Cyan
 
-# Не перенаправляем stderr pip в поток PowerShell: при $ErrorActionPreference=Stop
-# штатные сообщения pip могут превратиться в terminating NativeCommandError.
+function Invoke-CapturedProcess {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string[]]$ArgumentList,
+        [Parameter(Mandatory = $true)][string]$StdoutPath,
+        [Parameter(Mandatory = $true)][string]$StderrPath
+    )
+
+    # Start-Process отделяет stderr дочерней программы от error stream PowerShell 5.1.
+    # Это предотвращает NativeCommandError даже если pip пишет диагностический вывод в stderr.
+    $process = Start-Process -FilePath $FilePath `
+        -ArgumentList $ArgumentList `
+        -PassThru -Wait -NoNewWindow `
+        -RedirectStandardOutput $StdoutPath `
+        -RedirectStandardError $StderrPath
+    return $process.ExitCode
+}
+
+function Write-CapturedOutput {
+    param(
+        [string]$StdoutPath,
+        [string]$StderrPath
+    )
+
+    if (Test-Path -LiteralPath $StdoutPath) {
+        Get-Content -LiteralPath $StdoutPath | ForEach-Object { Write-Host $_ }
+    }
+    if (Test-Path -LiteralPath $StderrPath) {
+        Get-Content -LiteralPath $StderrPath | ForEach-Object { Write-Host $_ -ForegroundColor DarkGray }
+    }
+}
+
 $runId = [guid]::NewGuid().ToString('N')
-$pipStdout = Join-Path $env:TEMP "feishin-ytdlp-$runId.stdout.log"
-$pipStderr = Join-Path $env:TEMP "feishin-ytdlp-$runId.stderr.log"
-$versionStdout = Join-Path $env:TEMP "feishin-ytdlp-$runId.version.log"
-$versionStderr = Join-Path $env:TEMP "feishin-ytdlp-$runId.version-error.log"
+$logs = @{
+    pipOut = Join-Path $env:TEMP "feishin-ytdlp-$runId-pip.stdout.log"
+    pipErr = Join-Path $env:TEMP "feishin-ytdlp-$runId-pip.stderr.log"
+    verOut = Join-Path $env:TEMP "feishin-ytdlp-$runId-version.stdout.log"
+    verErr = Join-Path $env:TEMP "feishin-ytdlp-$runId-version.stderr.log"
+    denoOut = Join-Path $env:TEMP "feishin-ytdlp-$runId-deno.stdout.log"
+    denoErr = Join-Path $env:TEMP "feishin-ytdlp-$runId-deno.stderr.log"
+}
 
+$completed = $false
 try {
-    & $Python -m pip install --upgrade 'yt-dlp>=2026.12.12' yt-dlp-ejs 1> $pipStdout 2> $pipStderr
-    $pipExitCode = $LASTEXITCODE
-
-    if (Test-Path -LiteralPath $pipStdout) {
-        Get-Content -LiteralPath $pipStdout | ForEach-Object { Write-Host $_ }
-    }
-    if (Test-Path -LiteralPath $pipStderr) {
-        Get-Content -LiteralPath $pipStderr | ForEach-Object { Write-Host $_ -ForegroundColor DarkGray }
-    }
+    $pipExitCode = Invoke-CapturedProcess -FilePath $Python `
+        -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'yt-dlp>=2026.12.12', 'yt-dlp-ejs') `
+        -StdoutPath $logs.pipOut -StderrPath $logs.pipErr
+    Write-CapturedOutput -StdoutPath $logs.pipOut -StderrPath $logs.pipErr
     if ($pipExitCode -ne 0) {
-        throw "Не удалось обновить yt-dlp/yt-dlp-ejs (код pip: $pipExitCode). Проверь доступ к PyPI или настройки pip-прокси."
+        throw "Не удалось обновить yt-dlp/yt-dlp-ejs (код pip: $pipExitCode). Проверь доступ к PyPI или настройки pip-прокси. Логи: $($logs.pipOut), $($logs.pipErr)"
     }
 
-    & $Python -m yt_dlp --version 1> $versionStdout 2> $versionStderr
-    $versionExitCode = $LASTEXITCODE
-    $version = if (Test-Path -LiteralPath $versionStdout) { (Get-Content -LiteralPath $versionStdout -Raw).Trim() } else { '' }
-    $versionError = if (Test-Path -LiteralPath $versionStderr) { (Get-Content -LiteralPath $versionStderr -Raw).Trim() } else { '' }
-    if ($versionExitCode -ne 0) {
-        throw "Обновление завершилось, но yt-dlp не запускается: $versionError"
+    $versionExitCode = Invoke-CapturedProcess -FilePath $Python `
+        -ArgumentList @('-m', 'yt_dlp', '--version') `
+        -StdoutPath $logs.verOut -StderrPath $logs.verErr
+    # ReadAllText возвращает пустую строку для пустого файла; Get-Content -Raw в Windows
+    # PowerShell 5.1 возвращает $null, после чего вызов .Trim() приводит к исключению.
+    $version = ''
+    if (Test-Path -LiteralPath $logs.verOut -PathType Leaf) {
+        $version = [System.IO.File]::ReadAllText($logs.verOut)
+        if ($null -eq $version) { $version = '' }
+        $version = $version.Trim()
+    }
+
+    $versionError = ''
+    if (Test-Path -LiteralPath $logs.verErr -PathType Leaf) {
+        $versionError = [System.IO.File]::ReadAllText($logs.verErr)
+        if ($null -eq $versionError) { $versionError = '' }
+        $versionError = $versionError.Trim()
+    }
+    if ($versionExitCode -ne 0 -or -not $version) {
+        throw "Обновление завершилось, но yt-dlp не запускается (код: $versionExitCode): $versionError"
     }
     Write-Host "yt-dlp обновлён: $version" -ForegroundColor Green
 
     $denoCommand = Get-Command deno.exe -CommandType Application -ErrorAction SilentlyContinue
     if (-not $denoCommand) { $denoCommand = Get-Command deno -CommandType Application -ErrorAction SilentlyContinue }
     if ($denoCommand) {
-        $denoStdout = Join-Path $env:TEMP "feishin-ytdlp-$runId.deno.log"
-        $denoStderr = Join-Path $env:TEMP "feishin-ytdlp-$runId.deno-error.log"
-        & $denoCommand.Source --version 1> $denoStdout 2> $denoStderr
-        $denoExitCode = $LASTEXITCODE
-        $denoVersion = if (Test-Path -LiteralPath $denoStdout) { (Get-Content -LiteralPath $denoStdout | Select-Object -First 1).ToString() } else { '' }
+        $denoExitCode = Invoke-CapturedProcess -FilePath $denoCommand.Source `
+            -ArgumentList @('--version') `
+            -StdoutPath $logs.denoOut -StderrPath $logs.denoErr
+        $denoOutput = if (Test-Path -LiteralPath $logs.denoOut) { @(Get-Content -LiteralPath $logs.denoOut) } else { @() }
+        $denoVersion = if ($denoOutput.Count -gt 0) { [string]$denoOutput[0] } else { '' }
         $versionMatch = [regex]::Match($denoVersion, '(?i)deno\s+(\d+\.\d+\.\d+)')
         if ($denoExitCode -ne 0) {
-            Write-Warning "Не удалось запустить Deno: $(if (Test-Path -LiteralPath $denoStderr) { (Get-Content -LiteralPath $denoStderr -Raw).Trim() })"
+            $denoError = ''
+            if (Test-Path -LiteralPath $logs.denoErr -PathType Leaf) {
+                $denoError = [System.IO.File]::ReadAllText($logs.denoErr)
+                if ($null -eq $denoError) { $denoError = '' }
+                $denoError = $denoError.Trim()
+            }
+            if ([string]::IsNullOrWhiteSpace($denoError)) {
+                Write-Warning 'Не удалось запустить Deno (процесс завершился с ошибкой и не вывел сообщения в stderr).'
+            } else {
+                Write-Warning "Не удалось запустить Deno: $denoError"
+            }
         } elseif ($versionMatch.Success -and [version]$versionMatch.Groups[1].Value -lt [version]'2.3.0') {
-            Write-Warning "Обнаружен Deno $($versionMatch.Groups[1].Value), но yt-dlp требует Deno 2.3.0 или новее. Обнови Deno."
+            Write-Warning "Обнаружен Deno $($versionMatch.Groups[1].Value), но рекомендуется Deno 2.3.0 или новее. Обнови Deno."
         } else {
             Write-Host "Deno обнаружен: $($denoCommand.Source) ($denoVersion)" -ForegroundColor Green
         }
     } else {
         Write-Warning 'Deno не найден в PATH текущего пользователя. yt-dlp может не получить аудиоформаты YouTube. Установи Deno 2.3+ с https://docs.deno.com/runtime/getting_started/installation/ либо укажи полный путь в tools/bridge/.env: BRIDGE_YTDLP_JS_RUNTIME=C:/path/to/deno.exe'
     }
+
+    Write-Host 'Проверка обновления yt-dlp завершена.' -ForegroundColor Green
+    $completed = $true
 }
 finally {
-    foreach ($tempFile in @($pipStdout, $pipStderr, $versionStdout, $versionStderr, (Join-Path $env:TEMP "feishin-ytdlp-$runId.deno.log"), (Join-Path $env:TEMP "feishin-ytdlp-$runId.deno-error.log"))) {
-        Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+    if ($completed) {
+        foreach ($tempFile in $logs.Values) {
+            Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+        }
+    } else {
+        Write-Warning ('Диагностические логи сохранены в TEMP: ' + (($logs.Values | Where-Object { Test-Path -LiteralPath $_ }) -join '; '))
     }
 }
