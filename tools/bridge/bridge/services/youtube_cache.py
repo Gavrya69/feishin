@@ -24,113 +24,12 @@ from bridge.database import Database, connect_sqlite
 logger = logging.getLogger("bridge.youtube_cache")
 
 
-def _read_windows_path_entries() -> list[str]:
-    """Return PATH entries visible to Windows users as well as the service account.
-
-    Windows services usually run with the machine PATH, while an interactive user
-    can have FFmpeg installed only in their per-user PATH. Read loaded user hives
-    so that those installations remain discoverable by the service.
-    """
-    if os.name != "nt":
-        return []
-
-    try:
-        import winreg
-    except ImportError:
-        return []
-
-    entries: list[str] = []
-    env: dict[str, str] = {key.casefold(): value for key, value in os.environ.items()}
-    path_values: list[tuple[str, dict[str, str]]] = []
-
-    def read_key(root: Any, subkey: str) -> dict[str, str]:
-        values: dict[str, str] = {}
-        try:
-            with winreg.OpenKey(root, subkey) as key:
-                index = 0
-                while True:
-                    try:
-                        name, value, _kind = winreg.EnumValue(key, index)
-                    except OSError:
-                        break
-                    values[name.casefold()] = str(value)
-                    index += 1
-        except OSError:
-            pass
-        return values
-
-    system_env = read_key(
-        winreg.HKEY_LOCAL_MACHINE,
-        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
-    )
-    env.update(system_env)
-    if "path" in system_env:
-        path_values.append((system_env["path"], dict(env)))
-
-    current_user_env = read_key(winreg.HKEY_CURRENT_USER, "Environment")
-    current_user_env.update(read_key(winreg.HKEY_CURRENT_USER, r"Volatile Environment"))
-    if "path" in current_user_env:
-        expanded_env = dict(env)
-        expanded_env.update(current_user_env)
-        path_values.append((current_user_env["path"], expanded_env))
-
-    # A service commonly runs as LocalSystem. Its HKCU is not the user who
-    # installed FFmpeg, so inspect loaded interactive user profiles too.
-    try:
-        hive_index = 0
-        while True:
-            try:
-                sid = winreg.EnumKey(winreg.HKEY_USERS, hive_index)
-            except OSError:
-                break
-            hive_index += 1
-            if not sid.startswith("S-1-5-21-"):
-                continue
-            user_env = read_key(winreg.HKEY_USERS, sid + r"\Environment")
-            volatile_env = read_key(winreg.HKEY_USERS, sid + r"\Volatile Environment")
-            expanded_env = dict(env)
-            expanded_env.update(user_env)
-            expanded_env.update(volatile_env)
-            if "path" in user_env:
-                path_values.append((user_env["path"], expanded_env))
-    except OSError:
-        pass
-
-    def expand_registry_vars(value: str, values: dict[str, str]) -> str:
-        pattern = re.compile(r"%([^%]+)%")
-        expanded = value
-        for _ in range(8):
-            new_value = pattern.sub(lambda match: values.get(match.group(1).casefold(), match.group(0)), expanded)
-            if new_value == expanded:
-                break
-            expanded = new_value
-        return expanded
-
-    for raw_path, values in path_values:
-        expanded = expand_registry_vars(raw_path, values)
-        entries.extend(item.strip().strip('"') for item in expanded.split(";") if item.strip())
-
-    # The current process PATH is useful even if registry reads are denied.
-    entries.extend(item.strip().strip('"') for item in os.environ.get("PATH", "").split(os.pathsep) if item.strip())
-    # Deduplicate without changing priority (user/machine PATH precedes fallback).
-    unique: list[str] = []
-    seen: set[str] = set()
-    for entry in entries:
-        key = os.path.normcase(os.path.normpath(entry)).casefold()
-        if key and key not in seen:
-            seen.add(key)
-            unique.append(entry)
-    return unique
-
-
-def _find_executable_in_path_entries(entries: list[str], executable_names: tuple[str, ...]) -> str | None:
-    for entry in entries:
-        directory = Path(os.path.expandvars(entry.strip().strip('"').strip("'"))).expanduser()
-        for name in executable_names:
-            candidate = directory / name
-            if candidate.is_file():
-                return str(candidate.resolve())
-    return None
+from bridge.services.youtube_tools import (
+    build_ytdlp_command,
+    find_executable_in_path_entries as _find_executable_in_path_entries,
+    read_windows_path_entries as _read_windows_path_entries,
+    ytdlp_error_hint,
+)
 
 DEFAULTS: dict[str, Any] = {
     "cache_dir": "tools/bridge/data/cache/youtube",
@@ -474,26 +373,37 @@ class YouTubeCache:
                 self._jobs[video_id] = "downloading"
             with self._connect() as db:
                 db.execute("UPDATE youtube_cache SET status='downloading',error=NULL WHERE video_id=?", (video_id,))
-            executable = shutil.which("yt-dlp")
-            command = ([executable] if executable else [sys.executable, "-m", "yt_dlp"])
-            cookies_path = Path(__file__).resolve().parents[2] / "cookies.txt"
-            if cookies_path.is_file():
-                command += ["--cookies", str(cookies_path)]
-            command += [
-                "--no-playlist", "--no-warnings",
-                "--format", "bestaudio[ext=webm]/bestaudio/best",
-                "--output", output_template, "--print-json", url,
-            ]
-            result = self._run_download_command(command, timeout=60 * 60)
-            if result.returncode != 0:
-                stderr = (result.stderr or "yt-dlp завершился с ошибкой")[-2000:]
+            bridge_root = Path(__file__).resolve().parents[2]
+            command = build_ytdlp_command(
+                bridge_root,
+                proxy=getattr(self.settings, "network_proxy", ""),
+                js_runtime=getattr(self.settings, "ytdlp_js_runtime", ""),
+            )
+            format_result = None
+            for selector in ("bestaudio/best", "best"):
+                attempt = command + [
+                    "--no-playlist", "--no-warnings", "--format", selector,
+                    "--output", output_template, "--print-json", url,
+                ]
+                format_result = self._run_download_command(attempt, timeout=60 * 60)
+                if format_result.returncode == 0:
+                    break
+                stderr_lower = (format_result.stderr or "").casefold()
+                if selector == "bestaudio/best" and "requested format is not available" in stderr_lower:
+                    logger.warning("yt-dlp could not match the preferred audio format for %s; retrying with a broader selector", video_id)
+                    self._remove_partial_files(cache_dir, video_id)
+                    continue
+                break
+            result = format_result
+            if result is None or result.returncode != 0:
+                stderr = (result.stderr or "yt-dlp завершился с ошибкой")[-2000:] if result else "yt-dlp не был запущен"
+                cookies_path = bridge_root / "cookies.txt"
+                hint = ytdlp_error_hint(stderr, cookies_path, f"скачивания видео {video_id}")
+                if hint:
+                    raise CacheError(hint)
                 lowered = stderr.casefold()
-                if any(marker in lowered for marker in (
-                    "sign in to confirm", "use --cookies", "cookies are no longer valid",
-                    "confirm you’re not a bot", "confirm you're not a bot", "login required",
-                    "members-only content", "private video",
-                )):
-                    raise CacheError("Для этого видео нужны cookies. Положите экспортированный файл cookies.txt рядом с .env в tools/bridge и повторите загрузку.")
+                if "members-only content" in lowered or "private video" in lowered:
+                    raise CacheError(f"Видео {video_id} закрыто доступом или требует авторизации. Проверь подписку и cookies.txt. Исходная ошибка: {stderr[-700:]}")
                 raise CacheError(stderr)
             info = None
             for line in result.stdout.splitlines():
@@ -628,23 +538,32 @@ class YouTubeCache:
         destination_dir.mkdir(parents=True, exist_ok=True)
         output_template = str(destination_dir / f"{video_id}.%(ext)s")
         url = f"https://www.youtube.com/watch?v={video_id}"
-        executable = shutil.which("yt-dlp")
-        command = ([executable] if executable else [sys.executable, "-m", "yt_dlp"])
-        cookies_path = Path(__file__).resolve().parents[2] / "cookies.txt"
-        if cookies_path.is_file():
-            command += ["--cookies", str(cookies_path)]
-        network_proxy = (getattr(self.settings, "network_proxy", "") or "").strip()
-        if network_proxy:
-            command += ["--proxy", network_proxy]
-        command += [
-            "--no-playlist", "--no-warnings", "--no-progress",
-            "--format", "bestaudio/best",
-            "--output", output_template,
-            "--print-json", url,
-        ]
-        result = self._run_download_command(command, timeout=60 * 60)
-        if result.returncode != 0:
-            detail = (result.stderr or "yt-dlp завершился с ошибкой")[-1800:]
+        bridge_root = Path(__file__).resolve().parents[2]
+        command = build_ytdlp_command(
+            bridge_root,
+            proxy=getattr(self.settings, "network_proxy", ""),
+            js_runtime=getattr(self.settings, "ytdlp_js_runtime", ""),
+        )
+        result = None
+        for selector in ("bestaudio/best", "best"):
+            attempt = command + [
+                "--no-playlist", "--no-warnings", "--no-progress", "--format", selector,
+                "--output", output_template, "--print-json", url,
+            ]
+            result = self._run_download_command(attempt, timeout=60 * 60)
+            if result.returncode == 0:
+                break
+            stderr_lower = (result.stderr or "").casefold()
+            if selector == "bestaudio/best" and "requested format is not available" in stderr_lower:
+                logger.warning("yt-dlp export format selector failed for %s; retrying with a broader selector", video_id)
+                self._remove_partial_files(destination_dir, video_id)
+                continue
+            break
+        if result is None or result.returncode != 0:
+            detail = (result.stderr or "yt-dlp завершился с ошибкой")[-1800:] if result else "yt-dlp не был запущен"
+            hint = ytdlp_error_hint(detail, bridge_root / "cookies.txt", f"повторного скачивания видео {video_id}")
+            if hint:
+                raise CacheError(hint)
             raise CacheError(f"Не удалось повторно скачать исходное аудио в лучшем доступном качестве: {detail}")
         candidates = [
             path for path in destination_dir.glob(f"{video_id}.*")

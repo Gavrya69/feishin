@@ -4,10 +4,9 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import shutil
+import sqlite3
 import subprocess
-import sys
 import threading
 import time
 import urllib.error
@@ -18,8 +17,10 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from bridge.config import get_settings
 from bridge.database import Database, connect_sqlite
 from bridge.services.youtube_cache import YouTubeCache
+from bridge.services.youtube_tools import build_ytdlp_command, ytdlp_error_hint
 
 logger = logging.getLogger("bridge.youtube_library")
 
@@ -181,12 +182,14 @@ def normalize_channel_url(value: str) -> str:
 
 def _run_yt_dlp_flat_playlist(url: str, max_items: int, purpose: str, cancel_check: Callable[[], None] | None = None) -> list[dict[str, Any]]:
     """Fetch flat playlist entries through yt-dlp, honoring an optional cookies.txt."""
-    executable = shutil.which("yt-dlp")
-    command = [executable] if executable else [sys.executable, "-m", "yt_dlp"]
     bridge_dir = Path(__file__).resolve().parents[2]
+    settings = get_settings()
+    command = build_ytdlp_command(
+        bridge_dir,
+        proxy=getattr(settings, "network_proxy", ""),
+        js_runtime=getattr(settings, "ytdlp_js_runtime", ""),
+    )
     cookies_path = bridge_dir / "cookies.txt"
-    if cookies_path.is_file():
-        command += ["--cookies", str(cookies_path)]
     command += ["--flat-playlist", "--dump-single-json", "--skip-download", "--ignore-errors", "--no-warnings"]
     if max_items > 0:
         command += ["--playlist-end", str(max_items)]
@@ -235,20 +238,18 @@ def _run_yt_dlp_flat_playlist(url: str, max_items: int, purpose: str, cancel_che
                 process.communicate()
                 raise
     except subprocess.TimeoutExpired as exc:
-        raise YouTubeLibraryError(f"Не удалось получить {purpose}: yt-dlp превысил время ожидания. Повтори попытку или добавь cookies.txt.") from exc
+        raise YouTubeLibraryError(f"Не удалось получить {purpose}: yt-dlp превысил время ожидания. Проверь доступ к YouTube и настройки прокси.") from exc
     except OSError as exc:
-        raise YouTubeLibraryError("Для резервного получения публикаций нужен yt-dlp. Проверь установку yt-dlp в окружении Bridge.") from exc
+        raise YouTubeLibraryError(f"Не удалось запустить yt-dlp из окружения Bridge: {exc}. Выполни tools/bridge/scripts/update-yt-dlp.ps1.") from exc
 
     stdout = (result.stdout or "").strip()
     stderr_text = (result.stderr or "").strip()
     stderr = stderr_text.casefold()
-    if any(marker in stderr for marker in (
-        "sign in to confirm", "use --cookies", "cookies are no longer valid",
-        "confirm you're not a bot", "confirm you’re not a bot", "login required",
-    )):
-        raise YouTubeLibraryError(f"YouTube требует cookies для получения {purpose}. Положи экспортированный cookies.txt рядом с .env в tools/bridge и повтори попытку.")
+    hint = ytdlp_error_hint(stderr_text, cookies_path, f"получения {purpose}")
+    if hint:
+        raise YouTubeLibraryError(hint)
     if result.returncode != 0:
-        details = stderr_text[-500:] or "yt-dlp завершился с ошибкой"
+        details = stderr_text[-700:] or "yt-dlp завершился с ошибкой"
         raise YouTubeLibraryError(f"Не удалось получить {purpose}. {details}")
 
     payload: dict[str, Any] | None = None

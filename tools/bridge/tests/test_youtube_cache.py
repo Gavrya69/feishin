@@ -523,3 +523,73 @@ def test_create_mp3_export_finds_ffmpeg_in_registry_path_entries(tmp_path, monke
     output, _title, source_used = cache.create_mp3_export("abcdefghijk")
     assert source_used == "cache-fallback"
     assert output.read_bytes() == b"mock mp3"
+
+
+def test_ytdlp_command_uses_bridge_module_ignores_external_config_and_passes_cookie_proxy(tmp_path, monkeypatch):
+    from bridge.services import youtube_tools
+
+    cookie_file = tmp_path / "cookies.txt"
+    cookie_file.write_text("# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t0\tSID\tredacted\n", encoding="utf-8")
+    monkeypatch.setattr(youtube_tools, "resolve_deno_executable", lambda _configured="": None)
+
+    command = youtube_tools.build_ytdlp_command(tmp_path, proxy="http://127.0.0.1:7890")
+
+    assert command[:4] == [youtube_tools.sys.executable, "-m", "yt_dlp", "--ignore-config"]
+    assert "--cookies" in command and str(cookie_file.resolve()) in command
+    assert command[command.index("--proxy") + 1] == "http://127.0.0.1:7890"
+
+
+def test_ytdlp_cookie_diagnostic_does_not_ask_to_add_existing_rejected_cookie_file(tmp_path):
+    from bridge.services.youtube_tools import ytdlp_error_hint
+
+    cookie_file = tmp_path / "cookies.txt"
+    cookie_file.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+    hint = ytdlp_error_hint("Sign in to confirm you're not a bot. Use --cookies", cookie_file, "скачивания видео")
+
+    assert hint is not None
+    assert "хотя cookies.txt найден и передан" in hint
+    assert "Повторно добавлять файл не нужно" in hint
+
+
+def test_ytdlp_format_diagnostic_points_to_update_and_js_runtime_not_cookies(tmp_path):
+    from bridge.services.youtube_tools import ytdlp_error_hint
+
+    cookie_file = tmp_path / "cookies.txt"
+    cookie_file.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+    hint = ytdlp_error_hint("ERROR: Requested format is not available", cookie_file, "скачивания")
+
+    assert hint is not None
+    assert "не обязательно проблема cookies" in hint
+    assert "update-yt-dlp.ps1" in hint
+    assert "Deno 2.3+" in hint
+
+
+def test_download_retries_broader_format_selector_after_requested_format_error(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from bridge.services.youtube_cache import YouTubeCache
+
+    cache = make_cache(tmp_path)
+    with cache._connect() as db:
+        db.execute("INSERT INTO youtube_cache(video_id,status) VALUES(?, 'queued')", ("abcdefghijk",))
+    monkeypatch.setattr("bridge.services.youtube_tools.resolve_deno_executable", lambda _configured="": None)
+    calls = []
+
+    def fake_run(command, timeout):
+        calls.append(command)
+        template = command[command.index("--output") + 1]
+        if command[command.index("--format") + 1] == "bestaudio/best":
+            return subprocess.CompletedProcess(command, 1, "", "ERROR: Requested format is not available")
+        target = Path(template.replace("%(ext)s", "m4a"))
+        target.write_bytes(b"mock audio")
+        return subprocess.CompletedProcess(command, 0, json.dumps({"id": "abcdefghijk", "title": "Test", "duration": 20}), "")
+
+    monkeypatch.setattr(cache, "_run_download_command", fake_run)
+    cache._download("abcdefghijk")
+
+    assert len(calls) == 2
+    assert calls[0][calls[0].index("--format") + 1] == "bestaudio/best"
+    assert calls[1][calls[1].index("--format") + 1] == "best"
+    with cache._connect() as db:
+        row = db.execute("SELECT status FROM youtube_cache WHERE video_id=?", ("abcdefghijk",)).fetchone()
+    assert row["status"] == "ready"

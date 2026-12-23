@@ -93,6 +93,40 @@ function Start-FeishinBridgeService {
     }
 }
 
+function Stop-FeishinBridgeOwnedProcessTree {
+    param([Parameter(Mandatory = $true)][string]$BridgeRoot)
+
+    $serviceInfo = Get-CimInstance Win32_Service -Filter "Name='FeishinBridge'" -ErrorAction SilentlyContinue
+    if (-not $serviceInfo -or [int]$serviceInfo.ProcessId -le 0) {
+        throw 'Не удалось определить PID службы FeishinBridge для аварийного завершения.'
+    }
+
+    $expectedExe = [System.IO.Path]::GetFullPath((Join-Path $BridgeRoot 'FeishinBridge.exe'))
+    $configuredExe = Get-FeishinBridgeServiceExecutableFromPath -PathName $serviceInfo.PathName
+    if (-not $configuredExe) { throw 'Не удалось проверить путь исполняемого файла службы; процесс не завершён.' }
+    $configuredExe = [System.IO.Path]::GetFullPath($configuredExe)
+    if (-not [string]::Equals($configuredExe, $expectedExe, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Путь службы изменился ($configuredExe); аварийно завершать процесс не буду."
+    }
+
+    $wrapperProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$serviceInfo.ProcessId)" -ErrorAction SilentlyContinue
+    if (-not $wrapperProcess -or -not $wrapperProcess.ExecutablePath) {
+        throw 'Не удалось подтвердить исполняемый файл процесса службы; аварийное завершение отменено.'
+    }
+    $actualExe = [System.IO.Path]::GetFullPath([string]$wrapperProcess.ExecutablePath)
+    if (-not [string]::Equals($actualExe, $expectedExe, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "PID службы принадлежит '$actualExe', а не FeishinBridge.exe. Процесс не завершён."
+    }
+
+    Write-Warning 'Служба не остановилась штатно за отведённое время. Завершаю только подтверждённое дерево процессов FeishinBridge.'
+    $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+    $output = & $taskkill /PID ([string][int]$serviceInfo.ProcessId) /T /F 2>&1
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "Не удалось аварийно завершить FeishinBridge (taskkill, код $exitCode). Если процесс завис под SYSTEM, открой PowerShell от имени администратора и повтори .\tools\bridge\stop.ps1. Вывод: $($output -join ' ')"
+    }
+}
+
 function Stop-FeishinBridgeService {
     param([Parameter(Mandatory = $true)][string]$BridgeRoot)
 
@@ -109,50 +143,44 @@ function Stop-FeishinBridgeService {
         return
     }
 
-    # SCM принимает STOP только после выхода из StartPending. Не посылаем команды WinSW
-    # параллельным процессом: это конфликтовало с блокировкой wrapper.log.
-    if ($service.Status -eq 'StartPending') {
-        Write-Host 'Служба ещё запускается; жду устойчивого состояния перед остановкой...' -ForegroundColor Yellow
-        $service = Wait-FeishinBridgeServiceState -DesiredState 'Running' -TimeoutSeconds 75
-        if (-not $service -or $service.Status -ne 'Running') {
-            $service = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
-            if ($service -and $service.Status -eq 'Stopped') {
-                Write-Host 'Служба FeishinBridge остановлена.' -ForegroundColor Green
-                return
+    $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
+    $lastControlOutput = @()
+    # sc.exe отправляет STOP асинхронно: PowerShell не зависает внутри Stop-Service,
+    # ожидающего завершения службы. На старте Windows повторяем только ограниченное число раз.
+    for ($attempt = 0; $attempt -lt 12; $attempt++) {
+        $service = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+        if (-not $service -or $service.Status -eq 'Stopped' -or $service.Status -eq 'StopPending') { break }
+        if ($service.Status -notin @('Running', 'StartPending')) {
+            throw "Нельзя безопасно остановить FeishinBridge из состояния $($service.Status)."
+        }
+
+        $lastControlOutput = @(& $sc stop 'FeishinBridge' 2>&1)
+        $controlCode = $LASTEXITCODE
+        $service = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
+        if ($service -and $service.Status -in @('Stopped', 'StopPending')) { break }
+
+        if ($controlCode -ne 0 -and $service -and $service.Status -eq 'Running') {
+            $message = $lastControlOutput -join ' '
+            if ($message -match '(?i)access is denied|отказано в доступе|ошибка 5') {
+                throw "Нет права останавливать службу FeishinBridge. Выполни grant-service-control.ps1. Ошибка: $message"
             }
-            throw "Служба FeishinBridge не вышла из состояния StartPending (текущее состояние: $($service.Status)). Проверь логи службы."
         }
-    }
-    if ($service.Status -eq 'StopPending') {
-        $service = Wait-FeishinBridgeServiceState -DesiredState 'Stopped' -TimeoutSeconds 90
-        if ($service -and $service.Status -eq 'Stopped') {
-            Write-Host 'Служба FeishinBridge остановлена.' -ForegroundColor Green
-            return
-        }
-        throw "Служба FeishinBridge остаётся в состоянии StopPending. Проверь data\logs\service и data\logs\bridge.log."
-    }
-    if ($service.Status -ne 'Running') {
-        throw "Нельзя безопасно остановить FeishinBridge из состояния $($service.Status)."
+        Start-Sleep -Milliseconds 500
     }
 
-    try { Stop-Service -Name 'FeishinBridge' -ErrorAction Stop }
-    catch {
-        $latest = Get-Service -Name 'FeishinBridge' -ErrorAction SilentlyContinue
-        if ($latest -and $latest.Status -eq 'StopPending') {
-            $latest = Wait-FeishinBridgeServiceState -DesiredState 'Stopped' -TimeoutSeconds 90
-            if ($latest -and $latest.Status -eq 'Stopped') { return }
-        }
-        if (Test-FeishinBridgeAccessDenied -ErrorRecord $_) {
-            throw "Нет права останавливать службу FeishinBridge. Один раз выполни .\tools\bridge\scripts\grant-service-control.ps1; после этого запуск и остановка будут работать из обычного PowerShell. Исходная ошибка: $($_.Exception.Message)"
-        }
-        throw "Не удалось отправить команду остановки FeishinBridge (состояние: $($latest.Status)): $($_.Exception.Message)"
+    $service = Wait-FeishinBridgeServiceState -DesiredState 'Stopped' -TimeoutSeconds 75
+    if ($service -and $service.Status -eq 'Stopped') {
+        Write-Host 'Служба FeishinBridge остановлена.' -ForegroundColor Green
+        return
     }
 
-    $service = Wait-FeishinBridgeServiceState -DesiredState 'Stopped' -TimeoutSeconds 90
+    # Recovery is bounded and verifies the exact WinSW executable before taskkill /T.
+    Stop-FeishinBridgeOwnedProcessTree -BridgeRoot $BridgeRoot
+    $service = Wait-FeishinBridgeServiceState -DesiredState 'Stopped' -TimeoutSeconds 15
     if (-not $service -or $service.Status -ne 'Stopped') {
-        throw "Служба FeishinBridge не остановилась за 90 секунд (состояние: $($service.Status)). Не завершал посторонние процессы. Проверь data\logs\service и data\logs\bridge.log."
+        throw "FeishinBridge не остановилась после аварийного завершения дерева процессов (состояние: $($service.Status)). Вывод sc.exe: $($lastControlOutput -join ' ')"
     }
-    Write-Host 'Служба FeishinBridge остановлена.' -ForegroundColor Green
+    Write-Host 'Служба FeishinBridge остановлена после аварийного завершения зависшего процесса.' -ForegroundColor Yellow
 }
 
 function Test-FeishinBridgeControlAce {

@@ -7,12 +7,15 @@ def test_service_controls_use_scm_and_wait_for_pending_states():
     stop = (bridge_root / "stop.ps1").read_text(encoding="utf-8-sig")
 
     assert "Start-Service -Name 'FeishinBridge'" in common
-    assert "Stop-Service -Name 'FeishinBridge'" in common
+    assert "sc stop 'FeishinBridge'" in common
+    assert 'Stop-FeishinBridgeOwnedProcessTree -BridgeRoot $BridgeRoot' in common
+    assert "Wait-FeishinBridgeServiceState -DesiredState 'Stopped' -TimeoutSeconds 75" in common
     assert "Wait-FeishinBridgeServiceState" in common
     assert "Start-FeishinBridgeService -BridgeRoot $BridgeRoot" in start
     assert "Stop-FeishinBridgeService -BridgeRoot $BridgeRoot" in stop
     # start/stop must not spawn a second WinSW wrapper process for control commands.
     assert "& $wrapper $Command" in common  # retained only for install/uninstall
+    assert "Invoke-FeishinBridgeWrapper -BridgeRoot $BridgeRoot -Command 'stop'" not in stop
     assert "& $ServiceExe stop" not in (bridge_root / "scripts" / "install-service.ps1").read_text(encoding="utf-8-sig")
 
 def test_service_permissions_helper_preserves_current_user_sid_and_utf8_bom():

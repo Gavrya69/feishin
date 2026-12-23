@@ -222,12 +222,6 @@ try {
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) { throw "WinSW install завершился с кодом $exitCode." }
 
-    # Выдаём управление службой пользователю, запустившему установщик. Обычно это
-    # тот же пользователь, для которого UAC временно повысил права; для другого
-    # администраторского аккаунта используй grant-service-control.ps1 из обычной сессии.
-    $ServiceControlSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    Grant-FeishinBridgeServiceControl -BridgeRoot $BridgeRoot -UserSid $ServiceControlSid
-
     if (-not $NoStart) {
         Start-Service -Name $ServiceName
         $Ready = $false
@@ -276,11 +270,8 @@ catch {
         $currentService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
         if ($currentService -and (Test-Path -LiteralPath $ServiceExe -PathType Leaf)) {
             if ($currentService.Status -ne 'Stopped') {
-                try { Stop-FeishinBridgeService -BridgeRoot $BridgeRoot } catch { }
-                for ($Attempt = 0; $Attempt -lt 280; $Attempt++) {
-                    $currentService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-                    if (-not $currentService -or $currentService.Status -eq 'Stopped') { break }
-                    Start-Sleep -Milliseconds 250
+                try { Stop-FeishinBridgeService -BridgeRoot $BridgeRoot } catch {
+                    Write-Warning "Не удалось штатно остановить FeishinBridge в rollback: $($_.Exception.Message)"
                 }
             }
             & $ServiceExe uninstall | Out-Null

@@ -133,3 +133,20 @@ Bridge ищет FFmpeg в PATH процесса, а также в системн
 MP3 export performs a fresh `yt-dlp` best-audio download, then encodes the result at 320 kbit/s. If YouTube cannot be reached for a fresh source, Bridge falls back to the existing cache and returns a warning; re-encoding a low-bitrate source cannot restore lost detail. The maintained playback cache is not replaced by the export source.
 
 Autotagging searches MusicBrainz for recording metadata, Genius first for a song/lyrics page and artwork, then LRCLIB for lyrics if Genius lyrics cannot be retrieved. Covers are preferred from Cover Art Archive for a matched MusicBrainz release, with Genius artwork as fallback. Genius search can work without a token through its public search endpoint; for improved results, `BRIDGE_GENIUS_ACCESS_TOKEN` may be set in `.env`. If service connectivity to these sites is unreliable, configure `BRIDGE_HTTP_PROXY` (for example `http://127.0.0.1:7890`) and restart the Bridge service. MusicBrainz requests are retried on transient failures and rate-limited to approximately one request per second.
+
+
+## YouTube extractor / yt-dlp
+
+After YouTube changes its player, refresh the extractor in the Bridge virtual environment while the service is stopped:
+
+```powershell
+.\tools\bridge\stop.ps1
+.\tools\bridge\scripts\update-yt-dlp.ps1
+.\tools\bridge\start.ps1
+```
+
+The updater installs a current `yt-dlp` and `yt-dlp-ejs` into `tools/bridge/.venv`. Recent YouTube extraction requires a supported JavaScript runtime; Deno 2.3+ is recommended. If Deno is installed only in a user PATH invisible to the service, Bridge searches loaded user PATH entries and pins the resolved executable to the `yt-dlp` command. Otherwise set `BRIDGE_YTDLP_JS_RUNTIME` in `.env` to the full path of `deno.exe`.
+
+`tools/bridge/cookies.txt` must be a readable Netscape-format cookie export. Bridge passes it explicitly to `yt-dlp` and ignores unrelated user/system `yt-dlp.conf` files. If YouTube rejects a present cookie file, the error explains that the file was passed and may be expired or invalid instead of asking to add the same file again. A `Requested format is not available` error is diagnosed separately because it can indicate an outdated extractor or a failed JavaScript challenge, not necessarily a cookie problem.
+
+The Windows service stop command is bounded: it sends STOP asynchronously, waits for a stable stopped state, and only after timeout attempts to terminate the process tree after verifying that the service PID is the exact `FeishinBridge.exe` from this project directory. If Windows denies emergency termination, the script returns an explicit access error rather than hanging indefinitely; elevated PowerShell may be needed for that exceptional recovery path.
