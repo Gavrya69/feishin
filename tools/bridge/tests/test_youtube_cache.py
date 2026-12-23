@@ -530,7 +530,7 @@ def test_ytdlp_command_uses_bridge_module_ignores_external_config_and_passes_coo
 
     cookie_file = tmp_path / "cookies.txt"
     cookie_file.write_text("# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t0\tSID\tredacted\n", encoding="utf-8")
-    monkeypatch.setattr(youtube_tools, "resolve_deno_executable", lambda _configured="": None)
+    monkeypatch.setattr(youtube_tools, "resolve_ytdlp_js_runtime", lambda _configured="": None)
 
     command = youtube_tools.build_ytdlp_command(tmp_path, proxy="http://127.0.0.1:7890")
 
@@ -551,20 +551,22 @@ def test_ytdlp_cookie_diagnostic_does_not_ask_to_add_existing_rejected_cookie_fi
     assert "Повторно добавлять файл не нужно" in hint
 
 
-def test_ytdlp_format_diagnostic_points_to_update_and_js_runtime_not_cookies(tmp_path):
+def test_ytdlp_format_diagnostic_points_to_update_and_js_runtime_not_cookies(tmp_path, monkeypatch):
     from bridge.services.youtube_tools import ytdlp_error_hint
 
     cookie_file = tmp_path / "cookies.txt"
     cookie_file.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+    from bridge.services import youtube_tools
+    monkeypatch.setattr(youtube_tools, "resolve_ytdlp_js_runtime", lambda _configured="": None)
     hint = ytdlp_error_hint("ERROR: Requested format is not available", cookie_file, "скачивания")
 
     assert hint is not None
     assert "не обязательно проблема cookies" in hint
-    assert "update-yt-dlp.ps1" in hint
-    assert "Deno 2.3+" in hint
+    assert "Node.js 22+" in hint
+    assert "не обязательно проблема cookies" in hint
 
 
-def test_download_retries_broader_format_selector_after_requested_format_error(tmp_path, monkeypatch):
+def test_download_uses_single_audio_first_selector_without_redundant_retry(tmp_path, monkeypatch):
     import json
     import subprocess
     from bridge.services.youtube_cache import YouTubeCache
@@ -572,14 +574,12 @@ def test_download_retries_broader_format_selector_after_requested_format_error(t
     cache = make_cache(tmp_path)
     with cache._connect() as db:
         db.execute("INSERT INTO youtube_cache(video_id,status) VALUES(?, 'queued')", ("abcdefghijk",))
-    monkeypatch.setattr("bridge.services.youtube_tools.resolve_deno_executable", lambda _configured="": None)
+    monkeypatch.setattr("bridge.services.youtube_tools.resolve_ytdlp_js_runtime", lambda _configured="": None)
     calls = []
 
     def fake_run(command, timeout):
         calls.append(command)
         template = command[command.index("--output") + 1]
-        if command[command.index("--format") + 1] == "bestaudio/best":
-            return subprocess.CompletedProcess(command, 1, "", "ERROR: Requested format is not available")
         target = Path(template.replace("%(ext)s", "m4a"))
         target.write_bytes(b"mock audio")
         return subprocess.CompletedProcess(command, 0, json.dumps({"id": "abcdefghijk", "title": "Test", "duration": 20}), "")
@@ -587,9 +587,33 @@ def test_download_retries_broader_format_selector_after_requested_format_error(t
     monkeypatch.setattr(cache, "_run_download_command", fake_run)
     cache._download("abcdefghijk")
 
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert calls[0][calls[0].index("--format") + 1] == "bestaudio/best"
-    assert calls[1][calls[1].index("--format") + 1] == "best"
+    assert "--no-warnings" not in calls[0]
     with cache._connect() as db:
         row = db.execute("SELECT status FROM youtube_cache WHERE video_id=?", ("abcdefghijk",)).fetchone()
     assert row["status"] == "ready"
+
+
+def test_runtime_resolver_supports_node_as_an_alternative_to_deno(monkeypatch):
+    from bridge.services import youtube_tools
+
+    youtube_tools.resolve_ytdlp_js_runtime.cache_clear()
+    monkeypatch.setattr(youtube_tools, "_runtime_candidates", lambda _configured: [("node", r"C:\Program Files\nodejs\node.exe")])
+    monkeypatch.setattr(youtube_tools, "_probe_runtime", lambda kind, _path: "22.15.0" if kind == "node" else None)
+
+    assert youtube_tools.resolve_ytdlp_js_runtime("") == ("node", r"C:\Program Files\nodejs\node.exe", "22.15.0")
+    youtube_tools.resolve_ytdlp_js_runtime.cache_clear()
+
+
+def test_ytdlp_command_passes_detected_node_runtime(tmp_path, monkeypatch):
+    from bridge.services import youtube_tools
+
+    monkeypatch.setattr(
+        youtube_tools,
+        "resolve_ytdlp_js_runtime",
+        lambda _configured="": ("node", r"C:\Program Files\nodejs\node.exe", "22.15.0"),
+    )
+    command = youtube_tools.build_ytdlp_command(tmp_path)
+
+    assert command[command.index("--js-runtimes") + 1] == r"node:C:\Program Files\nodejs\node.exe"

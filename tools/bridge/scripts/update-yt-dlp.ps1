@@ -27,7 +27,8 @@ function Invoke-CapturedProcess {
         -ArgumentList $ArgumentList `
         -PassThru -Wait -NoNewWindow `
         -RedirectStandardOutput $StdoutPath `
-        -RedirectStandardError $StderrPath
+        -RedirectStandardError $StderrPath `
+        -WorkingDirectory $BridgeRoot
     return $process.ExitCode
 }
 
@@ -51,18 +52,18 @@ $logs = @{
     pipErr = Join-Path $env:TEMP "feishin-ytdlp-$runId-pip.stderr.log"
     verOut = Join-Path $env:TEMP "feishin-ytdlp-$runId-version.stdout.log"
     verErr = Join-Path $env:TEMP "feishin-ytdlp-$runId-version.stderr.log"
-    denoOut = Join-Path $env:TEMP "feishin-ytdlp-$runId-deno.stdout.log"
-    denoErr = Join-Path $env:TEMP "feishin-ytdlp-$runId-deno.stderr.log"
+    runtimeOut = Join-Path $env:TEMP "feishin-ytdlp-$runId-runtime.stdout.log"
+    runtimeErr = Join-Path $env:TEMP "feishin-ytdlp-$runId-runtime.stderr.log"
 }
 
 $completed = $false
 try {
     $pipExitCode = Invoke-CapturedProcess -FilePath $Python `
-        -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'yt-dlp>=2026.12.12', 'yt-dlp-ejs') `
+        -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'yt-dlp[default]>=2026.12.12') `
         -StdoutPath $logs.pipOut -StderrPath $logs.pipErr
     Write-CapturedOutput -StdoutPath $logs.pipOut -StderrPath $logs.pipErr
     if ($pipExitCode -ne 0) {
-        throw "Не удалось обновить yt-dlp/yt-dlp-ejs (код pip: $pipExitCode). Проверь доступ к PyPI или настройки pip-прокси. Логи: $($logs.pipOut), $($logs.pipErr)"
+        throw "Не удалось обновить yt-dlp[default] (код pip: $pipExitCode). Проверь доступ к PyPI или настройки pip-прокси. Логи: $($logs.pipOut), $($logs.pipErr)"
     }
 
     $versionExitCode = Invoke-CapturedProcess -FilePath $Python `
@@ -88,34 +89,14 @@ try {
     }
     Write-Host "yt-dlp обновлён: $version" -ForegroundColor Green
 
-    $denoCommand = Get-Command deno.exe -CommandType Application -ErrorAction SilentlyContinue
-    if (-not $denoCommand) { $denoCommand = Get-Command deno -CommandType Application -ErrorAction SilentlyContinue }
-    if ($denoCommand) {
-        $denoExitCode = Invoke-CapturedProcess -FilePath $denoCommand.Source `
-            -ArgumentList @('--version') `
-            -StdoutPath $logs.denoOut -StderrPath $logs.denoErr
-        $denoOutput = if (Test-Path -LiteralPath $logs.denoOut) { @(Get-Content -LiteralPath $logs.denoOut) } else { @() }
-        $denoVersion = if ($denoOutput.Count -gt 0) { [string]$denoOutput[0] } else { '' }
-        $versionMatch = [regex]::Match($denoVersion, '(?i)deno\s+(\d+\.\d+\.\d+)')
-        if ($denoExitCode -ne 0) {
-            $denoError = ''
-            if (Test-Path -LiteralPath $logs.denoErr -PathType Leaf) {
-                $denoError = [System.IO.File]::ReadAllText($logs.denoErr)
-                if ($null -eq $denoError) { $denoError = '' }
-                $denoError = $denoError.Trim()
-            }
-            if ([string]::IsNullOrWhiteSpace($denoError)) {
-                Write-Warning 'Не удалось запустить Deno (процесс завершился с ошибкой и не вывел сообщения в stderr).'
-            } else {
-                Write-Warning "Не удалось запустить Deno: $denoError"
-            }
-        } elseif ($versionMatch.Success -and [version]$versionMatch.Groups[1].Value -lt [version]'2.3.0') {
-            Write-Warning "Обнаружен Deno $($versionMatch.Groups[1].Value), но рекомендуется Deno 2.3.0 или новее. Обнови Deno."
-        } else {
-            Write-Host "Deno обнаружен: $($denoCommand.Source) ($denoVersion)" -ForegroundColor Green
-        }
+    $runtimeExitCode = Invoke-CapturedProcess -FilePath $Python `
+        -ArgumentList @('-m', 'bridge.services.youtube_tools', '--check-runtime') `
+        -StdoutPath $logs.runtimeOut -StderrPath $logs.runtimeErr
+    Write-CapturedOutput -StdoutPath $logs.runtimeOut -StderrPath $logs.runtimeErr
+    if ($runtimeExitCode -eq 0) {
+        Write-Host 'Совместимый JavaScript runtime найден.' -ForegroundColor Green
     } else {
-        Write-Warning 'Deno не найден в PATH текущего пользователя. yt-dlp может не получить аудиоформаты YouTube. Установи Deno 2.3+ с https://docs.deno.com/runtime/getting_started/installation/ либо укажи полный путь в tools/bridge/.env: BRIDGE_YTDLP_JS_RUNTIME=C:/path/to/deno.exe'
+        Write-Warning 'Не найден поддерживаемый JavaScript runtime. Deno не обязателен: установи Node.js 22+ или укажи BRIDGE_YTDLP_JS_RUNTIME в tools/bridge/.env. Подробности выведены выше.'
     }
 
     Write-Host 'Проверка обновления yt-dlp завершена.' -ForegroundColor Green

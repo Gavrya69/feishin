@@ -1,4 +1,4 @@
-/* eslint-disable perfectionist/sort-imports */
+﻿/* eslint-disable perfectionist/sort-imports */
 import { MantineProvider } from '@mantine/core';
 import { Notifications } from '@mantine/notifications';
 import 'overlayscrollbars/overlayscrollbars.css';
@@ -35,6 +35,7 @@ import { YouTubePlaybackTracker } from '/@/renderer/features/youtube/hooks/youtu
 import { AudioPlayers } from '/@/renderer/features/player/components/audio-players';
 import { ReleaseNotesModal } from '/@/renderer/release-notes-modal';
 import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
+import { useYtDlpUpdateCheck } from '/@/renderer/hooks/use-ytdlp-update-check';
 
 const UpdateAvailableDialog = lazy(() =>
     import('./update-available-dialog').then((module) => ({
@@ -124,6 +125,7 @@ const AppEffects = () => (
     <>
         <SyncSettingsEffect />
         <UpdateCheckEffect />
+        <YtDlpUpdateCheckEffect />
         <CustomCssFileEffect />
         <CssSettingsEffect />
         <GlobalShortcutsEffect />
@@ -143,6 +145,12 @@ const SyncSettingsEffect = () => {
 
 const UpdateCheckEffect = () => {
     useCheckForUpdates();
+
+    return null;
+};
+
+const YtDlpUpdateCheckEffect = () => {
+    useYtDlpUpdateCheck();
 
     return null;
 };

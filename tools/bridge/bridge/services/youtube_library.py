@@ -190,7 +190,7 @@ def _run_yt_dlp_flat_playlist(url: str, max_items: int, purpose: str, cancel_che
         js_runtime=getattr(settings, "ytdlp_js_runtime", ""),
     )
     cookies_path = bridge_dir / "cookies.txt"
-    command += ["--flat-playlist", "--dump-single-json", "--skip-download", "--ignore-errors", "--no-warnings"]
+    command += ["--flat-playlist", "--dump-single-json", "--skip-download", "--ignore-errors"]
     if max_items > 0:
         command += ["--playlist-end", str(max_items)]
     command.append(url)
@@ -245,7 +245,7 @@ def _run_yt_dlp_flat_playlist(url: str, max_items: int, purpose: str, cancel_che
     stdout = (result.stdout or "").strip()
     stderr_text = (result.stderr or "").strip()
     stderr = stderr_text.casefold()
-    hint = ytdlp_error_hint(stderr_text, cookies_path, f"получения {purpose}")
+    hint = ytdlp_error_hint(stderr_text, cookies_path, f"получения {purpose}", getattr(settings, "ytdlp_js_runtime", ""))
     if hint:
         raise YouTubeLibraryError(hint)
     if result.returncode != 0:

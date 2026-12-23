@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import logging
@@ -379,26 +379,18 @@ class YouTubeCache:
                 proxy=getattr(self.settings, "network_proxy", ""),
                 js_runtime=getattr(self.settings, "ytdlp_js_runtime", ""),
             )
-            format_result = None
-            for selector in ("bestaudio/best", "best"):
-                attempt = command + [
-                    "--no-playlist", "--no-warnings", "--format", selector,
-                    "--output", output_template, "--print-json", url,
-                ]
-                format_result = self._run_download_command(attempt, timeout=60 * 60)
-                if format_result.returncode == 0:
-                    break
-                stderr_lower = (format_result.stderr or "").casefold()
-                if selector == "bestaudio/best" and "requested format is not available" in stderr_lower:
-                    logger.warning("yt-dlp could not match the preferred audio format for %s; retrying with a broader selector", video_id)
-                    self._remove_partial_files(cache_dir, video_id)
-                    continue
-                break
-            result = format_result
+            # One selector is sufficient: bestaudio first, then yt-dlp's single-file
+            # best fallback. Retrying with "best" cannot repair missing YouTube
+            # formats and only repeats the same failed extraction when JS solving fails.
+            attempt = command + [
+                "--no-playlist", "--format", "bestaudio/best",
+                "--output", output_template, "--print-json", url,
+            ]
+            result = self._run_download_command(attempt, timeout=60 * 60)
             if result is None or result.returncode != 0:
                 stderr = (result.stderr or "yt-dlp завершился с ошибкой")[-2000:] if result else "yt-dlp не был запущен"
                 cookies_path = bridge_root / "cookies.txt"
-                hint = ytdlp_error_hint(stderr, cookies_path, f"скачивания видео {video_id}")
+                hint = ytdlp_error_hint(stderr, cookies_path, f"скачивания видео {video_id}", getattr(self.settings, "ytdlp_js_runtime", ""))
                 if hint:
                     raise CacheError(hint)
                 lowered = stderr.casefold()
@@ -544,24 +536,16 @@ class YouTubeCache:
             proxy=getattr(self.settings, "network_proxy", ""),
             js_runtime=getattr(self.settings, "ytdlp_js_runtime", ""),
         )
-        result = None
-        for selector in ("bestaudio/best", "best"):
-            attempt = command + [
-                "--no-playlist", "--no-warnings", "--no-progress", "--format", selector,
-                "--output", output_template, "--print-json", url,
-            ]
-            result = self._run_download_command(attempt, timeout=60 * 60)
-            if result.returncode == 0:
-                break
-            stderr_lower = (result.stderr or "").casefold()
-            if selector == "bestaudio/best" and "requested format is not available" in stderr_lower:
-                logger.warning("yt-dlp export format selector failed for %s; retrying with a broader selector", video_id)
-                self._remove_partial_files(destination_dir, video_id)
-                continue
-            break
-        if result is None or result.returncode != 0:
+        # Match the cache path: select audio first and let yt-dlp use its normal
+        # single-file fallback. Do not retry the same extraction with a second selector.
+        attempt = command + [
+            "--no-playlist", "--no-progress", "--format", "bestaudio/best",
+            "--output", output_template, "--print-json", url,
+        ]
+        result = self._run_download_command(attempt, timeout=60 * 60)
+        if result.returncode != 0:
             detail = (result.stderr or "yt-dlp завершился с ошибкой")[-1800:] if result else "yt-dlp не был запущен"
-            hint = ytdlp_error_hint(detail, bridge_root / "cookies.txt", f"повторного скачивания видео {video_id}")
+            hint = ytdlp_error_hint(detail, bridge_root / "cookies.txt", f"повторного скачивания видео {video_id}", getattr(self.settings, "ytdlp_js_runtime", ""))
             if hint:
                 raise CacheError(hint)
             raise CacheError(f"Не удалось повторно скачать исходное аудио в лучшем доступном качестве: {detail}")

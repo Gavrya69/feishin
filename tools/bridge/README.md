@@ -1,4 +1,4 @@
-﻿# Feishin Bridge
+# Feishin Bridge
 
 Локальный backend для web-версии Feishin. Bridge предоставляет редактирование тегов, статус Syncthing и интеграцию YouTube. Метаданные каналов и видео получает через YouTube Data API v3; `yt-dlp` используется для загрузки аудио в отдельный локальный кэш и для резервного извлечения списка публикаций, когда API не возвращает uploads-плейлист.
 
@@ -145,7 +145,7 @@ After YouTube changes its player, refresh the extractor in the Bridge virtual en
 .\tools\bridge\start.ps1
 ```
 
-The updater installs a current `yt-dlp` and `yt-dlp-ejs` into `tools/bridge/.venv`. Recent YouTube extraction requires a supported JavaScript runtime; Deno 2.3+ is recommended. If Deno is installed only in a user PATH invisible to the service, Bridge searches loaded user PATH entries and pins the resolved executable to the `yt-dlp` command. Otherwise set `BRIDGE_YTDLP_JS_RUNTIME` in `.env` to the full path of `deno.exe`.
+The updater installs `yt-dlp[default]` into `tools/bridge/.venv`, which keeps the matching `yt-dlp-ejs` challenge solver dependency aligned with yt-dlp. Current YouTube extraction requires a supported JavaScript runtime; Deno 2.3+ is recommended, but Node.js 22+ and QuickJS are also supported. Bridge detects runtimes from the service PATH, machine PATH and loaded user PATHs, validates the installed version, then passes the exact executable path to yt-dlp. To select a runtime explicitly, set `BRIDGE_YTDLP_JS_RUNTIME` in `.env`, for example `node:C:/Program Files/nodejs/node.exe`. A missing runtime is reported in `bridge.log`; Bridge does not install runtimes automatically.
 
 `tools/bridge/cookies.txt` must be a readable Netscape-format cookie export. Bridge passes it explicitly to `yt-dlp` and ignores unrelated user/system `yt-dlp.conf` files. If YouTube rejects a present cookie file, the error explains that the file was passed and may be expired or invalid instead of asking to add the same file again. A `Requested format is not available` error is diagnosed separately because it can indicate an outdated extractor or a failed JavaScript challenge, not necessarily a cookie problem.
 

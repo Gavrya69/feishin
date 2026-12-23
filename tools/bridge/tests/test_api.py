@@ -484,3 +484,38 @@ def test_public_youtube_mp3_post_download_applies_tags_and_exposes_status(tmp_pa
     finally:
         routes._YOUTUBE_CACHE_INSTANCES.clear()
         get_settings.cache_clear()
+
+
+def test_public_ytdlp_update_status_endpoint(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("BRIDGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BRIDGE_ALLOWED_ORIGINS", "http://127.0.0.1:9181")
+    get_settings.cache_clear()
+    app = create_app()
+    client = TestClient(app)
+
+    class FakeChecker:
+        def snapshot(self):
+            return {
+                "status": "update_available",
+                "installed_version": "2026.12.12",
+                "latest_version": "2026.12.24",
+                "update_available": True,
+                "checked_at": "2026-12-24T00:00:00+00:00",
+                "error": None,
+            }
+
+    app.state.ytdlp_update_checker = FakeChecker()
+    try:
+        response = client.get(
+            "/public/youtube/system/updates",
+            headers={"Origin": "http://127.0.0.1:9181"},
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["status"] == "update_available"
+        assert payload["installed_version"] == "2026.12.12"
+        assert payload["latest_version"] == "2026.12.24"
+        assert payload["update_available"] is True
+    finally:
+        client.close()
+        get_settings.cache_clear()

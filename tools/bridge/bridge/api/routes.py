@@ -292,6 +292,22 @@ youtube_public = APIRouter(prefix="/public/youtube", tags=["YouTube integration"
 youtube_audio_public = APIRouter(prefix="/public/youtube", tags=["YouTube audio"], dependencies=[Depends(require_feishin_origin_if_present)])
 
 
+@youtube_public.get("/system/updates")
+def youtube_system_updates(request: Request) -> dict:
+    """Return the cached yt-dlp update status; never performs a network request here."""
+    checker = getattr(request.app.state, "ytdlp_update_checker", None)
+    if checker is None:
+        return {
+            "status": "unavailable",
+            "installed_version": None,
+            "latest_version": None,
+            "update_available": None,
+            "checked_at": None,
+            "error": "Проверка обновлений ещё не запущена.",
+        }
+    return checker.snapshot()
+
+
 class YouTubeSubscriptionRequest(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
 

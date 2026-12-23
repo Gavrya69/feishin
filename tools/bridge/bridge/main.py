@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import asyncio
@@ -15,6 +15,8 @@ from bridge.api.routes import api, syncthing_public, tags_public, youtube_public
 from bridge.config import get_settings
 from bridge.database import create_database
 from bridge.logging_config import configure_bridge_logging
+from bridge.services.ytdlp_updates import YtDlpUpdateChecker
+from bridge.services.youtube_tools import resolve_ytdlp_js_runtime
 
 
 @asynccontextmanager
@@ -35,8 +37,22 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("Initial YouTube cache cleanup failed")
     get_or_create_api_token(settings.data_dir, settings.api_token)
+    runtime = resolve_ytdlp_js_runtime(settings.ytdlp_js_runtime)
+    if runtime:
+        kind, path, version = runtime
+        logger.info("yt-dlp JavaScript runtime ready: %s %s (%s)", kind, version, path)
+    else:
+        logger.warning(
+            "No supported yt-dlp JavaScript runtime found in the service environment. "
+            "YouTube extraction may fail; Node.js 22+ or Deno 2.3+ is supported."
+        )
     cache.start_worker()
     logger.info("Bridge startup complete; YouTube cache worker ready")
+
+    # Check PyPI in the background. This never delays startup or installs packages.
+    ytdlp_update_checker = YtDlpUpdateChecker()
+    app.state.ytdlp_update_checker = ytdlp_update_checker
+    ytdlp_update_checker.start()
 
     refresh_stop = asyncio.Event()
     scheduler_wakeup = asyncio.Event()
@@ -155,6 +171,7 @@ async def lifespan(app: FastAPI):
                 pass
         except asyncio.CancelledError:
             pass
+        await ytdlp_update_checker.stop()
         cache.shutdown(timeout=10)
         logger.info("Feishin Bridge stopped")
         app.state.youtube_scheduler_wakeup = None
